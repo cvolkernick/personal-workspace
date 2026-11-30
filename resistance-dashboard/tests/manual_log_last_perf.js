@@ -191,6 +191,10 @@ ${extractFn("eventTargetIsSetWeight")}
 ${extractFn("manualLogNumberAttr")}
 ${extractFn("addSetRow")}
 ${extractFn("catalogHomeSession")}
+${extractFn("catalogLogSessions")}
+${extractFn("catalogRowForLogName")}
+${extractFn("canonicalLogPickerName")}
+${extractFn("historyLogLifts")}
 ${extractFn("libraryLogExercises")}
 ${extractFn("fillExerciseNameSelect")}
 ${extractFn("addExerciseRow")}
@@ -371,7 +375,7 @@ assert(row.name === "Calf Extensions", "plan name " + row.name);
 assert(row.weight === "", "plan open leaves weight empty, got " + JSON.stringify(row.weight));
 assert(row.sets === "" && row.reps === "", "plan open leaves sets/reps empty " + row.sets + "x" + row.reps);
 assert(
-  refText(card()) === "Plan 2x8 @ 80 · Last 4x8 @ 110",
+  refText(card()) === "Plan 80 for 8 × 2 · Last 110 for 8 × 4",
   "reference outside the inputs " + refText(card())
 );
 assert(rows.dataset.planSeeded === "1", "seeded once");
@@ -405,14 +409,14 @@ changeTo("DB Calf Raises");
 row = readSet(card());
 assert(row.name === "DB Calf Raises", "select swap name");
 assert(row.weight === "" && row.sets === "" && row.reps === "", "swap leaves inputs empty " + JSON.stringify(row));
-assert(refText(card()) === "Last 3x12 @ 40", "db last is reference only " + refText(card()));
+assert(refText(card()) === "Last 40 for 12 × 3", "db last is reference only " + refText(card()));
 assert(card().dataset.userSelect === "1", "select marked changed");
 
 changeTo("Calf Extensions");
 row = readSet(card());
 assert(row.weight === "" && row.sets === "" && row.reps === "", "swap back does not fill " + JSON.stringify(row));
 assert(
-  refText(card()) === "Plan 2x8 @ 80 · Last 4x8 @ 110",
+  refText(card()) === "Plan 80 for 8 × 2 · Last 110 for 8 × 4",
   "extensions reference is plan plus calf log " + refText(card())
 );
 
@@ -501,7 +505,7 @@ data.sessions = data.sessions.concat(pairSessions);
 global.state = data;
 changeTo("DB Flat Press");
 assert(
-  refText(card()) === "Last 2x8 @ 100",
+  refText(card()) === "Last 100 for 8 × 2",
   "Last line uses the first working set " + refText(card())
 );
 
@@ -531,4 +535,61 @@ assert(
   "session letter still applies"
 );
 
+// Item B (2026-11-30): the reference line reads weight, reps, sets like the
+// boxes. The boxes themselves are unchanged: Weight (lbs) | Reps | Sets.
+const refSrc = extractFn("logReferenceText");
+assert(refSrc.includes("`Plan ${load} for ${plan.reps} × ${plan.sets}`"), "plan wording");
+assert(refSrc.includes("`Last ${load} for ${last.reps} × ${last.sets}`"), "last wording");
+assert(refSrc.includes('parts.join(" · ")'), "parts joined with a middle dot");
+assert(!refSrc.includes("x${"), "old SetsxReps @ load wording is gone");
+assert(refSrc.includes("fmtLogLoad(plan.weight_lbs)") && refSrc.includes("fmtLogLoad(last.weight_lbs)"), "fmtLogLoad kept");
+assert((refSrc.match(/if \(load\) parts\.push/g) || []).length === 2, "load-present guards kept");
+const labelOrder = ["Weight (lbs)", "Reps", "Sets"].map((l) => setSrc.indexOf(l));
+assert(labelOrder.every((i) => i >= 0), "set row labels present");
+assert(labelOrder[0] < labelOrder[1] && labelOrder[1] < labelOrder[2], "labels stay Weight (lbs), Reps, Sets");
+const clsOrder = ["set-weight", "set-reps", "set-sets", "set-remove"].map((c) => setSrc.indexOf(c));
+assert(clsOrder.every((i, k) => i >= 0 && (k === 0 || i > clsOrder[k - 1])), "inputs stay weight, reps, sets, then remove");
+
+// Screenshot example (DB Flat Press plan 4x6 @ 50, last 2x5 @ 50).
+const shotData = {
+  workout_store: {
+    catalog,
+    plan: {
+      is_rest_day: false,
+      session_type: "push",
+      exercises: [{ name: "DB Flat Press", prescription: { weight_lbs: 50, sets: 4, reps: 6 } }],
+    },
+  },
+  sessions: [
+    {
+      date: "2026-11-27",
+      session_type: "push",
+      exercises: [{ name: "DB Flat Press", sets: [{ weight_lbs: 50, sets: 2, reps: 5 }] }],
+    },
+  ],
+};
+global.state = shotData;
+changeTo("DB Flat Press");
+assert(
+  refText(card()) === "Plan 50 for 6 × 4 · Last 50 for 5 × 2",
+  "screenshot example " + refText(card())
+);
+
+// typedSetFromRow still maps by class: complete row, partial row, + Set / ✕.
+while (rows.querySelectorAll(".exercise-card").length) {
+  const c = rows.querySelector(".exercise-card");
+  rows.children.splice(rows.children.indexOf(c), 1);
+}
+api.addExerciseRow({ name: "Barbell Flat Bench Press" }, shotData);
+const bb = rows.querySelector(".exercise-card");
+assert(bb.querySelector(".ex-name").value === "Barbell Flat Bench Press", "off-library history lift selectable");
+bb.querySelector(".set-weight").value = "135";
+bb.querySelector(".set-reps").value = "6";
+bb.querySelector(".set-sets").value = "3";
+let posted = api.collectExercises();
+assert(posted.length === 1 && posted[0].name === "Barbell Flat Bench Press", "posts name as today " + JSON.stringify(posted));
+assert(
+  posted[0].sets[0].weight_lbs === 135 && posted[0].sets[0].reps === 6 && posted[0].sets[0].sets === 3,
+  "complete row maps weight/reps/sets by class " + JSON.stringify(posted[0])
+);
 console.log("ok manual-log-last-perf-920");

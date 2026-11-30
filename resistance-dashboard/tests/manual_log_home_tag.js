@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
- * Manual-log optgroup uses the first push/pull/legs tag in catalog order (#919).
- * Back Extension Machine (legs, pull) groups under Legs. Smith Shrugs stays Pull.
+ * catalogHomeSession is still the first push/pull/legs tag in catalog order (#919).
+ * Log picker (2026-11-30): a dual-tagged row shows under EACH tagged group, so
+ * Smith Shrugs is under Pull and Push, Back Extension Machine under Pull and Legs.
  * The Session type dropdown is the save key; the group label is not posted.
  */
 "use strict";
@@ -37,9 +38,13 @@ function assert(cond, msg) {
   }
 }
 
+const orderStart = SRC.indexOf("const LIBRARY_SESSION_ORDER = ");
 const labelStart = SRC.indexOf("const LIBRARY_GROUP_LABEL = ");
 const labelEnd = SRC.indexOf(";", labelStart);
-if (labelStart < 0 || labelEnd < 0) throw new Error("missing LIBRARY_GROUP_LABEL");
+if (orderStart < 0 || labelStart < 0 || labelEnd < 0) throw new Error("missing LIBRARY_GROUP_LABEL");
+const aliasStart = SRC.indexOf("const LOG_NAME_ALIASES = ");
+const aliasEnd = SRC.indexOf("const TREND_GROUP_BY_ID", aliasStart);
+if (aliasStart < 0 || aliasEnd < 0) throw new Error("missing LOG_NAME_ALIASES");
 
 class El {
   constructor(tag) {
@@ -62,26 +67,35 @@ class El {
 
 const api = new Function(
   "document",
-  `const LIBRARY_SESSION_ORDER = ${JSON.stringify(PPL)};
-${SRC.slice(labelStart, labelEnd + 1)}
+  `${SRC.slice(aliasStart, aliasEnd)}
+${SRC.slice(orderStart, labelEnd + 1)}
+${extractFn("normExerciseName")}
+${extractFn("slugExerciseName")}
+${extractFn("catalogById")}
+${extractFn("canonicalExerciseId")}
 ${extractFn("catalogHomeSession")}
+${extractFn("catalogLogSessions")}
+${extractFn("catalogRowForLogName")}
+${extractFn("canonicalLogPickerName")}
+${extractFn("historyLogLifts")}
 ${extractFn("libraryLogExercises")}
 ${extractFn("fillExerciseNameSelect")}
-return { catalogHomeSession, libraryLogExercises, fillExerciseNameSelect };`
+return { catalogHomeSession, catalogLogSessions, libraryLogExercises, fillExerciseNameSelect };`
 )({
   createElement(tag) {
     return new El(tag);
   },
 });
 
-function groupLabel(sel, name) {
+function groupLabels(sel, name) {
+  const out = [];
   for (const node of sel.children) {
     if (node.tag !== "optgroup") continue;
     for (const opt of node.children) {
-      if (opt.value === name) return node.label;
+      if (opt.value === name) out.push(node.label);
     }
   }
-  return null;
+  return out.join(",");
 }
 
 assert(api.catalogHomeSession(["legs", "pull"]) === "legs", "legs then pull");
@@ -109,10 +123,14 @@ for (const catalogPath of catalogs) {
   const catalog = JSON.parse(fs.readFileSync(catalogPath, "utf8"));
   global.state = { workout_store: { catalog } };
   const items = api.libraryLogExercises();
-  const byName = Object.fromEntries(items.map((it) => [it.name, it.session]));
-  assert(byName["Back Extension Machine"] === "legs", catalogPath + " back extension");
-  assert(byName["Smith Shrugs"] === "pull", catalogPath + " smith shrugs");
-  assert(byName["DB Flat Press"] === "push", catalogPath + " db flat press");
+  const byName = {};
+  items.forEach((it) => {
+    (byName[it.name] = byName[it.name] || []).push(it.session);
+  });
+  const groupsOf = (name) => (byName[name] || []).slice().sort().join(",");
+  assert(groupsOf("Back Extension Machine") === "legs,pull", catalogPath + " back extension " + groupsOf("Back Extension Machine"));
+  assert(groupsOf("Smith Shrugs") === "pull,push", catalogPath + " smith shrugs " + groupsOf("Smith Shrugs"));
+  assert(groupsOf("DB Flat Press") === "push", catalogPath + " db flat press");
 
   const multi = (catalog.exercises || []).filter((ex) => {
     if (!ex || !ex.available) return false;
@@ -127,18 +145,24 @@ for (const catalogPath of catalogs) {
 
   for (const ex of catalog.exercises || []) {
     if (!ex || !ex.available || !ex.name) continue;
-    const home = api.catalogHomeSession(ex.session_types);
+    const tags = (ex.session_types || []).map((t) => String(t).toLowerCase());
+    const ppl = PPL.filter((t) => tags.includes(t));
+    const want = (ppl.length ? ppl : [api.catalogHomeSession(ex.session_types)]).slice().sort().join(",");
     assert(
-      byName[ex.name] === home,
-      ex.id + " grouped " + byName[ex.name] + " expected " + home
+      groupsOf(ex.name) === want,
+      ex.id + " grouped " + groupsOf(ex.name) + " expected " + want
+    );
+    assert(
+      (byName[ex.name] || []).includes(api.catalogHomeSession(ex.session_types)),
+      ex.id + " still listed under its home tag"
     );
   }
 
   const sel = new El("select");
   api.fillExerciseNameSelect(sel, "");
-  assert(groupLabel(sel, "Back Extension Machine") === "Legs", catalogPath + " Legs optgroup");
-  assert(groupLabel(sel, "Smith Shrugs") === "Pull", catalogPath + " Pull optgroup");
-  assert(groupLabel(sel, "DB Flat Press") === "Push", catalogPath + " Push optgroup");
+  assert(groupLabels(sel, "Back Extension Machine") === "Pull,Legs", catalogPath + " Pull+Legs optgroups");
+  assert(groupLabels(sel, "Smith Shrugs") === "Push,Pull", catalogPath + " Push+Pull optgroups");
+  assert(groupLabels(sel, "DB Flat Press") === "Push", catalogPath + " Push optgroup");
   assert(
     sel.children.every((node) => node.tag === "option" || node.tag === "optgroup"),
     "dropdown is options only"
@@ -146,7 +170,7 @@ for (const catalogPath of catalogs) {
 }
 
 const fill = extractFn("fillExerciseNameSelect");
-assert(fill.includes("groups.set(it.session"), "optgroup key is the home tag");
+assert(fill.includes("groups.set(it.session"), "optgroup key is the item session tag");
 assert(fill.includes("og.label = LIBRARY_GROUP_LABEL[key]"), "label is display only");
 
 const submit = extractFn("submitWorkout");

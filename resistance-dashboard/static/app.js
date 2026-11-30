@@ -636,6 +636,14 @@
     "dumbbell lateral raise": "lateral-raises",
     "tricep pushdowns": "tricep-pushdowns",
     "tricep pushdown": "tricep-pushdowns",
+    "smith barbell row": "smith-row",
+    "smith barbell rows": "smith-row",
+    "barbell flat bench press": "barbell-flat-bench",
+    "barbell flat bench": "barbell-flat-bench",
+    "barbell shrugs": "barbell-shrugs",
+    "barbell shrug": "barbell-shrugs",
+    "hack squat": "hack-squat",
+    "hack squats": "hack-squat",
     "tricep pushdowns (rope)": "tricep-pushdowns-rope",
     "tricep pushdowns (t-bar)": "tricep-pushdowns-t-bar",
     "tricep pushdowns (t bar)": "tricep-pushdowns-t-bar",
@@ -656,6 +664,9 @@
     "face pulls": "face-pulls",
     "db curls": "db-curls",
     "hammer curls": "hammer-curls",
+    "preacher curl machine": "preacher-curl-machine",
+    "preacher curl": "preacher-curl-machine",
+    "machine preacher curl": "preacher-curl-machine",
     "leg press": "leg-press",
     "rdl": "rdl",
     "rdls": "rdl",
@@ -682,6 +693,20 @@
     "standing calf raises": "db-calf-raises",
     "standing calf raise": "db-calf-raises",
     "back extension machine": "back-extension",
+    "45-degree back extension": "back-extension-45",
+    "45 degree back extension": "back-extension-45",
+    "hyperextension bench": "back-extension-45",
+    "leg extension": "leg-extension",
+    "leg extensions": "leg-extension",
+    "leg extension machine": "leg-extension",
+    "ab crunch": "ab-crunch-machine",
+    "ab crunch machine": "ab-crunch-machine",
+    "machine crunch": "ab-crunch-machine",
+    "cable crunch": "cable-crunch",
+    "cable crunches": "cable-crunch",
+    "roman chair leg raise": "roman-chair-raise",
+    "captain's chair leg raise": "roman-chair-raise",
+    "captains chair leg raise": "roman-chair-raise",
     "smith bench": "smith-flat-bench",
     "smith flat bench": "smith-flat-bench",
     "smith incline bench": "smith-incline-bench",
@@ -742,6 +767,11 @@
       if (byId[slug]) return slug;
       for (const eid of Object.keys(byId)) {
         if (normExerciseName(byId[eid].name) === key) return eid;
+      }
+      // Declared catalog_guard.json aliases (e.g. "Smith flat bench press").
+      for (const eid of Object.keys(byId)) {
+        const aliases = Array.isArray(byId[eid].aliases) ? byId[eid].aliases : [];
+        if (aliases.some((a) => normExerciseName(a) === key)) return eid;
       }
     }
     return null;
@@ -845,14 +875,18 @@
     return null;
   }
 
-  /** Read-only card line. Not a placeholder and not an input value. */
+  /**
+   * Read-only card line. Not a placeholder and not an input value.
+   * Reads weight, then reps, then sets, like the boxes under it:
+   * "Plan 50 for 6 × 4 · Last 50 for 5 × 2".
+   */
   function logReferenceText(name, data) {
     const src = data || state || {};
     const parts = [];
     const plan = planPrescriptionForName(name, src);
     if (plan) {
       const load = fmtLogLoad(plan.weight_lbs);
-      if (load) parts.push(`Plan ${plan.sets}x${plan.reps} @ ${load}`);
+      if (load) parts.push(`Plan ${load} for ${plan.reps} × ${plan.sets}`);
     }
     const last = lastPerformanceForLog(
       src.sessions || [],
@@ -861,7 +895,7 @@
     );
     if (last && last.weight_lbs != null && last.sets != null && last.reps != null) {
       const load = fmtLogLoad(last.weight_lbs);
-      if (load) parts.push(`Last ${last.sets}x${last.reps} @ ${load}`);
+      if (load) parts.push(`Last ${load} for ${last.reps} × ${last.sets}`);
     }
     return parts.join(" · ");
   }
@@ -940,6 +974,8 @@
   }
 
   const LIBRARY_SESSION_ORDER = ["push", "pull", "legs"];
+  // Same filters as test_noise.is_test_exercise_name / planner status rows.
+  const LIBRARY_HISTORY_SKIP_RE = /(skeptic|persist\s*probe|canary|e2e\s*test|probe\s*press|^already trained today)/i;
   const LIBRARY_GROUP_LABEL = {
     push: "Push",
     pull: "Pull",
@@ -958,21 +994,117 @@
     return home || tags[0] || "other";
   }
 
-  /** Programmed library names for the log dropdown (`available=true` catalog rows). */
+  /**
+   * Every push/pull/legs optgroup a catalog row belongs in. Dual-tagged rows
+   * (Smith Shrugs: pull, push) show under each, so a Push day can find them.
+   */
+  function catalogLogSessions(types) {
+    const tags = (types || []).map((t) => String(t).toLowerCase());
+    const hits = LIBRARY_SESSION_ORDER.filter((s) => tags.includes(s));
+    return hits.length ? hits : [catalogHomeSession(types)];
+  }
+
+  /**
+   * Catalog row for a logged or typed name (id, exact name, NAME_ALIASES,
+   * catalog_guard aliases). Never substring. Null when there is no row.
+   */
+  function catalogRowForLogName(name, catalog) {
+    const cat = catalog || {};
+    const id = canonicalExerciseId(name, cat);
+    if (!id) return null;
+    for (const ex of cat.exercises || []) {
+      if (ex && String(ex.id || "") === id && String(ex.name || "").trim()) return ex;
+    }
+    return null;
+  }
+
+  /** Catalog display name when a row exists, else the name as given. */
+  function canonicalLogPickerName(name, catalog) {
+    const raw = String(name || "").trim();
+    if (!raw) return "";
+    const row = catalogRowForLogName(raw, catalog);
+    return row ? String(row.name).trim() : raw;
+  }
+
+  /**
+   * Lifts with history: the chart's canonical list (top_exercises), or every
+   * logged name when that list is missing, each with its most recent session type. Test canaries and
+   * "Already trained today" status rows are skipped. Stored logs are untouched.
+   */
+  function historyLogLifts(src) {
+    const data = src || {};
+    const sessions = (data.sessions || []).slice().sort((a, b) => {
+      const da = String((a && a.date) || "");
+      const db = String((b && b.date) || "");
+      if (da === db) return 0;
+      return da < db ? 1 : -1;
+    });
+    const out = [];
+    const seen = new Set();
+    const add = (name, session) => {
+      const clean = String(name || "").trim();
+      const key = normExerciseName(clean);
+      if (!key || seen.has(key) || LIBRARY_HISTORY_SKIP_RE.test(clean)) return;
+      seen.add(key);
+      out.push({ name: clean, session: String(session || "").toLowerCase() });
+    };
+    const lastType = {};
+    for (const s of sessions) {
+      for (const ex of (s && s.exercises) || []) {
+        const key = normExerciseName(ex && ex.name);
+        if (key && !(key in lastType)) lastType[key] = (s && s.session_type) || "";
+      }
+    }
+    const ranked = Array.isArray(data.top_exercises) ? data.top_exercises : [];
+    if (ranked.length) {
+      // Same canonical names as the history chart (#exercise-select).
+      ranked.forEach((name) => add(name, lastType[normExerciseName(name)]));
+      return out;
+    }
+    for (const s of sessions) {
+      for (const ex of (s && s.exercises) || []) add(ex && ex.name, s && s.session_type);
+    }
+    return out;
+  }
+
+  /**
+   * Log dropdown names. Catalog is the name source of truth:
+   * `available=true` rows, plus any catalog row (even `available=false`) or
+   * unmatched logged name that has history, under its canonical name.
+   * Off-library rows stay off the auto-plan; they are only selectable here.
+   */
   function libraryLogExercises(includeName) {
     const catalog =
       (state && state.workout_store && state.workout_store.catalog) || {};
     const items = [];
     const seen = new Set();
+    const named = new Set();
+    const addItem = (name, session) => {
+      const key = name.toLowerCase();
+      const slot = `${session}|${key}`;
+      if (seen.has(slot)) return;
+      seen.add(slot);
+      named.add(key);
+      items.push({ name, session });
+    };
+    const addRow = (ex) => {
+      const name = String(ex.name || "").trim();
+      if (!name) return;
+      catalogLogSessions(ex.session_types).forEach((session) => addItem(name, session));
+    };
     for (const ex of catalog.exercises || []) {
       if (!ex || !ex.available) continue;
-      const name = String(ex.name || "").trim();
-      if (!name) continue;
-      const key = name.toLowerCase();
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const session = catalogHomeSession(ex.session_types);
-      items.push({ name, session });
+      addRow(ex);
+    }
+    for (const lift of historyLogLifts(state)) {
+      const row = catalogRowForLogName(lift.name, catalog);
+      if (row) {
+        if (!named.has(String(row.name).trim().toLowerCase())) addRow(row);
+        continue;
+      }
+      if (named.has(lift.name.toLowerCase())) continue;
+      const session = LIBRARY_SESSION_ORDER.includes(lift.session) ? lift.session : "other";
+      addItem(lift.name, session);
     }
     items.sort((a, b) => {
       const ao = LIBRARY_SESSION_ORDER.indexOf(a.session);
@@ -983,7 +1115,7 @@
       return a.name.localeCompare(b.name);
     });
     const extra = String(includeName || "").trim();
-    if (extra && !seen.has(extra.toLowerCase())) {
+    if (extra && !named.has(extra.toLowerCase())) {
       items.push({ name: extra, session: "logged" });
     }
     return items;
@@ -991,10 +1123,11 @@
 
   function fillExerciseNameSelect(sel, selectedName) {
     if (!sel) return;
-    const wanted = String(
-      selectedName != null ? selectedName : sel.value || ""
-    ).trim();
     const loaded = !!(state && state.workout_store && state.workout_store.catalog);
+    const wanted = canonicalLogPickerName(
+      selectedName != null ? selectedName : sel.value || "",
+      loaded ? state.workout_store.catalog : null
+    );
     const items = libraryLogExercises(wanted);
     sel.innerHTML = "";
     if (!wanted) {
