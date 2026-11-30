@@ -69,10 +69,56 @@ class LogLibrarySelect(unittest.TestCase):
         self.assertIn("Lying Leg Curl", names)
         self.assertIn("Calf Extensions", names)
         self.assertIn("DB Calf Raises", names)
-        self.assertNotIn("Calf Raises", names)
+        self.assertNotIn("Smith Flat Press", names + off)
         self.assertTrue(off, "catalog should keep some movements off-library")
         self.assertNotIn("DB Floor Press", names)
         self.assertGreaterEqual(len(names), 5)
+
+    def test_calf_raises_canonicalizes_to_calf_extensions(self):
+        """Old spelling is recognized and shown as the catalog name (2026-11-30)."""
+        import re
+        import sys
+
+        sys.path.insert(0, str(ROOT))
+        from rt_dashboard.workout_planner import NAME_ALIASES
+
+        catalog = json.loads(
+            (ROOT.parent / "fitness" / "exercises" / "catalog.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        by_id = {e["id"]: e for e in catalog["exercises"] if isinstance(e, dict)}
+        self.assertEqual(NAME_ALIASES["calf raises"], "calf-raises")
+        self.assertEqual(by_id["calf-raises"]["name"], "Calf Extensions")
+        block = JS.split("const LOG_NAME_ALIASES = {", 1)[1].split("};", 1)[0]
+        js_aliases = dict(re.findall(r'"([^"]+)": "([^"]+)"', block))
+        self.assertEqual(js_aliases.get("calf raises"), "calf-raises")
+        # JS log aliases mirror workout_planner.NAME_ALIASES exactly.
+        self.assertEqual(js_aliases, NAME_ALIASES)
+        for alias, cid in (
+            ("smith barbell row", "smith-row"),
+            ("barbell flat bench press", "barbell-flat-bench"),
+            ("barbell shrugs", "barbell-shrugs"),
+            ("tricep pushdown", "tricep-pushdowns"),
+            ("smith flat bench", "smith-flat-bench"),
+        ):
+            self.assertEqual(js_aliases.get(alias), cid, alias)
+            self.assertIn(cid, by_id)
+        self.assertNotIn("smith flat press", js_aliases)
+        picker = JS.split("function fillExerciseNameSelect", 1)[1].split(
+            "function refreshExerciseNameSelects", 1
+        )[0]
+        self.assertIn("canonicalLogPickerName(", picker)
+
+    def test_picker_unions_history_without_flipping_available(self):
+        lib = JS.split("function libraryLogExercises", 1)[1].split(
+            "function fillExerciseNameSelect", 1
+        )[0]
+        self.assertIn("historyLogLifts(state)", lib)
+        self.assertIn("catalogRowForLogName(lift.name, catalog)", lib)
+        self.assertIn("catalogLogSessions(ex.session_types)", lib)
+        self.assertNotIn("available = true", lib)
+        self.assertNotIn(".available=", lib.replace(" ", ""))
 
     def test_help_copy_points_at_library(self):
         log = HTML[HTML.find('id="log-card"') : HTML.find('id="history-card"')]
@@ -83,7 +129,7 @@ class LogLibrarySelect(unittest.TestCase):
         self.assertNotIn("e.g. DB Flat Press", log)
 
     def test_cache_bumped(self):
-        self.assertIn('const CACHE = "fitdash-shell-v181"', SW)
+        self.assertIn('const CACHE = "fitdash-shell-v182"', SW)
         self.assertNotIn("fitdash-shell-v113", SW)
         self.assertNotIn("fitdash-shell-v100", SW)
         self.assertNotIn("fitdash-shell-v98", SW)
@@ -93,8 +139,8 @@ class LogLibrarySelect(unittest.TestCase):
         self.assertNotIn("fitdash-shell-v88", SW)
         self.assertNotIn("fitdash-shell-v87", SW)
         self.assertNotIn("/app.js?v=hsa-834-1", SW)
-        self.assertIn("/app.js?v=cut-floor-10-1", HTML)
-        self.assertIn("/app.js?v=cut-floor-10-1", SW)
+        self.assertIn("/app.js?v=log-picker-rx-1", HTML)
+        self.assertIn("/app.js?v=log-picker-rx-1", SW)
         self.assertNotIn("/app.js?v=rhr-trend-906-1", HTML)
         self.assertNotIn("/app.js?v=rhr-trend-906-1", SW)
         self.assertNotIn("/app.js?v=recipes-dish-1", HTML)
