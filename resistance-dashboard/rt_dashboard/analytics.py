@@ -566,8 +566,62 @@ def top_exercises(sessions: Sequence[Session], limit: int = 30) -> List[str]:
     return [name for name, _ in ranked[:limit]]
 
 
+def catalog_lift_aliases(
+    catalog: Optional[dict],
+    main_lifts: Optional[Sequence[str]] = None,
+) -> Dict[str, str]:
+    """Logged spelling -> catalog ``name`` for the history chart.
+
+    Catalog is the name source of truth: ``NAME_ALIASES`` and
+    ``catalog_guard.json`` aliases map onto the row's display name, so
+    "Calf Raises" and "Calf Extensions" are one lift, as are "Smith Barbell
+    Row" / "Smith Row". Built-in trend groups (Tricep Pushdowns) win, and a
+    main lift name never maps away from itself. Stored logs are not rewritten.
+    """
+    if not isinstance(catalog, dict):
+        return {}
+    try:
+        from .catalog_guard import apply_catalog_guard
+        from .workout_planner import NAME_ALIASES
+
+        cat = apply_catalog_guard(catalog)
+    except Exception:  # noqa: BLE001
+        return {}
+    names: Dict[str, str] = {}
+    out: Dict[str, str] = {}
+    for row in cat.get("exercises") or []:
+        if not isinstance(row, dict):
+            continue
+        rid = str(row.get("id") or "").strip()
+        display = _display_lift(str(row.get("name") or ""))
+        if not rid or not display:
+            continue
+        names[rid] = display
+        for alias in row.get("aliases") or []:
+            key = _norm_lift(str(alias))
+            if key:
+                out.setdefault(key, display)
+    for alias, rid in NAME_ALIASES.items():
+        display = names.get(rid)
+        key = _norm_lift(alias)
+        if display and key:
+            out.setdefault(key, display)
+    mains = {_norm_lift(str(m)) for m in (main_lifts or []) if str(m).strip()}
+    clean: Dict[str, str] = {}
+    for key, display in out.items():
+        if key in BUILTIN_LIFT_ALIASES or key in mains:
+            continue
+        if key == _norm_lift(display):
+            continue
+        clean[key] = display
+    return clean
+
+
 def dashboard_payload(
-    sessions: Sequence[Session], *, goals: Optional[dict] = None
+    sessions: Sequence[Session],
+    *,
+    goals: Optional[dict] = None,
+    catalog: Optional[dict] = None,
 ) -> Dict[str, Any]:
     from .test_noise import filter_sessions
     from .workout_planner import normalize_goals
@@ -582,13 +636,23 @@ def dashboard_payload(
     goals = normalize_goals(goals if isinstance(goals, dict) else None)
     main_lifts = list(goals.get("main_lifts") or [])
     lift_aliases = dict(goals.get("lift_aliases") or {})
+    if catalog is None:
+        try:
+            from .workout_store import load_workspace_catalog
+
+            catalog, _cat_src = load_workspace_catalog()
+        except Exception:  # noqa: BLE001
+            catalog = None
+    # History chart names: catalog canonical names, then goals aliases on top.
+    chart_aliases: Dict[str, Any] = dict(catalog_lift_aliases(catalog, main_lifts))
+    chart_aliases.update(lift_aliases)
     clean = filter_sessions(sessions)
-    exercises = ordered_lift_names(clean, main_lifts, lift_aliases)
+    exercises = ordered_lift_names(clean, main_lifts, chart_aliases)
     trends = {
-        name: strength_trend(clean, name, aliases=lift_aliases) for name in exercises
+        name: strength_trend(clean, name, aliases=chart_aliases) for name in exercises
     }
     slopes = {
-        name: exercise_strength_slope_lbs_per_day(clean, name, aliases=lift_aliases)
+        name: exercise_strength_slope_lbs_per_day(clean, name, aliases=chart_aliases)
         for name in exercises
     }
     return {
