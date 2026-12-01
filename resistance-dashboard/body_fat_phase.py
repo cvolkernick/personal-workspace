@@ -18,8 +18,8 @@ Flip when both of these are true over the last 14 counted days:
   of those 14 days (the earliest counted day through the latest) is past
   the same bound.
 
-In a cut, past the bound means <= 10.0% and the flip is to bulk. In a bulk
-(stored ``bulk`` / ``slow_bulk`` / ``gain``), past the bound means >= 15.0%
+In a cut, past the bound means <= 7.5% and the flip is to bulk. In a bulk
+(stored ``bulk`` / ``slow_bulk`` / ``gain``), past the bound means >= 12.5%
 and the flip is to cut. Anything else holds.
 
 When the condition is met and ``bf_auto_flip`` is on (the default in
@@ -63,8 +63,8 @@ COUNTED_NEEDED = 14
 HITS_NEEDED = 12
 MIN_READINGS = 4
 LOOKBACK_DAYS = 240
-CUT_AT = 10.0
-BULK_AT = 15.0
+CUT_AT = 7.5
+BULK_AT = 12.5
 PROTEIN_FLOOR_G = 170
 FAT_CAP_G = 65
 RAMP_AFTER_DAYS = 14

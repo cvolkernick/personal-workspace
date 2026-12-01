@@ -16,6 +16,8 @@ function assert(cond, msg) {
   passed += 1;
 }
 
+// Integer endpoint (10) is a format case: bound() prints "10", not "10.0".
+// It is not the live cut floor.
 const live = {
   phase: "cut",
   state: "holding",
@@ -81,7 +83,7 @@ assert(!/\d,\d{3} kcal/.test(h2), "no kcal without TDEE");
 assert(pc.coachLine(empty).includes("3 of 14 counted days"), "coach line not enough data");
 assert(pc.cardHtml(null) === "" && pc.coachLine(undefined) === "", "missing block renders nothing");
 
-// Bulk mirror.
+// Integer endpoint (15) is a format case: bound() prints "15", not "15.0".
 const bulk = Object.assign({}, live, {
   phase: "bulk", endpoint: 15.0, direction: ">=", switch_to: "cut", median_14d: 15.4, median_7d: 15.4,
   earliest_switch_label: "Mon 11/30",
@@ -93,6 +95,22 @@ assert(h3.includes("stays ≥15%"), "bulk bound");
 assert(h3.includes("Target <b>15%</b> — at or over"), "bulk target");
 assert(h3.includes("stored cut <b>1,875 kcal</b>"), "bulk restores stored cut");
 assert(pc.coachLine(bulk) === "Bulk · BF 15.4% · held 8/12 · auto-switch to cut ~11/30 earliest", "bulk coach line");
+
+// One-decimal endpoints: 7.5 and 12.5, not 8 / 13 or 7.50 / 12.50.
+const cutBand = Object.assign({}, live, { endpoint: 7.5, direction: "<=", today_past: true });
+const cutBandHtml = pc.cardHtml(cutBand);
+assert(cutBandHtml.includes("Target <b>7.5%</b> — at or under"), "cut band target");
+assert(cutBandHtml.includes("if every day stays ≤7.5%"), "cut band stays");
+assert(cutBandHtml.includes("Home-scale body fat is an estimate (±3–5 pts)"), "cut band caveat");
+const bulkBand = Object.assign({}, live, {
+  phase: "bulk", endpoint: 12.5, direction: ">=", switch_to: "cut", today_past: false,
+  on_switch: { phase: "cut", kcal: 1875, protein_g: 160, fat_g: 55, carbs_g: 180 }, ramp: null,
+});
+const bulkBandHtml = pc.cardHtml(bulkBand);
+assert(bulkBandHtml.includes("Target <b>12.5%</b> — at or over"), "bulk band target");
+assert(bulkBandHtml.includes("if every day stays ≥12.5%"), "bulk band stays");
+assert(!bulkBandHtml.includes("Target <b>12.5%</b> — at or over ✓"), "12.5 without a check when today is under");
+assert(bulkBandHtml.includes("Home-scale body fat is an estimate (±3–5 pts)"), "bulk band caveat");
 
 // Escaping.
 assert(pc.cardHtml(Object.assign({}, live, { state_label: "<img>" })).includes("&lt;img&gt;"), "escapes");

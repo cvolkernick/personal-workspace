@@ -132,10 +132,10 @@
 
   /**
    * Coach-card streak text. Cut uses ≤CUT_AT. Bulk (and slow_bulk / gain) uses ≥BULK_AT.
-   * Example: Day 5/14 at ≤10%.
+   * Example: Day 5/14 at ≤7.5%.
    */
-  var CUT_AT = 10;
-  var BULK_AT = 15.0;
+  var CUT_AT = 7.5;
+  var BULK_AT = 12.5;
   function boundPct(n) {
     var x = Number(n);
     if (!Number.isFinite(x)) return String(n);
