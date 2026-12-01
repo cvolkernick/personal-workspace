@@ -5209,46 +5209,76 @@
   function fillMacroSplit(el, todayVal, targetVal, unit, todayPct, targetPct, opts) {
     if (!el) return;
     const o = opts || {};
-    const todayLabel = o.todayLabel || "Logged today";
-    const todaySub = o.todaySub != null ? o.todaySub : "calendar day";
     const pctSuffix = o.pctSuffix || "";
     const hasToday = todayVal != null && !Number.isNaN(Number(todayVal));
     const hasTarget = targetVal != null && !Number.isNaN(Number(targetVal));
+    // t = logged, g = target (same names as the previous split helper).
     const t = hasToday ? Number(todayVal) : null;
     const g = hasTarget ? Number(targetVal) : null;
     const unitSuf = unit ? ` ${unit}` : "";
-    // todayPct: calories = target hit %; P/C/F = kcal share (card title says % kcal)
-    const pctBit = (pct) =>
-      pct != null && !Number.isNaN(Number(pct))
-        ? `<span class="macro-split-pct"> · ${pct}%${pctSuffix}</span>`
-        : "";
+    const id = el.id || "";
+    const kind =
+      id === "stat-calories"
+        ? "cals"
+        : id === "stat-carbs"
+          ? "carbs"
+          : id === "stat-protein"
+            ? "protein"
+            : "fat";
+    const name =
+      kind === "cals" ? "Calories" : kind === "carbs" ? "Carbs" : kind === "protein" ? "Protein" : "Fat";
+    const unitWord = unit === "g" ? " grams" : "";
+    const pctOk = (pct) => pct != null && !Number.isNaN(Number(pct));
+    // Calories: target-hit %. Protein / carbs / fat: logged share vs target share.
+    let shareHtml = "";
+    if (pctSuffix && pctOk(todayPct)) {
+      shareHtml = `<div class="bar-share">${todayPct}%${pctSuffix}</div>`;
+    } else if (pctOk(todayPct) && pctOk(targetPct)) {
+      shareHtml = `<div class="bar-share">${todayPct}% vs ${targetPct}% kcal</div>`;
+    } else if (pctOk(todayPct)) {
+      shareHtml = `<div class="bar-share">${todayPct}% kcal</div>`;
+    }
+    let amtHtml = `<span class="bar-logged">—</span>`;
+    if (hasToday && hasTarget) {
+      amtHtml = `<span class="bar-logged">${fmtNum(t)}</span><span class="bar-unit"> / ${fmtNum(g)}${unitSuf}</span>`;
+    } else if (hasToday) {
+      amtHtml = `<span class="bar-logged">${fmtNum(t)}${unitSuf}</span><span class="bar-unit"> / —</span>`;
+    } else if (hasTarget) {
+      amtHtml = `<span class="bar-logged">—</span><span class="bar-unit"> / ${fmtNum(g)}${unitSuf}</span>`;
+    }
     let deltaHtml = "";
+    let barHtml = `<div class="macro-progress-track" aria-hidden="true"></div>`;
     if (t != null && g != null && g > 0) {
       const left = g - t;
-      if (Math.abs(left) < 0.05) {
+      const onTarget = Math.abs(left) < 0.05;
+      const ratio = g > 0 && t != null ? t / g : 0;
+      let widthPct = Math.max(0, Math.min(100, ratio * 100));
+      const isOver = t != null && g > 0 && t - g > 0.05;
+      if (onTarget) widthPct = 100;
+      const widthCss = String(Math.round(widthPct * 10) / 10);
+      if (onTarget) {
         deltaHtml = `<div class="macro-split-delta">on target</div>`;
       } else if (left > 0) {
         deltaHtml = `<div class="macro-split-delta under">${fmtNum(left)}${unitSuf} left</div>`;
       } else {
-        deltaHtml = `<div class="macro-split-delta over">+${fmtNum(-left)}${unitSuf} over</div>`;
+        deltaHtml = `<div class="macro-split-delta over">+${fmtNum(-left)}${unitSuf} over <span class="over-pill">Over</span></div>`;
       }
+      const overClass = isOver ? " is-over" : "";
+      const ariaNow = Number.isInteger(t) ? String(t) : String(Math.round(t * 1000) / 1000);
+      const ariaMax = Number.isInteger(g) ? String(g) : String(Math.round(g * 1000) / 1000);
+      let aria = `${name} ${fmtNum(t)} of ${fmtNum(g)}${unitWord}`;
+      if (isOver) aria += `, ${fmtNum(t - g)}${unitWord} over`;
+      barHtml = `<div class="macro-progress-track${overClass}" role="progressbar" aria-valuenow="${ariaNow}" aria-valuemin="0" aria-valuemax="${ariaMax}" aria-label="${aria}">
+        <div class="macro-progress-fill macro-${kind}${overClass}" style="width:${widthCss}%"></div>
+      </div>`;
     }
     el.innerHTML = `
-      <div class="macro-split-half">
-        <div class="macro-split-k">${todayLabel}</div>
-        ${todaySub ? `<div class="macro-split-sub">${todaySub}</div>` : ""}
-        <div class="macro-split-v">${
-          hasToday ? fmtNum(t) + unitSuf + pctBit(todayPct) : "—"
-        }</div>
+      <div class="bar-head">
+        <div class="bar-amt">${amtHtml}</div>
+        ${shareHtml}
       </div>
-      <div class="macro-split-rule" aria-hidden="true"></div>
-      <div class="macro-split-half">
-        <div class="macro-split-k">Target</div>
-        <div class="macro-split-v">${
-          hasTarget ? fmtNum(g) + unitSuf + pctBit(targetPct) : "—"
-        }</div>
-        ${deltaHtml}
-      </div>`;
+      ${barHtml}
+      ${deltaHtml}`;
   }
 
   function renderNutritionStatTiles(store) {
@@ -5257,19 +5287,12 @@
     // Calorie share % of total macro kcal (same basis as macro chips / chart)
     const soFarPct = macroCalPct(c.protein_g, c.carbs_g, c.fat_g);
     const tgtPct = macroCalPct(t.protein_g, t.carbs_g, t.fat_g);
-    // Calories tile: show % of daily calorie target on Today side
+    // Calories tile: show % of daily calorie target on Today side.
+    // Fill order matches the DOM: Calories, Carbs, Protein, Fat.
     const calHit = targetPct(c.calories, t.calories);
     fillMacroSplit($("stat-calories"), c.calories, t.calories, "", calHit, null, {
       pctSuffix: " target hit",
     });
-    fillMacroSplit(
-      $("stat-protein"),
-      c.protein_g,
-      t.protein_g,
-      "g",
-      soFarPct.p,
-      tgtPct.p
-    );
     fillMacroSplit(
       $("stat-carbs"),
       c.carbs_g,
@@ -5277,6 +5300,14 @@
       "g",
       soFarPct.c,
       tgtPct.c
+    );
+    fillMacroSplit(
+      $("stat-protein"),
+      c.protein_g,
+      t.protein_g,
+      "g",
+      soFarPct.p,
+      tgtPct.p
     );
     fillMacroSplit($("stat-fat"), c.fat_g, t.fat_g, "g", soFarPct.f, tgtPct.f);
     updateMacroStrip(c, t, state && state.recovery);

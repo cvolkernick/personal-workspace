@@ -333,9 +333,17 @@ button:disabled {
 }
 
 /* Color-coded nutrition summary tiles (match Cal/P/C/F theme elsewhere) */
+.nutrition-stats-kicker {
+  margin: 1rem 0 0.65rem;
+  font-size: 0.78rem;
+}
+
 #nutrition-stats .macro-stat {
   border-left-width: 4px;
   border-left-style: solid;
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
 }
 
 /* Today | Target split inside each macro tile */
@@ -407,7 +415,7 @@ button:disabled {
 #nutrition-stats .macro-split-delta {
   font-size: 0.68rem;
   font-weight: 600;
-  margin-top: 0.15rem;
+  margin-top: 0.4rem;
   opacity: 0.85;
   letter-spacing: 0.01em;
 }
@@ -435,6 +443,9 @@ button:disabled {
 #nutrition-stats .macro-stat.macro-cals .macro-split-v {
   color: #5ce1a8;
 }
+#nutrition-stats .macro-stat.macro-cals .bar-logged {
+  color: #5ce1a8;
+}
 
 #nutrition-stats .macro-stat.macro-protein {
   border-left-color: #f0b429;
@@ -448,6 +459,9 @@ button:disabled {
   color: #f0d080;
 }
 #nutrition-stats .macro-stat.macro-protein .macro-split-v {
+  color: #f0c14d;
+}
+#nutrition-stats .macro-stat.macro-protein .bar-logged {
   color: #f0c14d;
 }
 
@@ -465,25 +479,40 @@ button:disabled {
 #nutrition-stats .macro-stat.macro-carbs .macro-split-v {
   color: #6db7f5;
 }
+#nutrition-stats .macro-stat.macro-carbs .bar-logged {
+  color: #6db7f5;
+}
 
 #nutrition-stats .macro-stat.macro-fat {
-  border-left-color: #c084fc;
+  border-left-color: #f07178;
   background: linear-gradient(
     135deg,
-    rgba(192, 132, 252, 0.14),
+    rgba(240, 113, 120, 0.14),
     rgba(26, 35, 50, 0.9) 55%
   );
 }
 #nutrition-stats .macro-stat.macro-fat .label {
-  color: #d8b4fe;
+  color: #f09098;
 }
 #nutrition-stats .macro-stat.macro-fat .macro-split-v {
-  color: #d0a4ff;
+  color: #f09098;
+}
+#nutrition-stats .macro-stat.macro-fat .bar-logged {
+  color: #f09098;
 }
 
 @media (max-width: 520px) {
   #nutrition-stats .macro-split-v {
     font-size: 1rem;
+  }
+  #nutrition-stats .bar-amt {
+    font-size: 1rem;
+  }
+  #nutrition-stats .bar-share {
+    font-size: 0.72rem;
+  }
+  #nutrition-stats .macro-stat {
+    padding: 0.75rem 0.7rem;
   }
   #nutrition-stats .macro-split-half:first-child {
     padding-right: 0.4rem;
@@ -1781,6 +1810,85 @@ footer {
 }
 .macro-progress-fill.over {
   background: var(--danger);
+}
+
+/* Today #nutrition-stats daily-target bars. Kitchen pace tracks (.macro-pace-track)
+   and the unscoped .macro-progress-fill rules above stay as they are. */
+#nutrition-stats .bar-head {
+  margin-top: 0.4rem;
+}
+#nutrition-stats .bar-amt {
+  font-size: 1.05rem;
+  font-weight: 700;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  word-break: break-word;
+}
+#nutrition-stats .bar-unit {
+  font-weight: 650;
+  color: var(--text);
+  opacity: 0.88;
+}
+#nutrition-stats .bar-share {
+  margin-top: 0.12rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: 0.01em;
+  font-variant-numeric: tabular-nums;
+}
+#nutrition-stats .macro-progress-track {
+  height: 10px;
+  border-radius: 999px;
+  background: rgba(45, 58, 79, 0.9);
+  overflow: hidden;
+  margin-top: 0.7rem;
+}
+#nutrition-stats .macro-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  min-width: 0;
+  position: relative;
+}
+#nutrition-stats .macro-stat.macro-cals .macro-progress-fill {
+  background: #5ce1a8;
+}
+#nutrition-stats .macro-stat.macro-carbs .macro-progress-fill {
+  background: #3d9cf0;
+}
+#nutrition-stats .macro-stat.macro-protein .macro-progress-fill {
+  background: #f0b429;
+}
+#nutrition-stats .macro-stat.macro-fat .macro-progress-fill {
+  background: #f07178;
+}
+#nutrition-stats .macro-progress-track.is-over {
+  box-shadow: inset 0 0 0 1px rgba(240, 113, 120, 0.7);
+}
+#nutrition-stats .macro-progress-fill.is-over::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: repeating-linear-gradient(
+    -45deg,
+    rgba(255, 255, 255, 0.28) 0 5px,
+    transparent 5px 10px
+  );
+}
+#nutrition-stats .over-pill {
+  display: inline-block;
+  margin-left: 0.35rem;
+  padding: 0.05rem 0.4rem;
+  border-radius: 999px;
+  border: 1px solid rgba(240, 113, 120, 0.55);
+  background: rgba(240, 113, 120, 0.16);
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #f0a0a0;
+  vertical-align: 0.05rem;
 }
 
 /* Pace-relative macro bars (center = expected now in eating window) */
