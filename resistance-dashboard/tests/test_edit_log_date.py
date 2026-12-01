@@ -439,9 +439,9 @@ class HistoryDateMarkup(unittest.TestCase):
 
     def test_cache_bumped(self):
         self.assertNotIn("/app.js?v=hsa-834-1", SW)
-        self.assertIn("/app.js?v=bf-band-75-125-1", HTML)
-        self.assertIn("/app.js?v=bf-band-75-125-1", SW)
-        self.assertIn('const CACHE = "fitdash-shell-v183"', SW)
+        self.assertIn("/app.js?v=today-macro-bars-1", HTML)
+        self.assertIn("/app.js?v=today-macro-bars-1", SW)
+        self.assertIn('const CACHE = "fitdash-shell-v184"', SW)
         self.assertNotIn("/app.js?v=pf-applink-582-1", HTML)
         self.assertNotIn("/app.js?v=pf-applink-582-1", SW)
         self.assertNotIn("/app.js?v=log-date-771-1", HTML)

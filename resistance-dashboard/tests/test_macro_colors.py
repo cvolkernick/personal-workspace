@@ -77,13 +77,24 @@ class MacroColorSwapTests(unittest.TestCase):
                 self.assertNotIn(yellow, body, selector)
 
     def test_fat_stays_purple_on_tiles_and_red_on_trends(self):
-        tiles = {
-            "#nutrition-stats .macro-stat.macro-fat": "#c084fc",
+        # Today tiles now share the Trends fat coral. Chips, the kitchen pace
+        # fill, and inventory pills that this change does not touch stay purple.
+        tile = rule_body(CSS, "#nutrition-stats .macro-stat.macro-fat")
+        self.assertIn("#f07178", tile)
+        self.assertIn("rgba(240, 113, 120, 0.14)", tile)
+        self.assertNotIn("#c084fc", tile)
+        self.assertIn("#f09098", rule_body(CSS, "#nutrition-stats .macro-stat.macro-fat .label"))
+        value = rule_body(CSS, "#nutrition-stats .macro-stat.macro-fat .macro-split-v")
+        self.assertIn("#f09098", value)
+        self.assertNotIn("#d0a4ff", value)
+        self.assertNotIn("#c084fc", value)
+        self.assertIn("#f09098", rule_body(CSS, "#nutrition-stats .macro-stat.macro-fat .bar-logged"))
+        purple = {
             ".macro-chip.macro-fat": "#c084fc",
             ".macro-progress-fill.macro-fat": "#c084fc",
             ".inv-macro-pill.macro-fat": "#d0a4ff",
         }
-        for selector, needle in tiles.items():
+        for selector, needle in purple.items():
             self.assertIn(needle, rule_body(CSS, selector))
         self.assertIn("#f09098", rule_body(CSS, ".chart-summary-chip.chip-fat .chip-v"))
         self.assertIn("#f09098", rule_body(CSS, ".macro-target-pill.pill-f .mtp-v"))

@@ -73,13 +73,15 @@ class TrendsMacroOrder(unittest.TestCase):
         self.assertLess(pills.find("pill-c"), pills.find("pill-p"))
         self.assertLess(pills.find("pill-p"), pills.find("pill-f"))
 
-    def test_today_tiles_stay_protein_carbs_fat(self):
-        protein = HTML.find('id="stat-protein"')
+    def test_today_tiles_are_calories_carbs_protein_fat(self):
+        calories = HTML.find('id="stat-calories"')
         carbs = HTML.find('id="stat-carbs"')
+        protein = HTML.find('id="stat-protein"')
         fat = HTML.find('id="stat-fat"')
-        self.assertGreater(protein, -1)
-        self.assertLess(protein, carbs)
-        self.assertLess(carbs, fat)
+        self.assertGreater(calories, -1)
+        self.assertLess(calories, carbs)
+        self.assertLess(carbs, protein)
+        self.assertLess(protein, fat)
 
 
 class TrendsMuscleSetsPlacement(unittest.TestCase):
@@ -104,12 +106,12 @@ class TrendsMuscleSetsPlacement(unittest.TestCase):
         self.assertIn("#muscle-sets-list {\n    grid-column: 2;", wide)
 
     def test_cache_bumped(self):
-        self.assertIn("/app.js?v=bf-band-75-125-1", HTML)
-        self.assertIn("/app.js?v=bf-band-75-125-1", SW)
-        self.assertIn('const CACHE = "fitdash-shell-v183"', SW)
+        self.assertIn("/app.js?v=today-macro-bars-1", HTML)
+        self.assertIn("/app.js?v=today-macro-bars-1", SW)
+        self.assertIn('const CACHE = "fitdash-shell-v184"', SW)
         self.assertNotIn("/app.js?v=muscle-map-1399", HTML)
         self.assertNotIn("/app.js?v=muscle-map-1399", SW)
-        self.assertIn("/styles.css?v=guardrail-eq-1", HTML)
+        self.assertIn("/styles.css?v=today-macro-bars-1", HTML)
 
 
 if __name__ == "__main__":

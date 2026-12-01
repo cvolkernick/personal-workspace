@@ -1,7 +1,7 @@
 {
   "app.js": {
-    "sha256": "4688275a6da512347d84d7e4d4f1f1e9b11be14388ca253d8d4c4df146a9fe7e",
-    "v": "bf-band-75-125-1"
+    "sha256": "ccb33a76ae799ef415d8bc254a1c01ffa8fca3b6fc0e09f57e0dee6bbbc06c77",
+    "v": "today-macro-bars-1"
   },
   "biomarkers.js": {
     "sha256": "bc0a2bdc40ffc45fab4e8a0716754e67397fa8c0cef1481590b4243fd41a133e",
@@ -36,8 +36,8 @@
     "v": "phase-check-1"
   },
   "styles.css": {
-    "sha256": "21d10699967f6dd2c2e7d6ad7d68399daff32234aee159f9ccbf7a14e5f34b73",
-    "v": "guardrail-eq-1"
+    "sha256": "47f8f80d9f0c19c4ab2b1af2682a7472398945963ee7a6dc7675d016c415a18e",
+    "v": "today-macro-bars-1"
   },
   "supergrok.js": {
     "sha256": "a8305965e54ca1659362eb7169fe7b0a61cd9579f4ccbf746ae3f0f2f4018139",
