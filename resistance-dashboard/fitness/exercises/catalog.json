@@ -1977,7 +1977,7 @@
     },
     {
       "id": "back-extension-45",
-      "name": "45-Degree Back Extension",
+      "name": "Back Extension (Free Weight)",
       "session_types": [
         "legs",
         "pull"
@@ -1997,7 +1997,9 @@
         "hamstrings"
       ],
       "movement": "isolation",
-      "equipment": [
+      "equipment": [],
+      "equipment_any": [
+        "dumbbells",
         "barbell"
       ],
       "default_sets": 3,
@@ -2010,7 +2012,17 @@
       "available": true,
       "starting_load": false,
       "rep_band_locked": true,
-      "notes": "Free-weight back extension on a 45-degree / hyperextension bench. Bodyweight, or a plate held at the chest. Same slot as the back extension machine, and only while the session hinge stays under 2 sets. No starting load until the first log."
+      "load_step_lbs": 5,
+      "aliases": [
+        "45-Degree Back Extension",
+        "45 Degree Back Extension",
+        "Free Weight Back Extension",
+        "Back Extension Freeweight",
+        "45-Degree Hyperextension",
+        "Hyperextension",
+        "Hyperextension Bench"
+      ],
+      "notes": "Free-weight back extension on a 45-degree / hyperextension bench. Bodyweight, or a plate or dumbbell held at the chest. Same slot as the back extension machine, and only while the session hinge stays under 2 sets. No starting load until the first log. Load step is 5 lb."
     },
     {
       "id": "preacher-curl-machine",

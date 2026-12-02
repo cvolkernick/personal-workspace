@@ -124,7 +124,7 @@ class LegsDayCoverage(unittest.TestCase):
         plan = self._legs()
         names = {row["name"] for row in plan["exercises"]}
         dead = names & {"Barbell Deadlift", "Trap-Bar Deadlift", "RDL"}
-        backs = names & {"Back Extension Machine", "45-Degree Back Extension"}
+        backs = names & {"Back Extension Machine", "Back Extension (Free Weight)"}
         self.assertFalse(dead and backs, names)
         self.assertLessEqual(len(dead) + len(backs), 1, names)
 
@@ -234,7 +234,10 @@ class LegsDayCoverage(unittest.TestCase):
         self.assertEqual(by_id["cable-crunch"]["equipment"], ["cable"])
         self.assertEqual(by_id["back-extension-45"]["primary_muscles"], ["lower_back", "glutes"])
         self.assertEqual(by_id["back-extension-45"]["secondary_muscles"], ["hamstrings"])
-        self.assertEqual(by_id["back-extension-45"]["equipment"], ["barbell"])
+        self.assertEqual(by_id["back-extension-45"]["name"], "Back Extension (Free Weight)")
+        self.assertEqual(by_id["back-extension-45"]["equipment"], [])
+        self.assertEqual(by_id["back-extension-45"]["equipment_any"], ["dumbbells", "barbell"])
+        self.assertEqual(by_id["back-extension-45"]["load_step_lbs"], 5)
         plan = self._legs()
         for name in ("Leg Extension Machine", "Ab Crunch Machine", "Cable Crunch", "Roman Chair Knee Raise"):
             matches = [item for item in plan["exercises"] if item["name"] == name]

@@ -559,7 +559,10 @@ class GrokClamp(unittest.TestCase):
         names = [e["name"] for e in out["workout"]["exercises"]]
         self.assertNotIn("Assisted Pullups", names)
         self.assertIn("DB Curls", names)
-        self.assertLessEqual(out["workout"]["exercises"][0]["prescription"]["weight_lbs"], 50)
+        # Index by name: the free-weight back extension (dumbbells OR barbell) can
+        # now be seeded ahead of the Grok rows on a dumbbell-only rack.
+        curls = next(e for e in out["workout"]["exercises"] if e["name"] == "DB Curls")
+        self.assertLessEqual(curls["prescription"]["weight_lbs"], 50)
 
 
 class UiIsGearNotExercises(unittest.TestCase):

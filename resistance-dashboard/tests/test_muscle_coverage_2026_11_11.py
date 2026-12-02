@@ -561,7 +561,7 @@ class ScoreboardTests(unittest.TestCase):
         # One hinge. A deadlift and a back extension are not both in the list.
         hinges = [name for name in names if name in {
             "RDL", "Barbell Deadlift", "Trap-Bar Deadlift",
-            "Back Extension Machine", "45-Degree Back Extension",
+            "Back Extension Machine", "Back Extension (Free Weight)",
         }]
         self.assertLessEqual(len(hinges), 1, names)
         lower = _credit(plan, "lower_back")
@@ -654,7 +654,7 @@ class ScoreboardTests(unittest.TestCase):
         )
         hinge_names = {
             "RDL", "Barbell Deadlift", "Trap-Bar Deadlift",
-            "Back Extension Machine", "45-Degree Back Extension",
+            "Back Extension Machine", "Back Extension (Free Weight)",
         }
         self.assertLessEqual(sum(name in hinge_names for name in names), 1, names)
         self.assertLessEqual(_hard_sets(plan), 14)
