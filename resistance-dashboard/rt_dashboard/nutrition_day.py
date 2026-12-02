@@ -51,6 +51,15 @@ keeps the cumulative midnight→now total (#886) and is not clipped to
 wake→now. ``calories_burned_today`` and ``trends_calories_burned`` stay
 the wake-window partition for pacing and other nutrition-day callers.
 The card does not add that partition on top of the civil total.
+
+Today cards (2026-12-02, approved t368u)
+========================================
+The Today tab no longer uses the waking day. Hydration pacing, calorie
+pacing, Logged today, Today so far and the meal planner's consumed /
+leftovers all use the ET calendar day (midnight → now) via
+``compose_civil_today``, the same totals as in-vs-out **in**. This module
+stays as the library for historical wake-day partitions and non-Today
+callers.
 """
 
 from __future__ import annotations
@@ -1096,6 +1105,69 @@ def sum_intake_for_civil_day(
         "food_log_count": count,
         "source": "civil_day_logs" if count else "none",
         "date": start.strftime("%Y-%m-%d"),
+    }
+
+
+def compose_civil_today(
+    food_logs: Optional[Sequence[Any]],
+    *,
+    now: Optional[datetime] = None,
+    tz_name: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Today-card intake on the ET calendar day (midnight → now).
+
+    Totals come from ``sum_intake_for_civil_day`` — the same function the
+    calories-in-vs-out card uses for **in** — so Logged today, Today so far,
+    calorie pacing, the meal planner and in-vs-out can never disagree.
+    Rows / micros use the identical ``[local midnight, now)`` filter.
+    A 12:30 AM log belongs to the new date, not to yesterday's wake.
+    """
+    from .nutrition_micros import micros_from_nutrients
+
+    clock = _clock(now, tz_name)
+    tz = clock.tzinfo
+    start = clock.replace(hour=0, minute=0, second=0, microsecond=0)
+    totals = sum_intake_for_civil_day(food_logs, now=clock)
+    rows: List[dict] = []
+    nutrient_maps: List[Any] = []
+    for log in food_logs or []:
+        dt = food_log_event_time(log, default_tz=tz)
+        if dt is None:
+            continue
+        dt = dt.astimezone(tz)
+        if dt < start or dt >= clock:
+            continue
+        d = food_log_as_dict(log)
+        if not d:
+            continue
+        nutrient_maps.append(d.get("nutrients"))
+        row = dict(d) if isinstance(log, dict) else copy.deepcopy(d)
+        if not row.get("micros"):
+            row_micros = micros_from_nutrients(row.get("nutrients"))
+            if row_micros:
+                row["micros"] = row_micros
+        rows.append(row)
+    from .nutrition_micros import sum_micros
+
+    micros = sum_micros(nutrient_maps) if rows else {}
+    consumed: Dict[str, Any] = {
+        "calories": totals["calories"],
+        "protein_g": totals["protein_g"],
+        "carbs_g": totals["carbs_g"],
+        "fat_g": totals["fat_g"],
+        "date": totals["date"],
+        "source": totals["source"],
+        "food_log_count": int(totals["food_log_count"] or 0),
+        "clock": "calendar_day",
+        "window_start": start.isoformat(timespec="seconds"),
+        "cutoff": clock.isoformat(timespec="seconds"),
+    }
+    if micros:
+        consumed["micros"] = micros
+    return {
+        "date": totals["date"],
+        "today_consumed": consumed,
+        "food_logs_today": rows,
     }
 
 

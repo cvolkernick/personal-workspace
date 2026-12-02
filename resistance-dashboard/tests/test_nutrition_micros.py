@@ -231,7 +231,9 @@ class TestDashboardTodayConsumedMicros(unittest.TestCase):
         src = (ROOT / "api" / "dashboard.py").read_text(encoding="utf-8")
         self.assertIn("today_consumed_from_nutrition", src)
         self.assertIn("merge_day_micros", src)
-        self.assertIn("food_logs_for_day", src)
+        # Today rows now come from the calendar-day composer (t368u), which
+        # attaches the same per-row micros.
+        self.assertIn("compose_civil_today", src)
         logs = [
             FoodLogEntry(
                 date="2026-09-08",
@@ -244,6 +246,19 @@ class TestDashboardTodayConsumedMicros(unittest.TestCase):
         self.assertEqual(rows[0]["micros"]["fiber_g"], 8)
         self.assertEqual(rows[0]["micros"]["sodium_mg"], 40)
         self.assertEqual(rows[0]["micros"]["sugar_g"], 6)
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        from rt_dashboard.nutrition_day import compose_civil_today
+
+        civil = compose_civil_today(
+            logs,
+            now=datetime(2026, 9, 8, 20, 0, tzinfo=ZoneInfo("America/New_York")),
+        )
+        crow = civil["food_logs_today"][0]
+        self.assertEqual(crow["micros"]["fiber_g"], 8)
+        self.assertEqual(crow["micros"]["sodium_mg"], 40)
+        self.assertEqual(civil["today_consumed"]["micros"]["fiber_g"], 8)
 
 
 class TestMicrosLineFromStoreJs(unittest.TestCase):

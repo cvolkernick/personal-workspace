@@ -3351,7 +3351,7 @@ body.m-shell .quest-card {
   margin-left: auto;
 }
 
-/* Wake / bed / % window / paced / target (and calorie equivalents) live under the bar. */
+/* Calendar day · % of window · window 7:00 AM–11:00 PM ET · target source live under the bar. */
 .hydration-pacing-footer,
 .calorie-bar-footer {
   display: block;

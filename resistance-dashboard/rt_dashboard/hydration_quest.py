@@ -2,7 +2,7 @@
 
 Progress is the civil-day total already on the health series (Hidrate
 ``Day.totalAmount`` when that date has a Hidrate Day; Google Health only
-when it does not). Rows are not summed. The wake-window sip bar stays on
+when it does not). Rows are not summed. The calendar-day sip bar stays on
 the Today pacing card and does not complete this quest.
 
 Target is the same number the pacing card uses (``hydration_bars``):

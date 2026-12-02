@@ -522,7 +522,7 @@ def _sip_count(pacing: Dict[str, Any]) -> Optional[int]:
 
 
 def _sip_aware_pacing(pacing: Dict[str, Any]) -> bool:
-    """True only when wake-window pace used real sip times — not civil midnight."""
+    """True only when pace used real sip times (date-only day rows never count)."""
     flag = pacing.get("sip_aware")
     if flag is True:
         return True
@@ -547,7 +547,8 @@ def _hydration_wake(payload: Dict[str, Any]) -> Dict[str, Any]:
     if not isinstance(pacing, dict):
         return _empty_hydration_wake()
     sip_count = _sip_count(pacing)
-    # Wake-window actual only. Civil-day ml is informational — never the pace source.
+    # Calendar-day timed sips (ET midnight → now), same as the Today card.
+    # Date-only civil_day_ml is informational — never the pace source.
     if not _sip_aware_pacing(pacing):
         return {
             "consumed": None,
@@ -559,6 +560,7 @@ def _hydration_wake(payload: Dict[str, Any]) -> Dict[str, Any]:
             "civil_day_ml": pacing.get("civil_day_ml"),
             "sip_aware": False,
             "sip_count": sip_count if sip_count is not None else 0,
+            "clock": "calendar_day",
         }
     return {
         "consumed": pacing.get("consumed"),
@@ -574,9 +576,11 @@ def _hydration_wake(payload: Dict[str, Any]) -> Dict[str, Any]:
         "intake_source": pacing.get("intake_source"),
         "window_fraction": pacing.get("window_fraction"),
         "status": pacing.get("status"),
+        "window_state": pacing.get("window_state"),
         "civil_day_ml": pacing.get("civil_day_ml"),
         "sip_aware": True,
         "sip_count": sip_count,
+        "clock": "calendar_day",
     }
 
 
@@ -1241,6 +1245,8 @@ def _export_agent_today_body(
         "date": day or None,
         "ai_planner": planner or public_snapshot(),
         "workout": _workout_today(data, today_board, day),
+        # Key name kept for agent API compatibility; the content is the
+        # calendar-day hydration card (ET midnight → now, 7 AM–11 PM pace).
         "hydration_wake": _hydration_wake(data),
         "bottle": _bottle(data),
         "wake_window": _wake_window(data),

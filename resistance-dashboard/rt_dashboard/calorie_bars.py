@@ -1,8 +1,14 @@
-"""Calorie pacing (eating window overlay) and civil-day in/out delta.
+"""Calorie pacing and civil-day in/out delta for the Today tab.
 
-Nutrition *totals* (consumed, remaining, in/out) use the canonical
-wake-to-sleep day (``nutrition_day``, issue #828). The eating window
-only sets the pace fraction — food outside the window still counts.
+Today-card *totals* (consumed, remaining, in/out) use the ET calendar day,
+midnight → now (approved 2026-12-02, t368u). Logged today kcal equals the
+in-vs-out **in** figure by construction.
+
+Pace uses a fixed 7:00 AM–11:00 PM window inside that calendar day
+(``calendar_day_pace_window``), never last wake / bedtime / ``empty_at``:
+before 7:00 AM there is no ahead/behind call ("window opens 7:00 AM"),
+inside the window pace is linear, after 11:00 PM expected = full target.
+``eating_window_fraction`` stays as a library helper for non-Today callers.
 """
 
 from __future__ import annotations
@@ -282,6 +288,87 @@ def eating_window_fraction(
     }
 
 
+# Fixed Today pace window inside the ET calendar day (approved t368u).
+PACE_WINDOW_START_HOUR = 7
+PACE_WINDOW_END_HOUR = 23
+PACE_WINDOW_OPENS_LABEL = "7:00 AM"
+PACE_WINDOW_CLOSES_LABEL = "11:00 PM"
+
+
+def _tz_short_label(now: datetime) -> str:
+    key = str(getattr(now.tzinfo, "key", "") or "")
+    if key in ("America/New_York", "US/Eastern"):
+        return "ET"
+    return str(now.tzname() or "").strip()
+
+
+def pace_window_label(now: Optional[datetime] = None) -> str:
+    """Athlete-facing window label, e.g. ``window 7:00 AM–11:00 PM ET``."""
+    tz = _tz_short_label(now) if now is not None else "ET"
+    base = f"window {PACE_WINDOW_OPENS_LABEL}–{PACE_WINDOW_CLOSES_LABEL}"
+    return f"{base} {tz}".strip()
+
+
+def calendar_day_pace_window(
+    *,
+    now: Optional[datetime] = None,
+    tz_name: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Pace fraction on the fixed 7:00 AM–11:00 PM window of today's date.
+
+    Depends only on the clock: no ``last_wake_at``, bedtime or ``empty_at``.
+
+    * before 7:00 AM: fraction 0, ``state`` = ``before`` (no ahead/behind).
+    * 7:00 AM–11:00 PM: fraction = elapsed / 16h, ``state`` = ``open``.
+    * 11:00 PM–midnight: fraction 1.0, ``state`` = ``after``.
+    """
+    if now is None or tz_name:
+        from .timeutil import local_now
+
+        now = local_now(tz_name, now=now)
+    elif now.tzinfo is None:
+        from .timeutil import local_tz
+
+        now = now.replace(tzinfo=timezone.utc).astimezone(local_tz(tz_name))
+
+    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    start = now.replace(
+        hour=PACE_WINDOW_START_HOUR, minute=0, second=0, microsecond=0
+    )
+    end = now.replace(hour=PACE_WINDOW_END_HOUR, minute=0, second=0, microsecond=0)
+    total = max(1.0, (end - start).total_seconds())
+    if now < start:
+        state = "before"
+        frac = 0.0
+        elapsed = 0.0
+    elif now >= end:
+        state = "after"
+        frac = 1.0
+        elapsed = total
+    else:
+        state = "open"
+        elapsed = (now - start).total_seconds()
+        frac = max(0.0, min(1.0, elapsed / total))
+    hours_left = max(0.0, (end - now).total_seconds() / 3600.0)
+    return {
+        "fraction": round(frac, 4),
+        "hours_elapsed": round(max(0.0, elapsed / 3600.0), 2),
+        "hours_total": round(total / 3600.0, 2),
+        "hours_left": round(hours_left, 2),
+        "window_start": start.isoformat(timespec="seconds"),
+        "window_end": end.isoformat(timespec="seconds"),
+        "day_start": day_start.isoformat(timespec="seconds"),
+        "date": day_start.strftime("%Y-%m-%d"),
+        "state": state,
+        "open": state == "open",
+        "opens_at": PACE_WINDOW_OPENS_LABEL,
+        "closes_at": PACE_WINDOW_CLOSES_LABEL,
+        "label": pace_window_label(now),
+        "clock": "calendar_day",
+        "source": "calendar_day_window",
+    }
+
+
 # Calories: green (and the "on pace" label) within ±10% of paced expected,
 # both over and under. Other macros/micros keep the 5% ladder.
 CALORIE_PACE_GREEN_MAX = 0.10
@@ -304,16 +391,21 @@ def calorie_pacing(
     consumed: float,
     target: float,
     window_fraction: float,
+    window_state: str = "open",
 ) -> Dict[str, Any]:
-    """Paced budget vs actual intake for the eating-window progress bar.
+    """Paced budget vs calendar-day intake for the calorie pacing bar.
 
     paced_budget = target * clamp(window_fraction, 0, 1)
     fill_pct = consumed / target (0–100+, capped display later)
     expected_pct = window_fraction * 100  (marker on the track)
+    ``window_state`` = ``before`` (pre 7:00 AM): totals only, status
+    ``start``, no ahead/behind call.
     """
     consumed = max(0.0, float(consumed or 0))
     target = max(0.0, float(target or 0))
     frac = max(0.0, min(1.0, float(window_fraction or 0)))
+    if str(window_state or "") == "before":
+        frac = 0.0
 
     if target <= 0:
         return {
@@ -333,9 +425,26 @@ def calorie_pacing(
     expected_pct = frac * 100.0
     delta = consumed - paced  # + ahead of pace, − behind
 
+    if str(window_state or "") == "before":
+        # Before 7:00 AM: no judgment on overnight intake on the new date.
+        return {
+            "consumed": round(consumed, 1),
+            "target": round(target, 1),
+            "window_fraction": 0.0,
+            "paced_budget": 0.0,
+            "delta_vs_pace": 0.0,
+            "fill_pct": round(fill_pct, 1),
+            "expected_pct": 0.0,
+            "status": "start",
+            "window_state": "before",
+            "summary": (
+                f"{consumed:g} / {target:g} kcal · window opens "
+                f"{PACE_WINDOW_OPENS_LABEL}"
+            ),
+        }
     if frac <= 0.02 and consumed <= 0:
         status = "start"
-        summary = f"Eating window just opened · target {target:g} kcal"
+        summary = f"Pace window just opened · target {target:g} kcal"
     elif _calorie_on_pace(delta=delta, paced=paced, target=target):
         status = "on_pace"
         summary = (
@@ -531,6 +640,7 @@ def micro_pace_vs_expected(
     target: Optional[float],
     window_fraction: float,
     kind: str,
+    window_state: str = "open",
 ) -> Dict[str, Any]:
     """Pace a micro: missing logged values stay muted — never fabricated as 0."""
     tgt = float(target) if target is not None else 0.0
@@ -547,6 +657,7 @@ def micro_pace_vs_expected(
         target=tgt,
         window_fraction=window_fraction,
         kind=kind,
+        window_state=window_state,
     )
 
 
@@ -556,6 +667,7 @@ def pace_vs_expected(
     target: float,
     window_fraction: float,
     kind: str = "calories",
+    window_state: str = "open",
 ) -> Dict[str, Any]:
     """Signed deviation from paced expected intake (center = on pace).
 
@@ -577,6 +689,9 @@ def pace_vs_expected(
 
     Protein *over* is looser (green to 15%, yellow to 30%) — surplus protein on
     a cut is usually fine; under-protein stays on the tight ladder.
+
+    ``window_state="before"`` (before 7:00 AM on the calendar day): muted,
+    status ``start``, no ahead/behind side — intake vs day target only.
     """
     consumed = max(0.0, float(consumed or 0))
     target = max(0.0, float(target or 0))
@@ -602,6 +717,29 @@ def pace_vs_expected(
             "summary": f"Set a {kind_key} target to pace intake.",
         }
 
+    if str(window_state or "") == "before":
+        unit = _pace_unit(kind_key)
+        return {
+            "kind": kind_key,
+            "direction": direction,
+            "consumed": round(consumed, 1),
+            "target": round(target, 1),
+            "window_fraction": 0.0,
+            "paced_expected": 0.0,
+            "delta_vs_pace": 0.0,
+            "rel_error": None,
+            "side": "start",
+            "band": "muted",
+            "color": "muted",
+            "bar_pct": 0.0,
+            "status": "start",
+            "window_state": "before",
+            "summary": (
+                f"{consumed:g} / {target:g} {unit} · window opens "
+                f"{PACE_WINDOW_OPENS_LABEL}"
+            ),
+        }
+
     paced = target * frac
     # Denom avoids divide-by-near-zero early in the window
     rel_denom = _pace_rel_denom(paced, target)
@@ -616,7 +754,7 @@ def pace_vs_expected(
         band = "green"
         color = "green"
         status = "start"
-        summary = f"{kind_key}: window opening · day target {target:g}"
+        summary = f"{kind_key}: pace window opening · day target {target:g}"
     else:
         if abs(delta) < 0.5 or rel < 0.005:
             side = "on"
@@ -700,6 +838,8 @@ def civil_day_macros(today_consumed: Optional[dict] = None) -> Dict[str, float]:
 def pace_clock_copy(window_source: Optional[str] = None) -> str:
     """Athlete-facing label for which clock pace / on-pace / ahead / behind uses."""
     src = str(window_source or "").strip()
+    if src == "calendar_day_window":
+        return f"calendar day · {pace_window_label()}"
     if src == "civil_day_after_empty":
         return "pace clock = calendar day (after bedtime)"
     if src in ("civil_day_fallback", "civil_day_before_wake"):
@@ -892,11 +1032,15 @@ def build_calorie_bars_payload(
 ) -> Dict[str, Any]:
     """Compose both bar payloads for the dashboard JSON.
 
-    Pacing stays on the wake-to-sleep nutrition day (#828).
-    ``eating_window_fraction`` is the pace overlay only — food outside
-    the window still counts. After ``empty_at`` the fraction is 1.0
-    while still on this waking day (kitchen-closed overnight is a
-    planner guard, not a second consumed clock).
+    Every number on the calorie pacing card, Logged today and Today so far
+    is the ET calendar day (midnight → now), the same ``in`` as the
+    in-vs-out card (approved 2026-12-02, t368u). A 12:30 AM log counts on
+    the new date.
+
+    Pace uses ``calendar_day_pace_window`` (fixed 7:00 AM–11:00 PM, clock
+    only). ``sleep_battery`` / ``last_wake_at`` / ``empty_at`` never move
+    the pace fraction. ``nutrition_day`` stays in the payload as metadata
+    only.
 
     The in-vs-out card is the local civil calendar day (#892). Out is
     the wearable row for that date, including sleep hours already in
@@ -915,12 +1059,14 @@ def build_calorie_bars_payload(
 
     from .nutrition_day import (
         civil_burn_on,
+        compose_civil_today,
         compose_nutrition_today,
         parse_dt,
-        sum_intake_for_civil_day,
     )
 
     bat = sleep_battery or {}
+    # Waking-day composition is kept only for metadata and the single-number
+    # burned fallback below (in-vs-out math unchanged). Not a Today total.
     composed = compose_nutrition_today(
         now=now,
         tz_name=tz_name,
@@ -931,86 +1077,75 @@ def build_calorie_bars_payload(
         calories_burned=calories_burned,
     )
     nd = nutrition_day if isinstance(nutrition_day, dict) else composed["nutrition_day"]
-    waking = composed["today_consumed"]
     caller = today_consumed or {}
-    if int(waking.get("food_log_count") or 0) > 0:
-        used = waking
-        pacing_source = "waking_day_logs"
-    elif any(float(caller.get(k) or 0) for k in ("calories", "protein_g", "carbs_g", "fat_g")):
-        used = {
-            "calories": float(caller.get("calories") or 0),
-            "protein_g": float(caller.get("protein_g") or 0),
-            "carbs_g": float(caller.get("carbs_g") or 0),
-            "fat_g": float(caller.get("fat_g") or 0),
-        }
-        pacing_source = str(caller.get("source") or "caller")
-    else:
-        used = waking
-        pacing_source = str(waking.get("source") or "none")
 
-    if food_logs is not None:
-        civil_logged = sum_intake_for_civil_day(food_logs, now=now)
-        civil_macros = {
-            "calories": civil_logged["calories"],
-            "protein_g": civil_logged["protein_g"],
-            "carbs_g": civil_logged["carbs_g"],
-            "fat_g": civil_logged["fat_g"],
-        }
-    else:
-        civil_logged = None
-        civil_macros = civil_day_macros(caller)
-    targets = targets or {}
-    target = float(targets.get("calories") or 0)
-
+    # Meal-slot timing (planner regen) keeps its wake → empty bounds; that is
+    # a later Nourish pass. Exposed as ``meal_window`` only — never pace.
     nd_start = parse_dt(nd.get("start")) or parse_dt(bat.get("last_wake_at"))
     bat_empty = parse_dt(bat.get("empty_at"))
-    empty_for_pace = None
+    empty_for_meals = None
     if bat_empty is not None and nd_start is not None and bat_empty > nd_start:
-        empty_for_pace = bat_empty
-    window = eating_window_fraction(
+        empty_for_meals = bat_empty
+    meal_window = eating_window_fraction(
         now=now,
         tz_name=tz_name,
         last_wake_at=nd_start,
-        empty_at=empty_for_pace,
+        empty_at=empty_for_meals,
         awake_budget_hours=float(bat.get("awake_budget_hours") or 15.0),
     )
-    win_intake = sum_intake_in_window(
-        food_logs,
-        window_start=window.get("window_start"),
-        window_end=window.get("window_end"),
-        now=now,
-    )
-    pacing_consumed = float(used.get("calories") or 0)
-    macro_intake = {
-        "calories": float(used.get("calories") or 0),
-        "protein_g": float(used.get("protein_g") or 0),
-        "carbs_g": float(used.get("carbs_g") or 0),
-        "fat_g": float(used.get("fat_g") or 0),
-    }
-    micro_src = used if used.get("micros") else (win_intake if win_intake.get("log_count") else caller)
+
+    if food_logs is not None:
+        civil_today = compose_civil_today(food_logs, now=now)["today_consumed"]
+        civil_logged: Optional[Dict[str, Any]] = civil_today
+        used: Dict[str, Any] = civil_today
+        pacing_source = (
+            "calendar_day_logs"
+            if int(civil_today.get("food_log_count") or 0) > 0
+            else "none"
+        )
+    else:
+        civil_logged = None
+        used = caller
+        pacing_source = str(caller.get("source") or "caller") if caller else "none"
+    civil_macros = civil_day_macros(used)
+    targets = targets or {}
+    target = float(targets.get("calories") or 0)
+
+    window = calendar_day_pace_window(now=now)
+    window_state = str(window.get("state") or "open")
+    pace_clock = f"calendar day · {window.get('label')}"
+    pacing_consumed = float(civil_macros["calories"])
+    macro_intake = dict(civil_macros)
+    micro_src = used
 
     def _micro_consumed(key: str) -> Optional[float]:
-        v = present_micro(micro_src, key)
-        if v is not None:
-            return v
-        if micro_src is not caller:
-            return present_micro(caller, key)
-        return None
+        # Calendar-day value or None (omitted) — never another clock's micros.
+        return present_micro(micro_src, key)
 
     frac = float(window["fraction"])
     pacing = calorie_pacing(
         consumed=pacing_consumed,
         target=target,
         window_fraction=frac,
+        window_state=window_state,
     )
     pacing["window"] = window
+    pacing["window_state"] = window_state
+    pacing["clock"] = "calendar_day"
     pacing["intake_source"] = pacing_source
-    pacing["window_intake"] = win_intake
+    pacing["window_intake"] = {
+        "calories": civil_macros["calories"],
+        "protein_g": civil_macros["protein_g"],
+        "carbs_g": civil_macros["carbs_g"],
+        "fat_g": civil_macros["fat_g"],
+        "log_count": int(used.get("food_log_count") or 0),
+        "source": pacing_source,
+    }
+    pacing["food_log_count"] = int(used.get("food_log_count") or 0)
     pacing["civil_day_consumed"] = civil_macros["calories"]
     pacing["civil_day"] = civil_macros
-    pacing["waking_day_consumed"] = round(pacing_consumed, 1)
     pacing["nutrition_day"] = nd
-    pacing["pace_clock"] = pace_clock_copy(window.get("source"))
+    pacing["pace_clock"] = pace_clock
 
     # Severity band for the main calorie pacing fill (same ladder as macros)
     cal_pace = pace_vs_expected(
@@ -1018,50 +1153,48 @@ def build_calorie_bars_payload(
         target=target,
         window_fraction=frac,
         kind="calories",
+        window_state=window_state,
     )
-    pacing["band"] = cal_pace.get("band")
-    pacing["color"] = cal_pace.get("color")
-    pacing["rel_error"] = cal_pace.get("rel_error")
+    if window_state == "before":
+        # Neutral "start" fill until the window opens (no band judgment).
+        pacing["band"] = None
+        pacing["color"] = None
+        pacing["rel_error"] = None
+    else:
+        pacing["band"] = cal_pace.get("band")
+        pacing["color"] = cal_pace.get("color")
+        pacing["rel_error"] = cal_pace.get("rel_error")
+
+    def _pace(consumed_v: float, key: str, kind: str) -> Dict[str, Any]:
+        return pace_vs_expected(
+            consumed=consumed_v,
+            target=float(targets.get(key) or 0),
+            window_fraction=frac,
+            kind=kind,
+            window_state=window_state,
+        )
+
+    def _micro(key: str, kind: str) -> Dict[str, Any]:
+        return micro_pace_vs_expected(
+            consumed=_micro_consumed(key),
+            target=_resolved_micro_target(targets, recommended_targets, key),
+            window_fraction=frac,
+            kind=kind,
+            window_state=window_state,
+        )
 
     macro_pace = {
         "calories": cal_pace,
-        "protein_g": pace_vs_expected(
-            consumed=macro_intake["protein_g"],
-            target=float(targets.get("protein_g") or 0),
-            window_fraction=frac,
-            kind="protein",
-        ),
-        "carbs_g": pace_vs_expected(
-            consumed=macro_intake["carbs_g"],
-            target=float(targets.get("carbs_g") or 0),
-            window_fraction=frac,
-            kind="carbs",
-        ),
-        "fat_g": pace_vs_expected(
-            consumed=macro_intake["fat_g"],
-            target=float(targets.get("fat_g") or 0),
-            window_fraction=frac,
-            kind="fat",
-        ),
-        "fiber_g": micro_pace_vs_expected(
-            consumed=_micro_consumed("fiber_g"),
-            target=_resolved_micro_target(targets, recommended_targets, "fiber_g"),
-            window_fraction=frac,
-            kind="fiber",
-        ),
-        "sugar_g": micro_pace_vs_expected(
-            consumed=_micro_consumed("sugar_g"),
-            target=_resolved_micro_target(targets, recommended_targets, "sugar_g"),
-            window_fraction=frac,
-            kind="sugar",
-        ),
-        "sodium_mg": micro_pace_vs_expected(
-            consumed=_micro_consumed("sodium_mg"),
-            target=_resolved_micro_target(targets, recommended_targets, "sodium_mg"),
-            window_fraction=frac,
-            kind="sodium",
-        ),
+        "protein_g": _pace(macro_intake["protein_g"], "protein_g", "protein"),
+        "carbs_g": _pace(macro_intake["carbs_g"], "carbs_g", "carbs"),
+        "fat_g": _pace(macro_intake["fat_g"], "fat_g", "fat"),
+        "fiber_g": _micro("fiber_g", "fiber"),
+        "sugar_g": _micro("sugar_g", "sugar"),
+        "sodium_mg": _micro("sodium_mg", "sodium"),
         "window_fraction": round(frac, 4),
+        "window_state": window_state,
+        "window": window,
+        "clock": "calendar_day",
         "intake_source": pacing_source,
         "window_macros": {
             "calories": round(macro_intake["calories"], 1),
@@ -1070,7 +1203,7 @@ def build_calorie_bars_payload(
             "fat_g": round(macro_intake["fat_g"], 1),
         },
         "civil_day": civil_macros,
-        "pace_clock": pace_clock_copy(window.get("source")),
+        "pace_clock": pace_clock,
     }
     for mk in ("fiber_g", "sugar_g", "sodium_mg"):
         mv = _micro_consumed(mk)
@@ -1109,6 +1242,11 @@ def build_calorie_bars_payload(
         "delta": delta,
         "macro_pace": macro_pace,
         "nutrition_day": nd,
+        "meal_window": {
+            "window_start": meal_window.get("window_start"),
+            "window_end": meal_window.get("window_end"),
+            "source": meal_window.get("source"),
+        },
     }
 
 

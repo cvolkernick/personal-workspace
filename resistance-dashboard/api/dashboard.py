@@ -400,7 +400,6 @@ def dashboard_body(headers, query: str = "") -> tuple[int, dict]:
     recovery_dict["sparse"] = not had_real_sleep
 
     from rt_dashboard.nutrition_day import compose_nutrition_today, publish_civil_inout_chart
-    from rt_dashboard.nutrition_planner import food_logs_for_day
 
     _sleep_iv = list(getattr(health, "sleep_intervals", None) or [])
     _daily_sleep = [s for s in (health.sleep or []) if float(s.sleep_hours or 0) > 0]
@@ -416,12 +415,13 @@ def dashboard_body(headers, query: str = "") -> tuple[int, dict]:
     )
     nd = composed["nutrition_day"]
     day_key = str(nd.get("day_id") or today)
-    consumed = composed["today_consumed"] or _today_consumed(
-        health, today, now=now, tz_name=tz_name, sleep_battery=sleep_battery
-    )
-    today_logs = composed["food_logs_today"] or food_logs_for_day(
-        health.food_logs or [], as_of=today
-    )
+    # Today cards + planner consumed: ET calendar day (midnight → now), the
+    # same totals as calories-in-vs-out "in" (approved t368u). Same as Pi.
+    from rt_dashboard.nutrition_day import compose_civil_today
+
+    civil_today = compose_civil_today(health.food_logs or [], now=now, tz_name=tz_name)
+    consumed = civil_today["today_consumed"]
+    today_logs = civil_today["food_logs_today"]
     burned_today = composed.get("calories_burned_today")
 
     errors = list(sess_err + health_err)
