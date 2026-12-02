@@ -747,7 +747,43 @@
         15
       ],
       "priority": 3,
-      "available": true
+      "available": false,
+      "notes": "Credit-only. Kept for history and the Log picker. Dumbbell Shrugs are the programmed shrug (wrist-friendlier than a Smith or barbell hang). Do not invent a starting load on the replacement."
+    },
+    {
+      "id": "db-shrugs",
+      "name": "Dumbbell Shrugs",
+      "session_types": [
+        "pull"
+      ],
+      "primary_muscles": [
+        "traps"
+      ],
+      "secondary_muscles": [],
+      "volume_primary": [
+        "traps"
+      ],
+      "volume_secondary": [],
+      "movement": "isolation",
+      "equipment": [
+        "dumbbells"
+      ],
+      "default_sets": 3,
+      "default_reps": 12,
+      "rep_range": [
+        10,
+        15
+      ],
+      "priority": 3,
+      "available": true,
+      "starting_load": false,
+      "rep_band_locked": true,
+      "aliases": [
+        "Dumbbell Shrugs",
+        "DB Shrugs",
+        "Neutral DB Shrugs"
+      ],
+      "notes": "Neutral-grip dumbbell shrug for upper traps. Same shrug slot as Smith / Barbell Shrugs; only one shrug per session. No starting load until the first log. Log the weight in one hand."
     },
     {
       "id": "db-floor-press",
@@ -1847,7 +1883,7 @@
       ],
       "priority": 4,
       "available": false,
-      "notes": "Credit-only alias for logged Barbell Shrugs. Smith shrugs stay the programmed shrug."
+      "notes": "Credit-only alias for logged Barbell Shrugs. Dumbbell Shrugs are the programmed shrug. A straight barbell hang is not the wrist-friendly swap."
     },
     {
       "id": "hack-squat",

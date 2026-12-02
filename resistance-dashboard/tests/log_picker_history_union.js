@@ -107,7 +107,8 @@ assert(g.Push.includes("Smith Incline Bench"), "seed Push has Smith Incline Benc
 for (const bad of ["Smith Flat Press", "Smith Bench"]) {
   assert(!Object.values(g).some((v) => v.includes(bad)), "no " + bad + " option");
 }
-assert(g.Push.includes("Smith Shrugs") && g.Pull.includes("Smith Shrugs"), "Smith Shrugs in Push and Pull");
+assert(g.Pull.includes("Dumbbell Shrugs") && !(g.Push || []).includes("Dumbbell Shrugs"), "Dumbbell Shrugs is the Pull shrug");
+assert(!Object.values(g).some((v) => v.includes("Smith Shrugs")), "credit-only Smith Shrugs only appears with history");
 assert(!Object.values(g).some((v) => v.includes("Calf Raises")), "seed shows Calf Extensions, not Calf Raises");
 assert(g.Legs.includes("Calf Extensions"), "Calf Extensions under Legs");
 
