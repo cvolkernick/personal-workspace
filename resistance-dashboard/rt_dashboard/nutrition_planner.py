@@ -1835,6 +1835,7 @@ def generate_meal_plan(
     locked_slots: Optional[dict] = None,
     banned_slots: Optional[dict] = None,
     training_day: Optional[bool] = None,
+    recipe_logs: Optional[Sequence[dict]] = None,
 ) -> dict:
     """
     Greedy remaining-day plan from stocked ingredients.
@@ -1927,6 +1928,7 @@ def generate_meal_plan(
         sleep_battery=sleep_battery,
         sleep_intervals=sleep_intervals,
         tz_name=resolved_tz,
+        recipe_logs=recipe_logs,
     )
     remaining_before = remaining_macros(targets, consumed)
     rem = remaining_macros(targets, consumed)
@@ -3150,6 +3152,7 @@ def _consumed_for_planner(
     sleep_battery: Optional[dict] = None,
     sleep_intervals: Optional[Sequence[Any]] = None,
     tz_name: Optional[str] = None,
+    recipe_logs: Optional[Sequence[dict]] = None,
 ) -> tuple:
     """Calendar-day intake (ET midnight → now) for remaining / leftovers.
 
@@ -3158,6 +3161,10 @@ def _consumed_for_planner(
     last night's waking-day meals do not. Eating-window bounds only time
     meal slots (a later Nourish pass); they never filter consumed.
     ``nd`` (the waking-day span) is returned as slot-timing metadata only.
+
+    ``recipe_logs`` are today's FitDash recipe-card logs (read by ET calendar
+    date). They are added with ``add_recipe_logs_to_consumed``, the same helper
+    as the Logged today tile, so leftovers use the same total (#1448).
     """
     caller = consumed if isinstance(consumed, dict) else {}
     from .nutrition_day import compose_civil_today, compose_nutrition_today
@@ -3173,10 +3180,17 @@ def _consumed_for_planner(
     if food_logs is None:
         return caller, "caller", nd
     civil = compose_civil_today(food_logs, now=now)["today_consumed"]
-    if int(civil.get("food_log_count") or 0) > 0:
+    rlogs = [r for r in (recipe_logs or []) if isinstance(r, dict)]
+    if int(civil.get("food_log_count") or 0) > 0 or rlogs:
         merged = dict(caller)
+        base = civil
+        if rlogs:
+            from .recipe_store import add_recipe_logs_to_consumed
+
+            base = add_recipe_logs_to_consumed(civil, rlogs)
+            merged["recipe_log_count"] = base.get("recipe_log_count")
         for k in ("calories", "protein_g", "carbs_g", "fat_g"):
-            merged[k] = civil.get(k, 0)
+            merged[k] = base.get(k, 0)
         merged["source"] = "calendar_day_logs"
         merged["clock"] = "calendar_day"
         merged["date"] = civil.get("date")

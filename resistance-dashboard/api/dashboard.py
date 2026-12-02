@@ -190,6 +190,7 @@ def preview_meal_plan(
     sleep_intervals=None,
     user_id=None,
     workout_window=None,
+    recipe_logs=None,
 ) -> dict:
     """Same remaining-day planner as Pi ``generate_meal_plan``. In-stock pantry only."""
     from rt_dashboard.nutrition_planner import generate_meal_plan
@@ -210,6 +211,7 @@ def preview_meal_plan(
         sleep_intervals=sleep_intervals,
         user_id=str(user_id or "") or None,
         workout_window=workout_window,
+        recipe_logs=recipe_logs,
     )
 
 
@@ -445,6 +447,13 @@ def dashboard_body(headers, query: str = "") -> tuple[int, dict]:
     from rt_dashboard.nutrition_targets import recommend_nutrition_targets
 
     rec_nt = recommend_nutrition_targets(health=health, targets=targets, as_of=today)
+    # Recipe-card logs for the ET calendar date, read once, before the planner,
+    # so leftovers use the same total as Logged today (#1448). Read-only.
+    from rt_dashboard.recipe_store import list_recipe_logs
+
+    _log_day = str(civil_today.get("date") or today)
+    _uid = str(user.get("id") or "")
+    recipe_logs_today = list_recipe_logs(_uid, _log_day) if _uid else []
     generated_plan = preview_meal_plan(
         inventory,
         targets,
@@ -457,6 +466,7 @@ def dashboard_body(headers, query: str = "") -> tuple[int, dict]:
         food_logs=health.food_logs or [],
         sleep_intervals=_sleep_iv,
         user_id=uid or None,
+        recipe_logs=recipe_logs_today,
     )
     meal_plan = resolve_dashboard_meal_plan(
         str(user.get("id") or ""),
@@ -474,7 +484,8 @@ def dashboard_body(headers, query: str = "") -> tuple[int, dict]:
         consumed=consumed,
         food_logs_today=today_logs,
         # Recipe logs are stored under the ET calendar date (t371u).
-        log_day=str(civil_today.get("date") or today),
+        log_day=_log_day,
+        recipe_logs=recipe_logs_today,
     )
     meal_plan = recipe_overlay.get("meal_plan") or meal_plan
     consumed = recipe_overlay.get("today_consumed") or consumed

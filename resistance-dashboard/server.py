@@ -1603,6 +1603,12 @@ def _build_dashboard_data(
     rec_nt = recommend_nutrition_targets(
         health=health, targets=nut["targets"] or {}, as_of=local_today
     )
+    # Recipe-card logs for the ET calendar date, read once, before the planner,
+    # so leftovers use the same total as Logged today (#1448). Read-only.
+    from rt_dashboard.recipe_store import list_recipe_logs
+
+    _log_day = str(civil_today.get("date") or local_today)
+    recipe_logs_today = list_recipe_logs(str(uid or ""), _log_day) if uid else []
     auto_plan = generate_meal_plan(
         inv_base,
         nut["targets"] or {},
@@ -1615,6 +1621,7 @@ def _build_dashboard_data(
         food_logs=health.food_logs or [],
         sleep_intervals=_sleep_iv,
         user_id=str(uid or "") or None,
+        recipe_logs=recipe_logs_today,
     )
     from rt_dashboard.meal_plan_store import resolve_dashboard_meal_plan
 
@@ -1634,7 +1641,8 @@ def _build_dashboard_data(
         consumed=consumed,
         food_logs_today=today_logs,
         # Recipe logs are stored under the ET calendar date (t371u).
-        log_day=str(civil_today.get("date") or local_today),
+        log_day=_log_day,
+        recipe_logs=recipe_logs_today,
     )
     auto_plan = recipe_overlay.get("meal_plan") or auto_plan
     consumed = recipe_overlay.get("today_consumed") or consumed
@@ -2134,6 +2142,7 @@ def _execute_coach_action(action: dict, *, user_id: Optional[str] = None) -> dic
                 recommended_targets=rec,
                 food_logs=health_dict.get("food_logs") or [],
                 user_id=str(uid or "") or None,
+                recipe_logs=store.get("recipe_logs_today") or [],
             )
             from rt_dashboard.meal_plan_store import resolve_dashboard_meal_plan
 
@@ -4254,6 +4263,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                     sleep_intervals=health.get("sleep_intervals") or [],
                     user_id=str(uid or "") or None,
                     workout_window=body.get("workout_window"),
+                    recipe_logs=store.get("recipe_logs_today") or [],
                 )
                 from rt_dashboard.meal_plan_store import resolve_dashboard_meal_plan
                 from rt_dashboard.timeutil import local_today_iso as _local_today_iso

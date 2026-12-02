@@ -1217,6 +1217,7 @@ def overlay_recipes_on_nutrition(
     consumed: Optional[dict],
     food_logs_today: Optional[list],
     log_day: Optional[str] = None,
+    recipe_logs: Optional[Sequence[dict]] = None,
 ) -> dict:
     """Attach recipes, logs, shopping onto the nutrition_store slice.
 
@@ -1235,7 +1236,11 @@ def overlay_recipes_on_nutrition(
     if uid:
         plan = attach_recipes_to_plan(plan, inventory, uid)
         recipes, source = list_recipes(uid, inventory=inventory)
-    logs = list_recipe_logs(uid, logs_day) if uid and logs_day else []
+    if recipe_logs is not None:
+        # Already read by the caller (same ET-date key) before the planner ran.
+        logs = list(recipe_logs)
+    else:
+        logs = list_recipe_logs(uid, logs_day) if uid and logs_day else []
     food_rows = list(food_logs_today or [])
     food_rows.extend(recipe_logs_as_food_entries(logs))
     consumed_out = add_recipe_logs_to_consumed(consumed, logs)
