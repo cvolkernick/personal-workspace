@@ -1216,17 +1216,26 @@ def overlay_recipes_on_nutrition(
     meal_plan: Optional[dict],
     consumed: Optional[dict],
     food_logs_today: Optional[list],
+    log_day: Optional[str] = None,
 ) -> dict:
-    """Attach recipes, logs, shopping onto the nutrition_store slice."""
+    """Attach recipes, logs, shopping onto the nutrition_store slice.
+
+    ``day`` keys the meal plans (nutrition-day id, unchanged). ``log_day`` is
+    the ET calendar date used only to *read* today's recipe logs, which are
+    stored under ``local_today`` = the ET calendar date at log time, so a
+    12:30 AM log belongs to the new day (t371u / #1446 rule). Read-only: no
+    stored row is rewritten. When omitted, ``day`` is used (old behavior).
+    """
     uid = str(user_id or "").strip()
     civil = str(day or "")[:10]
+    logs_day = str(log_day or day or "")[:10]
     plan = dict(meal_plan or {})
     recipes: List[dict] = []
     source = FALLBACK_TURSO_DARK
     if uid:
         plan = attach_recipes_to_plan(plan, inventory, uid)
         recipes, source = list_recipes(uid, inventory=inventory)
-    logs = list_recipe_logs(uid, civil) if uid and civil else []
+    logs = list_recipe_logs(uid, logs_day) if uid and logs_day else []
     food_rows = list(food_logs_today or [])
     food_rows.extend(recipe_logs_as_food_entries(logs))
     consumed_out = add_recipe_logs_to_consumed(consumed, logs)

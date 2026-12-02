@@ -473,6 +473,8 @@ def dashboard_body(headers, query: str = "") -> tuple[int, dict]:
         meal_plan=meal_plan,
         consumed=consumed,
         food_logs_today=today_logs,
+        # Recipe logs are stored under the ET calendar date (t371u).
+        log_day=str(civil_today.get("date") or today),
     )
     meal_plan = recipe_overlay.get("meal_plan") or meal_plan
     consumed = recipe_overlay.get("today_consumed") or consumed
@@ -571,6 +573,7 @@ def dashboard_body(headers, query: str = "") -> tuple[int, dict]:
             calories_burned=health.calories_burned,
             nutrition_day=nd,
             daily_sleep=_daily_sleep,
+            recipe_logs=recipe_overlay.get("recipe_logs_today") or [],
         )
     except Exception as exc:  # noqa: BLE001
         errors.append(f"calorie_bars: {type(exc).__name__}")

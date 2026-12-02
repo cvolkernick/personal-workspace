@@ -1029,6 +1029,7 @@ def build_calorie_bars_payload(
     calories_burned: Optional[Sequence[Any]] = None,
     nutrition_day: Optional[dict] = None,
     daily_sleep: Optional[Sequence[Any]] = None,
+    recipe_logs: Optional[Sequence[dict]] = None,
 ) -> Dict[str, Any]:
     """Compose both bar payloads for the dashboard JSON.
 
@@ -1047,6 +1048,12 @@ def build_calorie_bars_payload(
     it, not the wake→now share. In is food logged on that same date.
     When ``calories_burned`` is omitted, ``calories_burned_today`` is
     the fallback for callers that only have a single number.
+
+    ``recipe_logs`` are today's FitDash recipe-card logs. Logged today adds
+    them onto the calendar-day totals (``add_recipe_logs_to_consumed``); the
+    same helper feeds calorie pacing, the Today so far rows and the in-vs-out
+    ``in`` here, so there is one intake number everywhere (t371u). ``out``,
+    targets and phase are untouched.
     """
     if now is None or tz_name:
         from .timeutil import local_now
@@ -1095,14 +1102,21 @@ def build_calorie_bars_payload(
     )
 
     if food_logs is not None:
-        civil_today = compose_civil_today(food_logs, now=now)["today_consumed"]
+        # One intake everywhere: calendar-day Health logs + FitDash recipe-card
+        # logs through the same helper the Logged today tile uses (t371u).
+        from .recipe_store import add_recipe_logs_to_consumed
+
+        civil_today = add_recipe_logs_to_consumed(
+            compose_civil_today(food_logs, now=now)["today_consumed"],
+            recipe_logs or [],
+        )
         civil_logged: Optional[Dict[str, Any]] = civil_today
         used: Dict[str, Any] = civil_today
-        pacing_source = (
-            "calendar_day_logs"
-            if int(civil_today.get("food_log_count") or 0) > 0
-            else "none"
+        _n_logs = int(civil_today.get("food_log_count") or 0) + int(
+            civil_today.get("recipe_log_count") or 0
         )
+        civil_today["food_log_count"] = _n_logs
+        pacing_source = "calendar_day_logs" if _n_logs > 0 else "none"
     else:
         civil_logged = None
         used = caller
@@ -1220,6 +1234,7 @@ def build_calorie_bars_payload(
         if burned_val is None:
             burned_val = calories_burned_today
     if civil_logged is not None:
+        # Same total as Logged today, calorie pacing and Today so far (t371u).
         delta_intake = float(civil_logged["calories"])
     else:
         delta_intake = pacing_consumed
