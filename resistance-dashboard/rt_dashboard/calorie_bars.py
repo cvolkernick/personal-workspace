@@ -1029,6 +1029,7 @@ def build_calorie_bars_payload(
     calories_burned: Optional[Sequence[Any]] = None,
     nutrition_day: Optional[dict] = None,
     daily_sleep: Optional[Sequence[Any]] = None,
+    recipe_logs: Optional[Sequence[dict]] = None,
 ) -> Dict[str, Any]:
     """Compose both bar payloads for the dashboard JSON.
 
@@ -1047,6 +1048,11 @@ def build_calorie_bars_payload(
     it, not the wake→now share. In is food logged on that same date.
     When ``calories_burned`` is omitted, ``calories_burned_today`` is
     the fallback for callers that only have a single number.
+
+    ``recipe_logs`` are today's FitDash recipe-card logs. Logged today adds
+    them onto the calendar-day totals (``add_recipe_logs_to_consumed``), so
+    the in-vs-out ``in`` adds the same logs through the same helper and the
+    two always agree (t371u). ``out``, targets and phase are untouched.
     """
     if now is None or tz_name:
         from .timeutil import local_now
@@ -1220,7 +1226,13 @@ def build_calorie_bars_payload(
         if burned_val is None:
             burned_val = calories_burned_today
     if civil_logged is not None:
-        delta_intake = float(civil_logged["calories"])
+        # Same helper as the Logged today tile: calendar-day Health logs
+        # plus FitDash recipe-card logs (t371u).
+        from .recipe_store import add_recipe_logs_to_consumed
+
+        delta_intake = float(
+            add_recipe_logs_to_consumed(civil_logged, recipe_logs or [])["calories"]
+        )
     else:
         delta_intake = pacing_consumed
     delta = calorie_in_out_delta(

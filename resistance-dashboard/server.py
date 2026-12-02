@@ -1720,6 +1720,7 @@ def _build_dashboard_data(
             calories_burned=health.calories_burned,
             nutrition_day=nd,
             daily_sleep=_daily_sleep,
+            recipe_logs=recipe_overlay.get("recipe_logs_today") or [],
         )
     except Exception as e:  # noqa: BLE001
         errors.append(f"calorie_bars: {e}")
