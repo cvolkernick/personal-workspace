@@ -205,7 +205,9 @@ class NapNeverStartsDay(unittest.TestCase):
         except TypeError as e:  # signature drift: still assert the wake anchor
             self.skipTest(f"hydration payload signature: {e}")
         pacing = out["pacing"]
-        self.assertEqual(pacing["window"]["window_start"], "2099-01-03T08:21:00-05:00")
+        # Today pacing is the calendar day with a fixed 7:00 AM window (t368u);
+        # the nap still never resets it.
+        self.assertEqual(pacing["window"]["window_start"], "2099-01-03T07:00:00-05:00")
         self.assertAlmostEqual(float(pacing["consumed_ml"]), 4475.5, places=1)
 
 

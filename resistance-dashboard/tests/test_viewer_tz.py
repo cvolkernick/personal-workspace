@@ -139,7 +139,8 @@ class ViewerTzSleepAndEating(unittest.TestCase):
             utc_wake = datetime.fromisoformat(utc_bat["last_wake_at"])
             self.assertEqual(utc_wake.utcoffset(), timedelta(0))
 
-    def test_calorie_bars_share_sleep_battery_window_not_0800_2000(self):
+    def test_calorie_and_hydration_share_et_calendar_day_pace_window(self):
+        """t368u: one fixed 7:00 AM–11:00 PM ET window, not the wake window, not UTC."""
         env = {"TZ": "UTC"}
         with mock.patch.dict(os.environ, env, clear=True):
             sleep = [
@@ -159,16 +160,17 @@ class ViewerTzSleepAndEating(unittest.TestCase):
                 tz_name="America/New_York",
             )
             win = payload["pacing"]["window"]
-            self.assertEqual(win["source"], "sleep_battery")
-            self.assertEqual(win["window_start"], bat["last_wake_at"])
-            self.assertEqual(win["window_end"], bat["empty_at"])
-            self.assertNotIn("T08:00:00", win["window_start"])
-            self.assertNotIn("T20:00:00", win["window_end"])
-            self.assertAlmostEqual(
-                win["fraction"],
-                bat["hours_awake"] / bat["awake_budget_hours"],
-                places=3,
-            )
+            self.assertEqual(win["source"], "calendar_day_window")
+            self.assertEqual(win["window_start"], "2026-08-18T07:00:00-04:00")
+            self.assertEqual(win["window_end"], "2026-08-18T23:00:00-04:00")
+            self.assertNotIn("+00:00", win["window_start"])
+            # Noon ET = 5 of 16 h, independent of the battery's wake.
+            self.assertAlmostEqual(win["fraction"], 5.0 / 16.0, places=3)
+            self.assertEqual(win["label"], "window 7:00 AM–11:00 PM ET")
+            # Meal-slot timing still uses the sleep-battery wake → empty.
+            meal = payload["meal_window"]
+            self.assertEqual(meal["window_start"], bat["last_wake_at"])
+            self.assertEqual(meal["window_end"], bat["empty_at"])
             hydro = build_hydration_bars_payload(
                 hydration=[],
                 weight=[],
@@ -244,15 +246,19 @@ class ViewerTzSleepAndEating(unittest.TestCase):
         self.assertNotEqual(wake.utcoffset(), timedelta(0))
         self.assertNotIn("+00:00", bat["last_wake_at"])
         self.assertNotIn("+00:00", eat["window_start"])
-        # One clock: eating window is the sleep-battery wake→empty, not a second window.
-        self.assertEqual(eat["source"], "sleep_battery")
-        self.assertEqual(eat["window_start"], bat["last_wake_at"])
-        self.assertEqual(eat["window_end"], bat["empty_at"])
+        # One clock: calorie + hydration pace share the ET 7:00 AM–11:00 PM
+        # window of the calendar day (t368u), not UTC and not the wake window.
+        self.assertEqual(eat["source"], "calendar_day_window")
+        self.assertEqual(eat["window_start"], "2026-08-18T07:00:00-04:00")
+        self.assertEqual(eat["window_end"], "2026-08-18T23:00:00-04:00")
         self.assertEqual(hydro["window_start"], eat["window_start"])
         self.assertEqual(hydro["window_end"], eat["window_end"])
         self.assertEqual(eat_start.utcoffset(), timedelta(hours=-4))
-        self.assertNotIn("T08:00:00", eat["window_start"])
-        self.assertNotIn("T20:00:00", eat["window_end"])
+        # 10:00 PM ET pinned clock = 15 of 16 h.
+        self.assertAlmostEqual(eat["fraction"], 15.0 / 16.0, places=3)
+        meal = (body.get("calorie_bars") or {}).get("meal_window") or {}
+        self.assertEqual(meal["window_start"], bat["last_wake_at"])
+        self.assertEqual(meal["window_end"], bat["empty_at"])
 
         utc_bat = sleep_battery_from_fitdash_sleep(
             health.sleep, now=PINNED

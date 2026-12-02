@@ -281,7 +281,8 @@ class TestNutritionDayBoundary(unittest.TestCase):
         self.assertGreater(d17, -400)
         self.assertLess(d18, 0)
 
-    def test_calorie_bars_pace_stays_waking_day(self):
+    def test_calorie_bars_today_is_calendar_day_not_waking_day(self):
+        """t368u: Today cards use the civil date; the library keeps waking days."""
         wake = datetime(2026, 9, 17, 9, 0, tzinfo=ET)
         now = datetime(2026, 9, 18, 0, 14, tzinfo=ET)
         empty = datetime(2026, 9, 18, 1, 0, tzinfo=ET)
@@ -302,11 +303,16 @@ class TestNutritionDayBoundary(unittest.TestCase):
             now=now,
             tz_name="America/New_York",
         )
-        self.assertEqual(payload["pacing"]["intake_source"], "waking_day_logs")
-        self.assertEqual(payload["pacing"]["consumed"], 1400.0)
+        self.assertEqual(payload["pacing"]["intake_source"], "none")
+        self.assertEqual(payload["pacing"]["consumed"], 0.0)
         # now is Sep 18 00:14. Those meals are yesterday on the civil clock (#892).
         self.assertEqual(payload["delta"]["intake"], 0.0)
-        self.assertEqual(payload["pacing"]["pace_clock"], "pace clock = wake window")
+        self.assertEqual(payload["pacing"]["consumed"], payload["delta"]["intake"])
+        self.assertEqual(
+            payload["pacing"]["pace_clock"], "calendar day · window 7:00 AM–11:00 PM ET"
+        )
+        self.assertEqual(payload["pacing"]["window_state"], "before")
+        # The wake-day span is still published as metadata (library intact).
         self.assertEqual(payload["nutrition_day"]["clock"], "waking_day")
 
 
@@ -1008,7 +1014,9 @@ class TestCivilInOut892(unittest.TestCase):
         self.assertNotIn("waking share", payload["delta"]["summary"])
         self.assertIn("calendar day", payload["delta"]["summary"])
         self.assertEqual(payload["pacing"]["consumed"], 215.0)
-        self.assertEqual(payload["pacing"]["pace_clock"], "pace clock = wake window")
+        self.assertEqual(
+            payload["pacing"]["pace_clock"], "calendar day · window 7:00 AM–11:00 PM ET"
+        )
         paced = payload["pacing"].get("paced_budget")
         self.assertIsNotNone(paced)
         self.assertGreater(abs(1389.7 - float(paced)), 100)

@@ -3628,8 +3628,12 @@ class TestMealDayBoundary809(unittest.TestCase):
         self.assertGreaterEqual(len(plan["meals"]), 2)
         self.assertFalse(plan["nutrition_day"]["kitchen_closed"])
 
-    def test_remaining_uses_eating_window_logs_after_midnight(self):
-        """Night-owl window still open: remaining is wake-window intake, not civil 0."""
+    def test_remaining_uses_calendar_day_after_midnight(self):
+        """t368u: after midnight, remaining is the new calendar day's intake.
+
+        Last evening's 1,800 kcal dinner is on yesterday's date, so it does not
+        eat into today's leftovers. Slot timing may stay on the wake window.
+        """
         now = datetime(2026, 9, 18, 0, 6, tzinfo=ET)
         wake = datetime(2026, 9, 17, 9, 0, tzinfo=ET)
         empty = datetime(2026, 9, 18, 3, 0, tzinfo=ET)
@@ -3654,8 +3658,13 @@ class TestMealDayBoundary809(unittest.TestCase):
             food_logs=logs,
         )
         self.assertFalse(plan["nutrition_day"]["kitchen_closed"])
-        self.assertEqual(plan["nutrition_day"]["consumed_clock"], "waking_day")
-        self.assertLess(float(plan["remaining_before_plan"]["calories"]), 500)
+        # No logs on Sep 18 yet → caller's empty consumed, i.e. calendar day 0.
+        self.assertEqual(plan["nutrition_day"]["consumed_clock"], "caller")
+        self.assertAlmostEqual(
+            float(plan["remaining_before_plan"]["calories"]),
+            float(FULL_TARGETS["calories"]),
+            places=0,
+        )
         for kcal in self._meal_kcal(plan):
             self.assertLess(kcal, FULL_TARGETS["calories"] * 0.5)
 
@@ -3685,10 +3694,12 @@ class TestMealDayBoundary809(unittest.TestCase):
 
         doc = np.__doc__ or ""
         self.assertIn("wake-to-sleep", doc.lower())
+        self.assertIn("calendar day", doc.lower())
         self.assertIn("resolve_nutrition_day", doc)
         self.assertIn("kitchen closed", doc.lower())
         bars_doc = cb.build_calorie_bars_payload.__doc__ or ""
-        self.assertIn("wake-to-sleep", bars_doc.lower())
+        self.assertIn("calendar day", bars_doc.lower())
+        self.assertIn("7:00 am–11:00 pm", bars_doc.lower())
         self.assertIn("nutrition day", (store.__doc__ or "").lower())
         plan_doc = generate_meal_plan.__doc__ or ""
         self.assertIn("kitchen is closed", plan_doc.lower())

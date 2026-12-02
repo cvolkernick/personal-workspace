@@ -1,14 +1,13 @@
-"""Hydration pacing over the same wake window as calorie eating-window pacing.
+"""Hydration pacing on the ET calendar day (approved 2026-12-02, t368u).
 
-Window = sleep-battery last_wake_at → empty_at (may cross a civil day).
-After empty_at the wake clock stays at fraction 1.0 (source
-``sleep_battery_after_empty``) — do not switch hydration to civil /24.
-Day target = 35 ml/kg from latest weight (2500 fallback). Wake-bar actual =
-sum of timestamped Sip samples in [wake_start, wake_end] (cutoff min(now, end)).
-Pace = actual vs target × window fraction — only when sip times exist.
-Civil-day totals (``water_ml_for_day``) stay for Trends — never split across
-midnight, and never enough to call pace green / on-pace.
-Date-only rows are skipped. No wake / no timed sips → honest unknown.
+Actual = sum of timestamped Sip samples from local midnight to now (a 12:30 AM
+sip counts on the new date). Pace fraction = the same fixed 7:00 AM–11:00 PM
+window as calorie pacing (``calendar_day_pace_window``) — never last wake,
+bedtime or ``empty_at``. Before 7:00 AM: totals + "window opens 7:00 AM", no
+ahead/behind. After 11:00 PM: expected = the full target.
+Day target is unchanged: coach rule override, else 35 ml/kg from latest
+weight, else 2500. Date-only day rows (``water_ml_for_day``) are Trends-only
+and never enough to call pace green; no timed sips → honest unknown.
 """
 
 from __future__ import annotations
@@ -16,7 +15,12 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Sequence
 
-from .calorie_bars import _parse_dt, eating_window_fraction, pace_vs_expected
+from .calorie_bars import (
+    PACE_WINDOW_OPENS_LABEL,
+    _parse_dt,
+    calendar_day_pace_window,
+    pace_vs_expected,
+)
 
 # Common athletic baseline ≈ 0.5 oz/lb. Not heat/sweat individualized.
 ML_PER_KG = 35.0
@@ -228,11 +232,12 @@ def water_ml_for_window(
     now: Optional[datetime] = None,
     tz_name: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Sum water samples with timestamps in [wake_start, wake_end].
+    """Sum water samples with timestamps in [window_start, window_end].
 
-    cutoff = min(now, wake_end) so future-dated sips are not counted. Date-only
-    civil-day rows are skipped — no invented sip time or cross-midnight split.
-    Missing wake (no window_start) or no in-window samples → honest 0.
+    cutoff = min(now, window_end) so future-dated sips are not counted. Date-only
+    civil-day rows are skipped — no invented sip time. Today pacing passes
+    local midnight as ``window_start`` (calendar day). Missing window_start or
+    no in-window samples → honest 0.
     """
     if now is None or tz_name:
         from .timeutil import local_now
@@ -280,7 +285,7 @@ def water_ml_for_window(
         for src in sources:
             if src not in uniq:
                 uniq.append(src)
-        source = uniq[0] if len(uniq) == 1 else "wake_window"
+        source = uniq[0] if len(uniq) == 1 else "mixed_sips"
 
     return {
         "water_ml": round(total, 1),
@@ -328,7 +333,7 @@ def _unknown_hydration_pacing(
         "fill_pct": None,
         "expected_pct": round(frac * 100.0, 1),
         "status": "unknown",
-        "summary": "No sip timestamps — wake-window pace unknown.",
+        "summary": "No sip timestamps — calendar-day pace unknown.",
         "sip_aware": False,
         "sip_count": 0,
     }
@@ -340,12 +345,14 @@ def hydration_pacing(
     target_ml: float,
     window_fraction: float,
     sip_aware: bool = True,
+    window_state: str = "open",
 ) -> Dict[str, Any]:
-    """Paced budget vs actual water for the wake-window progress bar.
+    """Paced budget vs calendar-day water for the hydration pacing bar.
 
     paced_budget = target_ml * clamp(window_fraction, 0, 1)
     on_pace band: |delta| ≤ max(100 ml, 5% of day target)
     Without timed sips (``sip_aware=False``) status is unknown — never on-pace.
+    ``window_state="before"`` (pre 7:00 AM): status ``start``, no judgment.
     """
     if not sip_aware:
         return _unknown_hydration_pacing(
@@ -370,15 +377,23 @@ def hydration_pacing(
             "sip_aware": True,
         }
 
+    if str(window_state or "") == "before":
+        frac = 0.0
     paced = target * frac
     fill_pct = min(150.0, (consumed / target) * 100.0)
     expected_pct = frac * 100.0
     delta = consumed - paced  # + ahead, − behind
     on_band = max(100.0, target * 0.05)
 
-    if frac <= 0.02 and consumed <= 0:
+    if str(window_state or "") == "before":
         status = "start"
-        summary = f"Wake window just opened · target {target:g} ml"
+        delta = 0.0
+        summary = (
+            f"{consumed:g} / {target:g} ml · window opens {PACE_WINDOW_OPENS_LABEL}"
+        )
+    elif frac <= 0.02 and consumed <= 0:
+        status = "start"
+        summary = f"Pace window just opened · target {target:g} ml"
     elif abs(delta) <= on_band:
         status = "on_pace"
         summary = (
@@ -432,20 +447,18 @@ def build_hydration_bars_payload(
     """Compose hydration pacing payload for the dashboard JSON.
 
     ``lifting_day`` and ``hot_day`` are ignored. The coach target is a flat
-    daily number with no 3.5 L tier. After the wake window closes the bar
-    is a soft cue and does not nag behind or ahead.
+    daily number with no 3.5 L tier. The bar is a soft cue and never nags.
 
     Target precedence:
       1. target_ml_override (explicit)
       2. 35 ml/kg from latest weight on/before as_of
       3. DEFAULT_HYDRATION_GOAL_ML (2500)
 
-    Wake-bar ``consumed`` = sum of timestamped Sip samples in
-    ``[last_wake_at, empty_at]`` (may cross a civil day). After empty_at,
-    ``window_fraction`` stays 1.0 and pace is vs the full wake target.
-    Civil-day ``hydration`` is only used for ``day`` / Trends — never split
-    or summed across midnight to fake a wake actual. No wake or no timed
-    sips → status ``unknown`` (not on-pace).
+    ``consumed`` = sum of timestamped Sip samples from local midnight to
+    now (ET calendar day). ``window_fraction`` comes from the fixed
+    7:00 AM–11:00 PM window; ``sleep_battery`` is accepted for API
+    compatibility but never moves pace. Date-only ``hydration`` rows are
+    only used for ``day`` / Trends. No timed sips → status ``unknown``.
     """
     del lifting_day, hot_day
     if now is None or tz_name:
@@ -463,44 +476,25 @@ def build_hydration_bars_payload(
         as_of = local_today_iso(tz_name, now=now)
     as_of = str(as_of)[:10]
 
-    bat = sleep_battery or {}
-    window = eating_window_fraction(
-        now=now,
-        tz_name=tz_name,
-        last_wake_at=bat.get("last_wake_at"),
-        empty_at=bat.get("empty_at"),
-        awake_budget_hours=float(bat.get("awake_budget_hours") or 15.0),
-        mode="hydration",
-    )
+    del sleep_battery  # pace is clock-only (calendar day, 7:00 AM–11:00 PM)
+    window = calendar_day_pace_window(now=now)
+    window_state = str(window.get("state") or "open")
     frac = float(window["fraction"])
 
     day = water_ml_for_day(hydration, as_of=as_of)
-    # Only timestamped sips count. Civil-day Day.totalAmount is Trends-only.
+    # Only timestamped sips count. Date-only Day.totalAmount is Trends-only.
     timed = timed_sip_samples(samples, hydration)
     sip_aware = bool(timed)
-    # Actual follows sleep-battery wake→empty (held after empty_at).
-    # Fraction uses mode=hydration so it does not switch to civil /24.
-    wake_start = bat.get("last_wake_at")
-    wake_end = bat.get("empty_at")
-    if wake_end is None and wake_start:
-        wake_dt = _parse_dt(wake_start)
-        if wake_dt is not None:
-            budget = max(1.0, float(bat.get("awake_budget_hours") or 15.0))
-            wake_end = (wake_dt + timedelta(hours=budget)).isoformat(
-                timespec="seconds"
-            )
-    if not wake_start or not sip_aware:
+    if not sip_aware:
         win_intake = {"water_ml": None, "sample_count": 0, "source": "none"}
         consumed = None
         intake_source = "none"
-        sip_aware = False
     else:
         win_intake = water_ml_for_window(
             timed,
-            window_start=wake_start,
-            window_end=wake_end,
+            window_start=window.get("day_start"),
+            window_end=None,
             now=now,
-            tz_name=tz_name,
         )
         consumed = float(win_intake.get("water_ml") or 0)
         intake_source = str(win_intake.get("source") or "none")
@@ -531,8 +525,11 @@ def build_hydration_bars_payload(
         target_ml=target,
         window_fraction=frac,
         sip_aware=sip_aware,
+        window_state=window_state,
     )
     pacing["window"] = window
+    pacing["window_state"] = window_state
+    pacing["clock"] = "calendar_day"
     pacing["intake_source"] = intake_source
     pacing["window_intake"] = win_intake
     pacing["civil_day_ml"] = float(day.get("water_ml") or 0)
@@ -544,8 +541,12 @@ def build_hydration_bars_payload(
     pacing["sip_aware"] = sip_aware
     pacing["sip_count"] = int(win_intake.get("sample_count") or 0)
 
-    # Severity band only when sip times exist. Civil midnight must not go green.
-    if sip_aware and consumed is not None:
+    # Severity band only when sip times exist and the pace window has opened.
+    if window_state == "before" and sip_aware:
+        pacing["band"] = None
+        pacing["color"] = None
+        pacing["rel_error"] = None
+    elif sip_aware and consumed is not None:
         band = pace_vs_expected(
             consumed=consumed,
             target=target,
@@ -562,12 +563,6 @@ def build_hydration_bars_payload(
 
     pacing["cue"] = "soft"
     pacing["nag"] = False
-    if str((window or {}).get("source") or "") == "sleep_battery_after_empty":
-        shown = 0 if consumed is None else consumed
-        pacing["status"] = "closed"
-        pacing["band"] = "muted"
-        pacing["color"] = None
-        pacing["summary"] = f"{float(shown):g} / {float(target):g} ml · window closed"
 
     return {
         "pacing": pacing,

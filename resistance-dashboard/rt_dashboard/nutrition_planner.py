@@ -1,14 +1,13 @@
 """Ingredient inventory + remaining-day meal plan generation.
 
-Nutrition-day clocks (issue #828)
-=================================
-Every surface uses the same wake-to-sleep day
-(``rt_dashboard.nutrition_day.resolve_nutrition_day``). Civil midnight
-is not a boundary. The eating window is a pacing overlay only.
-
-* **Today / remaining / in/out / trends / plan storage key** — wake →
-  overnight sleep onset. Food at 1:30 AM before sleep stays on the day
-  that began that morning. Food after onset is the new day.
+Nutrition-day clocks (issue #828; Today consumed revised t368u)
+==============================================================
+* **Consumed / remaining / leftovers** — the ET calendar day, midnight →
+  now (approved 2026-12-02, t368u): the same totals as Logged today,
+  Today so far and calories-in-vs-out "in". A 12:30 AM log counts on the
+  new date. (Before t368u this was the wake-to-sleep day.)
+* **Plan storage key / trends** — the wake-to-sleep nutrition day
+  (``rt_dashboard.nutrition_day.resolve_nutrition_day``) is unchanged.
 * **Meal slot timing** — sleep-battery eating window (wake → empty_at)
   still places *when* to eat inside the waking day.
 * **Sleep chip (#1075)** — a ``[fitdash-sleep:*]`` block, from wind-down
@@ -17,8 +16,8 @@ is not a boundary. The eating window is a pacing overlay only.
   is dropped. A locked chip sets the eating-window end when it disagrees
   with ``empty_at``.
 * **Kitchen closed (#809)** — after ``empty_at`` during hours 00:00–03:59
-  the planner emits no meals (no mega-meal). Remaining macros are still
-  the waking-day remainder, not a new civil day. A leftover window
+  the planner emits no meals (no mega-meal). Remaining macros are the
+  calendar-day remainder. A leftover window
   shorter than ``MIN_MEAL_GAP`` that still has ≥50% of the day target
   is the same seam (capacity-1 cram).
 * **Backstop** — awake with no sleep recorded rolls at wake+20h or the
@@ -3152,13 +3151,16 @@ def _consumed_for_planner(
     sleep_intervals: Optional[Sequence[Any]] = None,
     tz_name: Optional[str] = None,
 ) -> tuple:
-    """Waking-day intake. Eating-window bounds are pacing, not a filter.
+    """Calendar-day intake (ET midnight → now) for remaining / leftovers.
 
-    Civil-day ``consumed`` is 0 at 00:06 even if last night's meals were
-    logged on yesterday's date. Remaining must match Today so far.
+    Same totals as Logged today, Today so far and calories-in-vs-out "in"
+    (approved 2026-12-02, t368u): a 12:30 AM log counts on the new date and
+    last night's waking-day meals do not. Eating-window bounds only time
+    meal slots (a later Nourish pass); they never filter consumed.
+    ``nd`` (the waking-day span) is returned as slot-timing metadata only.
     """
     caller = consumed if isinstance(consumed, dict) else {}
-    from .nutrition_day import compose_nutrition_today
+    from .nutrition_day import compose_civil_today, compose_nutrition_today
 
     composed = compose_nutrition_today(
         now=now,
@@ -3168,18 +3170,23 @@ def _consumed_for_planner(
         food_logs=food_logs,
     )
     nd = composed["nutrition_day"]
-    waking = composed["today_consumed"]
-    if int(waking.get("food_log_count") or 0) > 0:
+    if food_logs is None:
+        return caller, "caller", nd
+    civil = compose_civil_today(food_logs, now=now)["today_consumed"]
+    if int(civil.get("food_log_count") or 0) > 0:
         merged = dict(caller)
         for k in ("calories", "protein_g", "carbs_g", "fat_g"):
-            merged[k] = waking.get(k, 0)
-        merged["source"] = "waking_day_logs"
-        merged["window_start"] = nd.get("start")
-        merged["window_end"] = nd.get("end")
-        merged["food_log_count"] = waking.get("food_log_count")
-        if waking.get("micros"):
-            merged["micros"] = waking["micros"]
-        return merged, "waking_day", nd
+            merged[k] = civil.get(k, 0)
+        merged["source"] = "calendar_day_logs"
+        merged["clock"] = "calendar_day"
+        merged["date"] = civil.get("date")
+        merged["window_start"] = civil.get("window_start")
+        merged["window_end"] = civil.get("cutoff")
+        merged["food_log_count"] = civil.get("food_log_count")
+        merged.pop("micros", None)
+        if civil.get("micros"):
+            merged["micros"] = civil["micros"]
+        return merged, "calendar_day", nd
     return caller, "caller", nd
 
 
@@ -3459,11 +3466,11 @@ def _nutrition_day_payload(
         "source": nd.get("source"),
         "backstop": nd.get("backstop"),
         "note": (
-            "Remaining macros, Today so far, in/out, trends, and plan "
-            "storage share the wake-to-sleep nutrition day. Slot times "
-            "use the eating window as a pacing overlay. After empty_at "
-            "overnight (hours 0–3) the kitchen is closed (#809). "
-            "Awake with no sleep recorded rolls at wake+20h."
+            "Remaining macros, Logged today, Today so far and in/out use "
+            "the calendar day (midnight to now, ET). Slot times and plan "
+            "storage still use the eating window / nutrition day id. "
+            "After empty_at overnight (hours 0–3) the kitchen is closed "
+            "(#809)."
         ),
     }
     return out

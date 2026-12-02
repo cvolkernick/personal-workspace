@@ -319,9 +319,10 @@ class HydrationIsNotALift(unittest.TestCase):
 
 
 class PacingCardStays(unittest.TestCase):
-    def test_today_page_keeps_the_wake_window_card(self):
+    def test_today_page_keeps_the_calendar_day_pacing_card(self):
         self.assertIn('id="hydration-pacing-section"', HTML)
-        self.assertIn("Hydration pacing · wake window", HTML)
+        self.assertIn("Hydration pacing · calendar day", HTML)
+        self.assertNotIn("Hydration pacing · wake window", HTML)
 
 
 if __name__ == "__main__":

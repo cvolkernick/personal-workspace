@@ -214,7 +214,8 @@ class TestHydrationBars(unittest.TestCase):
         self.assertIsNone(payload["pacing"]["paced_budget_ml"])
         self.assertNotEqual(payload["pacing"]["status"], "on_pace")
 
-    def test_cross_midnight_retains_prior_evening_ml(self):
+    def test_cross_midnight_sips_start_a_new_calendar_day(self):
+        """t368u: a 12:15 AM sip is the new date; last evening's sips are not."""
         wake = datetime(2026, 8, 22, 22, 0, 0, tzinfo=ET)
         now = datetime(2026, 8, 23, 0, 30, 0, tzinfo=ET)
         samples = [
@@ -251,16 +252,22 @@ class TestHydrationBars(unittest.TestCase):
             tz_name="America/New_York",
         )
         pac = payload["pacing"]
-        self.assertEqual(pac["window"]["source"], "sleep_battery")
-        self.assertEqual(pac["consumed_ml"], 550.0)
+        self.assertEqual(pac["window"]["source"], "calendar_day_window")
+        self.assertEqual(pac["consumed_ml"], 150.0)
         self.assertTrue(pac["sip_aware"])
-        self.assertEqual(pac["sip_count"], 2)
-        self.assertIn(pac["status"], ("on_pace", "ahead", "behind", "start"))
+        self.assertEqual(pac["sip_count"], 1)
+        # 12:30 AM: before the 7:00 AM window — totals only, no judgment.
+        self.assertEqual(pac["status"], "start")
+        self.assertEqual(pac["window_state"], "before")
+        self.assertIn("window opens 7:00 AM", pac["summary"])
+        self.assertNotIn("ahead", pac["summary"])
+        self.assertNotIn("behind", pac["summary"])
         self.assertEqual(payload["day"]["water_ml"], 150.0)
         self.assertEqual(payload["day"]["date"], "2026-08-23")
-        self.assertNotEqual(pac["consumed_ml"], payload["day"]["water_ml"])
+        self.assertEqual(pac["consumed_ml"], payload["day"]["water_ml"])
 
-    def test_civil_day_flip_alone_does_not_zero_wake_actual(self):
+    def test_civil_day_flip_starts_hydration_at_zero(self):
+        """Midnight starts a new calendar day even if the wake day is open."""
         wake = datetime(2026, 8, 22, 22, 0, 0, tzinfo=ET)
         just_after_midnight = datetime(2026, 8, 23, 0, 5, 0, tzinfo=ET)
         samples = [
@@ -284,7 +291,9 @@ class TestHydrationBars(unittest.TestCase):
             now=just_after_midnight,
             tz_name="America/New_York",
         )
-        self.assertEqual(payload["pacing"]["consumed_ml"], 500.0)
+        self.assertEqual(payload["pacing"]["consumed_ml"], 0.0)
+        self.assertTrue(payload["pacing"]["sip_aware"])
+        self.assertEqual(payload["pacing"]["status"], "start")
         self.assertEqual(payload["day"]["water_ml"], 0.0)
 
     def test_new_wake_excludes_prior_window_ml(self):
@@ -327,7 +336,8 @@ class TestHydrationBars(unittest.TestCase):
         )
         self.assertEqual(still_in_old["water_ml"], 400.0)
 
-    def test_no_wake_is_honest_empty(self):
+    def test_no_wake_still_paces_the_calendar_day(self):
+        """Pace is clock-only: an empty sleep battery does not blank the card."""
         now = datetime(2026, 8, 23, 0, 30, 0, tzinfo=ET)
         payload = build_hydration_bars_payload(
             hydration=[
@@ -345,10 +355,12 @@ class TestHydrationBars(unittest.TestCase):
             now=now,
             tz_name="America/New_York",
         )
-        self.assertIsNone(payload["pacing"]["consumed_ml"])
+        # The only timed sip is yesterday 11 PM — not on Aug 23.
+        self.assertEqual(payload["pacing"]["consumed_ml"], 0.0)
         self.assertEqual(payload["pacing"]["intake_source"], "none")
-        self.assertEqual(payload["pacing"]["status"], "unknown")
-        self.assertFalse(payload["pacing"]["sip_aware"])
+        self.assertEqual(payload["pacing"]["status"], "start")
+        self.assertTrue(payload["pacing"]["sip_aware"])
+        self.assertEqual(payload["pacing"]["window"]["source"], "calendar_day_window")
         self.assertEqual(payload["day"]["water_ml"], 900.0)
 
     def test_window_helper_skips_date_only_and_missing_amount(self):
@@ -399,8 +411,11 @@ class TestHydrationBars(unittest.TestCase):
         self.assertEqual(payload["day"]["water_ml"], 1800.0)
         self.assertEqual(len(timed_sip_samples([], payload.get("hydration"))), 0)
 
-    def test_after_empty_holds_wake_fraction_not_civil_24(self):
-        """Restore 2026-08-27: empty 07:28 ET, now 10:00 → frac=1.0, not ~0.41."""
+    def test_past_empty_at_does_not_close_or_move_pace(self):
+        """t368u: empty 07:28 ET in the past, now 10:00 → 3/16 of the window.
+
+        No "window closed" after bedtime; only the calendar-day sip counts.
+        """
         wake = datetime(2026, 8, 26, 22, 0, 0, tzinfo=ET)
         empty = datetime(2026, 8, 27, 7, 28, 0, tzinfo=ET)
         now = datetime(2026, 8, 27, 10, 0, 0, tzinfo=ET)
@@ -432,29 +447,26 @@ class TestHydrationBars(unittest.TestCase):
             target_ml_override=2743,
         )
         pac = payload["pacing"]
-        self.assertEqual(pac["window_fraction"], 1.0)
-        self.assertEqual(pac["window"]["source"], "sleep_battery_after_empty")
-        self.assertNotAlmostEqual(pac["window_fraction"], 10.0 / 24.0, places=2)
-        self.assertLess(abs(pac["window_fraction"] - 1.0), 0.001)
-        self.assertGreater(abs(pac["window_fraction"] - 0.41), 0.05)
-        self.assertEqual(pac["consumed_ml"], 1467.0)
+        self.assertAlmostEqual(pac["window_fraction"], 3.0 / 16.0, places=3)
+        self.assertEqual(pac["window"]["source"], "calendar_day_window")
+        self.assertEqual(pac["window_state"], "open")
+        self.assertEqual(pac["consumed_ml"], 667.0)
         self.assertEqual(pac["target_ml"], 2743.0)
-        self.assertEqual(pac["status"], "closed")
-        self.assertNotIn("behind", pac["summary"])
-        self.assertNotIn("ahead", pac["summary"])
+        self.assertNotEqual(pac["status"], "closed")
+        self.assertNotIn("closed", pac["summary"])
         self.assertFalse(pac["nag"])
-        self.assertAlmostEqual(pac["paced_budget_ml"], 2743.0, places=1)
+        self.assertAlmostEqual(pac["paced_budget_ml"], 2743.0 * 3.0 / 16.0, places=0)
         self.assertEqual(payload["day"]["water_ml"], 667.0)
         self.assertEqual(payload["day"]["date"], "2026-08-27")
         self.assertTrue(
-            str(pac["window"]["window_start"]).startswith("2026-08-26T22:00:00")
+            str(pac["window"]["window_start"]).startswith("2026-08-27T07:00:00")
         )
         self.assertTrue(
-            str(pac["window"]["window_end"]).startswith("2026-08-27T07:28:00")
+            str(pac["window"]["window_end"]).startswith("2026-08-27T23:00:00")
         )
 
     def test_sips_outside_window_still_sip_aware(self):
-        """Timestamps exist but none in this wake → paced 0, not unknown."""
+        """Timestamps exist but none today → paced 0, not unknown."""
         wake = datetime(2026, 8, 23, 7, 0, 0, tzinfo=ET)
         now = datetime(2026, 8, 23, 8, 0, 0, tzinfo=ET)
         payload = build_hydration_bars_payload(

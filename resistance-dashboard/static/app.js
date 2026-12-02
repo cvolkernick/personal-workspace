@@ -5109,7 +5109,7 @@
 
   /**
    * Intake number for a pace / on-pace / ahead / behind row.
-   * Prefers wake-window ``pace.consumed``; civil-day totals are not the pace score.
+   * Prefers ``pace.consumed`` (calendar-day intake, same as Logged today).
    */
   function paceRowIntake(pace, civilFallback) {
     if (pace && (pace.status === "no_data" || pace.status === "no_target")) {
@@ -5123,10 +5123,10 @@
   }
 
   function loggedTodayCalendarLabel() {
-    return "logged this waking day";
+    return "logged this calendar day";
   }
 
-  /** Compact waking-day totals. Only keys present on ``civil`` — never invented. */
+  /** Compact calendar-day totals. Only keys present on ``civil`` — never invented. */
   function formatLoggedTodayCalendarLine(civil) {
     if (!civil || typeof civil !== "object") return "";
     const bits = [];
@@ -5139,14 +5139,15 @@
     if (civil.fat_g != null && civil.fat_g !== "")
       bits.push(`${fmtNum(civil.fat_g)}g F`);
     if (!bits.length) return "";
-    return `Logged this waking day: ${bits.join(" · ")}`;
+    return `Logged this calendar day: ${bits.join(" · ")}`;
   }
 
   /**
-   * Today "Today so far" row: waking-day intake + pace-relative center bar.
+   * Today "Today so far" row: calendar-day intake + pace-relative center bar.
    * pace = server pace_vs_expected payload (band green|yellow|red, side, bar_pct).
-   * Center = on pace for this point in the eating window (overlay only).
-   * Totals are wake→sleep, not civil midnight.
+   * Center = on pace for this time in the fixed 7:00 AM–11:00 PM window.
+   * Before 7:00 AM (status "start", band muted) there is no ahead/behind call.
+   * Totals are the calendar day (midnight → now).
    */
   function progressRow(label, consumed, target, kind, pace) {
     const micro = kind === "fiber" || kind === "sugar" || kind === "sodium";
@@ -5190,7 +5191,7 @@
       p.band !== "muted" &&
       p.paced_expected != null
     ) {
-      // pace now = expected by this time in the eating window
+      // pace now = expected by this time in the 7:00 AM–11:00 PM window
       // signed delta = consumed − expected (positive = ahead of pace)
       const d = Number(p.delta_vs_pace);
       const dTxt = Number.isFinite(d)
@@ -5203,10 +5204,14 @@
       paceHint = dTxt
         ? ` · pace now ${paced}${unit} · <span class="pace-delta">${dTxt} ${rel}</span>`
         : ` · pace now ${paced}${unit}`;
-      paceTitle = `Pace now ${paced} ${unit} = day target × fraction of eating window elapsed. ${
+      paceTitle = `Pace now ${paced} ${unit} = day target × fraction of the 7:00 AM–11:00 PM window elapsed. ${
         dTxt ? `${dTxt} ${unit} = intake minus that expected (${rel}).` : "On pace."
       }`;
     }
+    const windowNotOpen = !!(p && p.status === "start" && p.window_state === "before");
+    const paceAria = windowNotOpen
+      ? `${label}, window not open`
+      : `${label} pace ${side} ${band}`;
     return `<div class="macro-progress-row">
       <div class="macro-progress-meta">
         <span class="macro-progress-label">${label}</span>
@@ -5214,7 +5219,7 @@
       pct != null ? ` · <strong>${pct}%</strong> target hit` : ""
     }${paceHint}</span>
       </div>
-      <div class="macro-pace-track band-${band}" role="img" aria-label="${label} pace ${side} ${band}" title="${paceTitle.replace(
+      <div class="macro-pace-track band-${band}" role="img" aria-label="${paceAria}" title="${paceTitle.replace(
       /"/g,
       "&quot;"
     )}">
@@ -5643,7 +5648,21 @@
     }
   }
 
-  /** Render hydration pacing bar (same wake window as calorie eating window). */
+  /**
+   * Shared footer for the calendar-day pacing cards:
+   * "calendar day · 50% of window · window 7:00 AM–11:00 PM ET".
+   * The % appears only while the window is open or after it closes.
+   */
+  function calendarDayPaceBits(win) {
+    const w = win || {};
+    const bits = ["calendar day"];
+    if (w.state !== "before" && w.fraction != null)
+      bits.push(`${Math.round(Number(w.fraction) * 100)}% of window`);
+    bits.push(w.label || "window 7:00 AM–11:00 PM ET");
+    return bits;
+  }
+
+  /** Render hydration pacing bar (calendar day; pace window 7:00 AM–11:00 PM). */
   function renderHydrationBars(data) {
     const bars = (data && data.hydration_bars) || {};
     const pacing = bars.pacing || null;
@@ -5691,7 +5710,12 @@
         if (status === "unknown") {
           sum =
             pacing.summary ||
-            "No sip timestamps — wake-window pace unknown.";
+            "No sip timestamps — calendar-day pace unknown.";
+        } else if (status === "start" && pacing.window_state === "before") {
+          // Before 7:00 AM: totals only, no ahead/behind.
+          sum =
+            pacing.summary ||
+            `${fmtNum(consumed)} / ${fmtNum(target)} ml · window opens 7:00 AM`;
         } else if (status === "closed") {
           sum =
             pacing.summary ||
@@ -5712,20 +5736,7 @@
       }
       const win = pacing.window || bars.window || {};
       if (paceMeta) {
-        const bits = [];
-        if (win.window_start)
-          bits.push(`wake ${fmtBarWhen(win.window_start)}`);
-        if (win.window_end) bits.push(`bed ~${fmtBarWhen(win.window_end)}`);
-        if (win.fraction != null)
-          bits.push(`${Math.round(Number(win.fraction) * 100)}% of window`);
-        if (pacing.paced_budget_ml != null || pacing.paced_budget != null)
-          bits.push(
-            `paced ~${fmtNum(
-              pacing.paced_budget_ml != null
-                ? pacing.paced_budget_ml
-                : pacing.paced_budget
-            )} ml`
-          );
+        const bits = calendarDayPaceBits(win);
         if (pacing.target_source === "override") {
           bits.push("target coach rule");
         } else if (pacing.target_source === "weight_35ml_kg" && pacing.weight_lbs) {
@@ -5735,12 +5746,10 @@
         } else if (pacing.target_source === "default") {
           bits.push("target default 2500 ml");
         }
-        if (pacing.intake_source && pacing.intake_source !== "none")
-          bits.push(String(pacing.intake_source).replace(/_/g, " "));
         paceMeta.textContent = bits.join(" · ");
       }
     } else if (paceSum) {
-      paceSum.textContent = "Waiting for hydration / sleep data…";
+      paceSum.textContent = "Waiting for hydration data…";
       if (paceMeta) paceMeta.textContent = "";
     }
   }
@@ -5768,48 +5777,16 @@
         : `pace-fill ${status}`;
       if (marker) marker.style.left = `${exp}%`;
       if (paceSum) {
-        let sum = pacing.summary || "—";
-        if (
-          pacing.intake_source === "waking_day_logs" ||
-          pacing.intake_source === "eating_window_logs"
-        ) {
-          const count =
-            (data.nutrition_store &&
-              data.nutrition_store.today_consumed &&
-              data.nutrition_store.today_consumed.food_log_count) ||
-            (pacing.window_intake && pacing.window_intake.log_count) ||
-            0;
-          if (count)
-            sum += ` · from ${count} log${count === 1 ? "" : "s"} this waking day`;
-        }
-        paceSum.textContent = sum;
+        // Calendar-day intake (same total as Logged today and in-vs-out "in").
+        paceSum.textContent = pacing.summary || "—";
       }
       const win = pacing.window || {};
       if (paceMeta) {
-        const bits = [];
-        if (win.window_start)
-          bits.push(`wake ${fmtBarWhen(win.window_start)}`);
-        if (win.window_end) bits.push(`bed ~${fmtBarWhen(win.window_end)}`);
-        if (win.fraction != null)
-          bits.push(`${Math.round(Number(win.fraction) * 100)}% of window`);
-        if (pacing.paced_budget != null)
-          bits.push(`paced ~${fmtNum(pacing.paced_budget)} kcal`);
-        if (pacing.pace_clock) bits.push(pacing.pace_clock);
-        if (pacing.waking_day_consumed != null)
-          bits.push(
-            `${loggedTodayCalendarLabel()} ${fmtNum(pacing.waking_day_consumed)} kcal`
-          );
-        if (pacing.civil_day_consumed != null)
-          bits.push(`calendar day ${fmtNum(pacing.civil_day_consumed)} kcal`);
-        if (
-          pacing.intake_source === "waking_day_logs" ||
-          pacing.intake_source === "eating_window_logs"
-        )
-          bits.push("intake = waking day (wake → sleep)");
-        paceMeta.textContent = bits.join(" · ");
+        // One total only (the summary): calendar day, % of window, window label.
+        paceMeta.textContent = calendarDayPaceBits(win).join(" · ");
       }
     } else if (paceSum) {
-      paceSum.textContent = "Waiting for nutrition / sleep data…";
+      paceSum.textContent = "Waiting for nutrition data…";
     }
 
     // —— In/out delta bar (below macro chips) ——
@@ -5929,22 +5906,21 @@
       (state && state.calorie_bars && state.calorie_bars.macro_pace) || {};
     const civil = mp.civil_day || c;
     const civilLine = formatLoggedTodayCalendarLine(civil);
-    const clock = mp.pace_clock || "";
+    const before = mp.window_state === "before";
+    const centerTxt = before
+      ? "(center = on pace for this time). Window opens 7:00 AM ET — pace judgment starts then."
+      : "(center = on pace for this time in the 7:00 AM–11:00 PM window).";
     hydrateTargetsForm(t);
     renderCoachTargetRec(state && state.coach);
     if ($("macro-pace-bars")) {
       $("macro-pace-bars").innerHTML = `
         <div class="macro-progress-list">
           <p class="muted macro-pace-legend" style="margin:0 0 0.35rem;font-size:0.78rem">
-            Bars = <strong>waking-day intake</strong> vs <strong>pace now</strong>
-            (center = on pace for this time). Eating window only times meals — the day is wake → sleep.
+            Bars = <strong>calendar-day intake</strong> vs <strong>pace now</strong>
+            ${centerTxt}
+            Daily leftover lives in the <strong>macro tiles</strong> above.
             Green ≤5% · yellow ≤20% · red &gt;20% · protein over stays green longer.
           </p>
-          ${
-            clock
-              ? `<p class="muted macro-pace-clock">${clock}</p>`
-              : ""
-          }
           ${progressRow("Calories", c.calories, t.calories, "cals", mp.calories)}
           ${progressRow("Protein", c.protein_g, t.protein_g, "protein", mp.protein_g)}
           ${progressRow("Carbs", c.carbs_g, t.carbs_g, "carbs", mp.carbs_g)}

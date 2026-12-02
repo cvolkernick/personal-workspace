@@ -1579,15 +1579,16 @@ def _build_dashboard_data(
     )
     nd = composed["nutrition_day"]
     payload["nutrition_day"] = nd
+    # Meal-plan / recipe persistence key is unchanged (slot timing is a later
+    # Nourish pass). Only the consumed totals moved to the calendar day.
     day_key = str(nd.get("day_id") or local_today)
-    today_logs = composed["food_logs_today"] or food_logs_for_day(
-        health.food_logs or [], as_of=local_today
-    )
-    consumed = composed["today_consumed"] or today_consumed_from_nutrition(
-        health.nutrition,
-        as_of=local_today,
-        food_logs=health.food_logs or [],
-    )
+    # Today cards + planner consumed/leftovers: ET calendar day, midnight →
+    # now — the same totals as calories-in-vs-out "in" (approved t368u).
+    from rt_dashboard.nutrition_day import compose_civil_today
+
+    civil_today = compose_civil_today(health.food_logs or [], now=now, tz_name=tz_name)
+    today_logs = civil_today["food_logs_today"]
+    consumed = civil_today["today_consumed"]
     publish_civil_inout_chart(
         payload["health"],
         food_logs=health.food_logs or [],
@@ -1724,7 +1725,7 @@ def _build_dashboard_data(
         errors.append(f"calorie_bars: {e}")
         payload["calorie_bars"] = {"pacing": None, "delta": None}
 
-    # Hydration pacing over the same wake window as calorie eating-window
+    # Hydration pacing on the same calendar day + 7:00 AM–11:00 PM window as calories
     try:
         from rt_dashboard.hydration_bars import (
             build_hydration_bars_payload,
@@ -2111,9 +2112,8 @@ def _execute_coach_action(action: dict, *, user_id: Optional[str] = None) -> dic
             bat = data.get("sleep_battery") or (data.get("recovery") or {}).get(
                 "sleep_battery"
             )
-            win = ((data.get("calorie_bars") or {}).get("pacing") or {}).get(
-                "window"
-            ) or {}
+            # Meal-slot bounds, not the 7:00 AM–11:00 PM calendar-day pace window.
+            win = (data.get("calorie_bars") or {}).get("meal_window") or {}
             rec = ((data.get("coach") or {}).get("nutrition_targets") or {}).get(
                 "recommended"
             )
@@ -4230,9 +4230,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 bat = data.get("sleep_battery") or (data.get("recovery") or {}).get(
                     "sleep_battery"
                 )
-                win = ((data.get("calorie_bars") or {}).get("pacing") or {}).get(
-                    "window"
-                ) or {}
+                # Meal-slot bounds, not the 7:00 AM–11:00 PM calendar-day pace window.
+                win = (data.get("calorie_bars") or {}).get("meal_window") or {}
                 rec = ((data.get("coach") or {}).get("nutrition_targets") or {}).get(
                     "recommended"
                 )

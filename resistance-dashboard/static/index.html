@@ -13,7 +13,7 @@
     <link rel="icon" href="/favicon.ico" sizes="any" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <title>FitDash</title>
-    <link rel="stylesheet" href="/styles.css?v=today-macro-bars-1" />
+    <link rel="stylesheet" href="/styles.css?v=today-calday-1" />
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js" defer></script>
     <script src="/meal-snapshot.js?v=recipe-planner-1288-2" defer></script>
@@ -28,7 +28,7 @@
     <script src="/trends-steps.js?v=steps-2" defer></script>
     <script src="/body-fat-series.js?v=bf-band-75-125-1" defer></script>
     <script src="/phase-check.js?v=phase-check-1" defer></script>
-    <script src="/app.js?v=back-ext-shrugs-1" defer></script>
+    <script src="/app.js?v=today-calday-1" defer></script>
   </head>
   <body>
     <!-- Default visible: signed-out first paint. JS hides this only after auth/status OK. -->
@@ -305,10 +305,10 @@
         style="margin-top: 1rem"
         id="hydration-pacing-section"
         data-m-panel="today"
-        aria-label="Hydration pacing through wake window"
+        aria-label="Hydration pacing for the calendar day"
       >
         <div class="calorie-bar-header hydration-pacing-header">
-          <h2 class="calorie-bar-title">Hydration pacing · wake window</h2>
+          <h2 class="calorie-bar-title">Hydration pacing · calendar day</h2>
           <div class="hydration-pacing-header-end">
             <div
               class="muted hidrate-bottle-charge"
@@ -330,10 +330,10 @@
         style="margin-top: 0.75rem"
         id="calorie-pacing-section"
         data-m-panel="today"
-        aria-label="Calorie pacing through eating window"
+        aria-label="Calorie pacing for the calendar day"
       >
         <div class="calorie-bar-header">
-          <h2 class="calorie-bar-title">Calorie pacing · eating window</h2>
+          <h2 class="calorie-bar-title">Calorie pacing · calendar day</h2>
         </div>
         <div class="pace-track" id="calorie-pacing-track" role="img" aria-label="Calorie pace progress">
           <div class="pace-fill" id="calorie-pacing-fill"></div>
@@ -423,9 +423,9 @@
         >
           <h2>Today so far</h2>
           <p class="muted desktop-help" style="margin-top: 0; font-size: 0.85rem">
-            Pace bars = waking-day intake vs expected now (eating window is when to eat).
-            The day runs wake → sleep, including food after midnight before you sleep.
-            <strong>Logged this waking day</strong> is the same total the planner uses.
+            Pace bars = calendar-day intake vs expected now (pace window 7:00 AM–11:00 PM ET).
+            The day runs midnight → midnight; food after midnight counts on the new date.
+            <strong>Logged this calendar day</strong> is the same total the planner uses.
             Leftover vs daily target lives in the <strong>macro tiles</strong> above
             (<strong>target hit %</strong>, not pace) · targets under
             <strong>More → Daily targets</strong>.

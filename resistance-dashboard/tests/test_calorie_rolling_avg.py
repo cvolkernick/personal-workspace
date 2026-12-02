@@ -32,13 +32,13 @@ class CalorieRollingAvgMarkup(unittest.TestCase):
 
     def test_script_before_app_and_cache(self):
         self.assertIn("/calorie-rolling-avg.js?v=cal-7d-946-1", HTML)
-        self.assertIn("/app.js?v=back-ext-shrugs-1", HTML)
+        self.assertIn("/app.js?v=today-calday-1", HTML)
         self.assertLess(
             HTML.find("/calorie-rolling-avg.js?v=cal-7d-946-1"),
-            HTML.find("/app.js?v=back-ext-shrugs-1"),
+            HTML.find("/app.js?v=today-calday-1"),
         )
-        self.assertIn('const CACHE = "fitdash-shell-v185"', SW)
-        self.assertIn("/app.js?v=back-ext-shrugs-1", SW)
+        self.assertIn('const CACHE = "fitdash-shell-v186"', SW)
+        self.assertIn("/app.js?v=today-calday-1", SW)
         self.assertNotIn("/app.js?v=last-perf-920-1", HTML)
         self.assertNotIn("/app.js?v=last-perf-920-1", SW)
         self.assertNotIn("fitdash-shell-v115", SW)

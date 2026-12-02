@@ -260,7 +260,10 @@ class TestCalorieBars(unittest.TestCase):
         )
         self.assertIn("pacing", payload)
         self.assertIn("delta", payload)
-        self.assertAlmostEqual(payload["pacing"]["window_fraction"], 0.5, places=2)
+        # Fixed 7:00 AM–11:00 PM window on the clock (16:00 → 9 of 16 h),
+        # not wake + 8h of a 16h wake window.
+        self.assertAlmostEqual(payload["pacing"]["window_fraction"], 9 / 16, places=3)
+        self.assertEqual(payload["pacing"]["window"]["source"], "calendar_day_window")
         self.assertEqual(payload["delta"]["side"], "deficit")
         self.assertEqual(payload["delta"]["color"], "red")
         self.assertEqual(payload["delta"]["color_source"], "sign")
@@ -328,7 +331,8 @@ class TestCalorieBars(unittest.TestCase):
         self.assertEqual(got["calories"], 1400.0)
         self.assertEqual(got["source"], "eating_window_logs")
 
-        # Pacing uses window logs even when civil-day today is 0
+        # Today pacing is the calendar day: at 00:14 last night's meals are
+        # on yesterday's date, so pacing, Logged today and in-vs-out all read 0.
         payload = build_calorie_bars_payload(
             today_consumed={"calories": 0},
             targets={"calories": 2000},
@@ -340,17 +344,20 @@ class TestCalorieBars(unittest.TestCase):
             food_logs=logs,
             now=now,
         )
-        self.assertEqual(payload["pacing"]["intake_source"], "waking_day_logs")
-        self.assertEqual(payload["pacing"]["consumed"], 1400.0)
+        self.assertEqual(payload["pacing"]["intake_source"], "none")
+        self.assertEqual(payload["pacing"]["consumed"], 0.0)
         # now is the next civil date. In/out does not keep yesterday's meals (#892).
         self.assertEqual(payload["delta"]["intake"], 0.0)
-        self.assertEqual(payload["pacing"]["pace_clock"], "pace clock = wake window")
+        self.assertEqual(payload["pacing"]["consumed"], payload["delta"]["intake"])
+        self.assertEqual(payload["pacing"]["window_state"], "before")
+        self.assertTrue(payload["pacing"]["pace_clock"].startswith("calendar day · window 7:00 AM–11:00 PM"))
 
     def test_aware_utc_now_without_tz_name_keeps_dinner(self):
         """#886: aware now and no tz_name is not rewritten to Eastern.
 
-        CI sets TZ=UTC. 00:14 UTC must stay 00:14, so the 21:13 dinner
-        is still inside the waking day. Rewriting to 20:14 ET drops it.
+        CI sets TZ=UTC. 00:14 UTC must stay 00:14 — a new calendar date —
+        so the 21:13 dinner is on yesterday's date for every Today card.
+        Rewriting to 20:14 ET would wrongly pull it back onto "today".
         """
         wake = datetime(2026, 7, 29, 12, 7, 0, tzinfo=timezone.utc)
         now = datetime(2026, 7, 30, 0, 14, 0, tzinfo=timezone.utc)
@@ -385,11 +392,11 @@ class TestCalorieBars(unittest.TestCase):
             food_logs=logs,
             now=now,
         )
-        self.assertEqual(payload["pacing"]["intake_source"], "waking_day_logs")
-        self.assertEqual(payload["pacing"]["consumed"], 1400.0)
-        # 00:14 UTC is a new civil date. The 21:13 dinner stays on pace only.
+        self.assertEqual(payload["pacing"]["intake_source"], "none")
+        self.assertEqual(payload["pacing"]["consumed"], 0.0)
+        # 00:14 UTC is a new civil date: dinner is off every Today card.
         self.assertEqual(payload["delta"]["intake"], 0.0)
-        self.assertEqual(payload["pacing"]["pace_clock"], "pace clock = wake window")
+        self.assertEqual(payload["pacing"]["window"]["date"], "2026-07-30")
 
     def test_expired_wake_window_falls_back_to_civil_day(self):
         """After empty_at, pacing must not stay pinned to the finished cycle."""
@@ -490,7 +497,8 @@ class TestCalorieBars(unittest.TestCase):
 
     def test_payload_includes_macro_pace(self):
         wake = datetime(2026, 7, 26, 8, 0, 0, tzinfo=timezone.utc)
-        now = wake + timedelta(hours=8)
+        # 3:00 PM on the clock = 8 of 16 h of the 7:00 AM–11:00 PM window.
+        now = datetime(2026, 7, 26, 15, 0, 0, tzinfo=timezone.utc)
         payload = build_calorie_bars_payload(
             today_consumed={
                 "calories": 1000,
@@ -520,8 +528,13 @@ class TestCalorieBars(unittest.TestCase):
         self.assertEqual(mp["civil_day"]["calories"], 1000.0)
         self.assertEqual(mp["window_macros"]["calories"], 1000.0)
         self.assertEqual(payload["pacing"]["civil_day"]["protein_g"], 100.0)
-        self.assertEqual(payload["pacing"]["pace_clock"], "pace clock = wake window")
-        self.assertEqual(mp["pace_clock"], "pace clock = wake window")
+        self.assertTrue(
+            payload["pacing"]["pace_clock"].startswith(
+                "calendar day · window 7:00 AM–11:00 PM"
+            )
+        )
+        self.assertEqual(mp["pace_clock"], payload["pacing"]["pace_clock"])
+        self.assertEqual(mp["window_state"], "open")
 
 
 class TestPaceVsExpectedDirection(unittest.TestCase):
@@ -698,7 +711,8 @@ class TestMicroPaceBars(unittest.TestCase):
 
     def test_payload_includes_micro_pace(self):
         wake = datetime(2026, 7, 26, 8, 0, 0, tzinfo=timezone.utc)
-        now = wake + timedelta(hours=16)
+        # 11:30 PM: after the window closes, expected = full day target.
+        now = datetime(2026, 7, 26, 23, 30, 0, tzinfo=timezone.utc)
         payload = build_calorie_bars_payload(
             today_consumed={
                 "calories": 2000,
@@ -794,8 +808,8 @@ class TestCivilDayVsPaceClocks(unittest.TestCase):
         self.assertEqual(pace_clock_copy("sleep_battery"), "pace clock = wake window")
         self.assertEqual(pace_clock_copy(""), "")
 
-    def test_window_macros_differ_from_civil_day_and_delta_stays_civil(self):
-        """Pace stays on the waking day. In/out uses the civil date of now (#892)."""
+    def test_window_macros_match_civil_day_and_delta_stays_civil(self):
+        """Pace, macros and in/out all use the civil date of now (t368u)."""
         local = datetime.now().astimezone().tzinfo or timezone.utc
         wake = datetime(2026, 7, 29, 12, 7, 0, tzinfo=local)
         bed = wake + timedelta(hours=16)
@@ -834,18 +848,18 @@ class TestCivilDayVsPaceClocks(unittest.TestCase):
             now=now,
         )
         mp = payload["macro_pace"]
-        self.assertEqual(mp["intake_source"], "waking_day_logs")
-        self.assertEqual(mp["window_macros"]["calories"], 900.0)
-        self.assertEqual(mp["window_macros"]["protein_g"], 60.0)
-        # July 30 00:14 has no logs. The caller 200 is not today's civil intake.
+        self.assertEqual(mp["intake_source"], "none")
+        # July 30 00:14 has no logs. Yesterday's 21:00 dinner and the caller
+        # 200 are not today's calendar-day intake.
+        self.assertEqual(mp["window_macros"]["calories"], 0.0)
         self.assertEqual(mp["civil_day"]["calories"], 0.0)
         self.assertEqual(mp["civil_day"]["protein_g"], 0.0)
-        self.assertEqual(mp["calories"]["consumed"], 900.0)
-        self.assertNotEqual(mp["window_macros"]["calories"], mp["civil_day"]["calories"])
+        self.assertEqual(mp["calories"]["consumed"], 0.0)
+        self.assertEqual(mp["window_macros"]["calories"], mp["civil_day"]["calories"])
         self.assertEqual(payload["delta"]["intake"], 0.0)
         self.assertEqual(payload["delta"]["burned"], 1600.0)
-        self.assertEqual(payload["pacing"]["consumed"], 900.0)
-        self.assertEqual(payload["pacing"]["pace_clock"], "pace clock = wake window")
+        self.assertEqual(payload["pacing"]["consumed"], 0.0)
+        self.assertEqual(mp["window_state"], "before")
 
 
 class TestCalorieBarCardLayout(unittest.TestCase):
@@ -897,8 +911,12 @@ class TestCalorieBarCardLayout(unittest.TestCase):
         delta = html[
             html.find('id="calorie-delta-section"') : html.find('id="nutrition-stats"')
         ]
-        self.assertIn("Logged this waking day", so_far)
-        self.assertIn("wake → sleep", so_far)
+        self.assertIn("Logged this calendar day", so_far)
+        self.assertIn("midnight → midnight", so_far)
+        self.assertIn("7:00 AM–11:00 PM ET", so_far)
+        self.assertNotIn("waking day", so_far)
+        self.assertNotIn("wake → sleep", so_far)
+        self.assertNotIn("eating window", so_far)
         self.assertIn("target hit %", so_far)
         self.assertIn("Logged today · calendar day", delta)
         self.assertNotIn("waking day", tiles)
@@ -907,9 +925,10 @@ class TestCalorieBarCardLayout(unittest.TestCase):
         self.assertNotIn("waking day", delta)
         self.assertIn("paceRowIntake", js)
         self.assertIn("formatLoggedTodayCalendarLine", js)
-        self.assertIn("logged this waking day", js)
+        self.assertIn("logged this calendar day", js)
+        self.assertNotIn("logged this waking day", js)
         self.assertIn("target hit", js)
-        # Pace rows must paint wake-window consumed, not civil today_consumed
+        # Pace rows paint pace.consumed (calendar day, same as Logged today)
         progress = js.split("function progressRow", 1)[1].split(
             "function fillMacroSplit", 1
         )[0]
@@ -941,17 +960,21 @@ class TestCalorieBarCardLayout(unittest.TestCase):
         legend = js.split("function renderTargetsAndRemaining", 1)[1].split(
             "function renderFoodLogsToday", 1
         )[0]
-        self.assertIn("waking-day intake", legend)
-        self.assertIn("wake → sleep", legend)
+        self.assertIn("calendar-day intake", legend)
+        self.assertNotIn("waking-day intake", legend)
+        self.assertNotIn("wake → sleep", legend)
+        self.assertIn("Window opens 7:00 AM ET", legend)
+        self.assertIn("7:00 AM–11:00 PM window", legend)
         self.assertIn("formatLoggedTodayCalendarLine", legend)
         self.assertIn("civil_day", legend)
         # In/out delta stays civil day and is labeled as such
         bars = js.split("function renderCalorieBars", 1)[1].split(
             "function renderTargetsAndRemaining", 1
         )[0]
-        self.assertIn("loggedTodayCalendarLabel()", bars)
+        self.assertIn("calendarDayPaceBits(win)", bars)
         self.assertIn("delta.intake", bars)
-        self.assertIn("pace_clock", bars)
+        self.assertNotIn("waking_day_consumed", bars)
+        self.assertNotIn("bed ~", bars)
 
     def test_today_so_far_renders_micro_pace_rows(self):
         root = Path(__file__).resolve().parents[1]
