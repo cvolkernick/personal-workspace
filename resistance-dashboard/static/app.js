@@ -695,6 +695,13 @@
     "back extension machine": "back-extension",
     "45-degree back extension": "back-extension-45",
     "45 degree back extension": "back-extension-45",
+    "back extension (free weight)": "back-extension-45",
+    "free weight back extension": "back-extension-45",
+    "free-weight back extension": "back-extension-45",
+    "back extension freeweight": "back-extension-45",
+    "45-degree hyperextension": "back-extension-45",
+    "45 degree hyperextension": "back-extension-45",
+    "hyperextension": "back-extension-45",
     "hyperextension bench": "back-extension-45",
     "leg extension": "leg-extension",
     "leg extensions": "leg-extension",
@@ -711,6 +718,12 @@
     "smith flat bench": "smith-flat-bench",
     "smith incline bench": "smith-incline-bench",
     "smith shrugs": "smith-shrugs",
+    "dumbbell shrugs": "db-shrugs",
+    "dumbbell shrug": "db-shrugs",
+    "db shrugs": "db-shrugs",
+    "db shrug": "db-shrugs",
+    "neutral shrug": "db-shrugs",
+    "neutral db shrugs": "db-shrugs",
     "db floor press": "db-floor-press",
     "dumbbell floor press": "db-floor-press",
     "floor press": "db-floor-press",
@@ -982,6 +995,7 @@
     legs: "Legs",
     other: "Other",
     logged: "Not in library",
+    history: "Recent lifts (library not loaded)",
   };
 
   /**
@@ -1076,6 +1090,10 @@
   function libraryLogExercises(includeName) {
     const catalog =
       (state && state.workout_store && state.workout_store.catalog) || {};
+    // No catalog rows means the library failed to load. History alone is not the
+    // library, so it is listed apart and labelled, never as a full-looking list.
+    const libraryLoaded =
+      Array.isArray(catalog.exercises) && catalog.exercises.length > 0;
     const items = [];
     const seen = new Set();
     const named = new Set();
@@ -1103,7 +1121,11 @@
         continue;
       }
       if (named.has(lift.name.toLowerCase())) continue;
-      const session = LIBRARY_SESSION_ORDER.includes(lift.session) ? lift.session : "other";
+      const session = !libraryLoaded
+        ? "history"
+        : LIBRARY_SESSION_ORDER.includes(lift.session)
+          ? lift.session
+          : "other";
       addItem(lift.name, session);
     }
     items.sort((a, b) => {
@@ -1142,7 +1164,7 @@
       if (!groups.has(it.session)) groups.set(it.session, []);
       groups.get(it.session).push(it);
     });
-    ["push", "pull", "legs", "other", "logged"].forEach((key) => {
+    ["push", "pull", "legs", "other", "history", "logged"].forEach((key) => {
       const rows = groups.get(key);
       if (!rows || !rows.length) return;
       const og = document.createElement("optgroup");

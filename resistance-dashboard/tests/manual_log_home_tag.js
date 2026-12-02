@@ -129,7 +129,8 @@ for (const catalogPath of catalogs) {
   });
   const groupsOf = (name) => (byName[name] || []).slice().sort().join(",");
   assert(groupsOf("Back Extension Machine") === "legs,pull", catalogPath + " back extension " + groupsOf("Back Extension Machine"));
-  assert(groupsOf("Smith Shrugs") === "pull,push", catalogPath + " smith shrugs " + groupsOf("Smith Shrugs"));
+  assert(groupsOf("Dumbbell Shrugs") === "pull", catalogPath + " dumbbell shrugs " + groupsOf("Dumbbell Shrugs"));
+  assert(groupsOf("Smith Shrugs") === "", catalogPath + " smith shrugs are credit-only, listed only with history");
   assert(groupsOf("DB Flat Press") === "push", catalogPath + " db flat press");
 
   const multi = (catalog.exercises || []).filter((ex) => {
@@ -139,7 +140,7 @@ for (const catalogPath of catalogs) {
   });
   assert(
     multi.map((ex) => ex.id).sort().join(",") ===
-      "ab-crunch-machine,back-extension,back-extension-45,cable-crunch,roman-chair-raise,smith-shrugs",
+      "ab-crunch-machine,back-extension,back-extension-45,cable-crunch,roman-chair-raise",
     catalogPath + " unexpected multi-tag lifts: " + multi.map((ex) => ex.id).join(",")
   );
 
@@ -161,7 +162,7 @@ for (const catalogPath of catalogs) {
   const sel = new El("select");
   api.fillExerciseNameSelect(sel, "");
   assert(groupLabels(sel, "Back Extension Machine") === "Pull,Legs", catalogPath + " Pull+Legs optgroups");
-  assert(groupLabels(sel, "Smith Shrugs") === "Push,Pull", catalogPath + " Push+Pull optgroups");
+  assert(groupLabels(sel, "Dumbbell Shrugs") === "Pull", catalogPath + " Pull optgroup");
   assert(groupLabels(sel, "DB Flat Press") === "Push", catalogPath + " Push optgroup");
   assert(
     sel.children.every((node) => node.tag === "option" || node.tag === "optgroup"),

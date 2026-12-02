@@ -588,12 +588,26 @@ def load_catalog_and_goals(client: GitHubLiftClient) -> Dict[str, Any]:
     goals, goals_src = read_nutrition_file(
         client, GOALS_PATH, normalize_goals(default_goals())
     )
+    # A catalog read must never come back as something else (macro targets, an
+    # empty object). No exercises means the bundled catalog, not an empty library.
+    if not (
+        isinstance(catalog, dict)
+        and isinstance(catalog.get("exercises"), list)
+        and catalog["exercises"]
+    ):
+        catalog, cat_src = default_catalog(), "default"
     # Seed local files on first run
     if client.local_fallback_dir:
         base = Path(client.local_fallback_dir)
         cat_path = base / CATALOG_PATH
         goals_path = base / GOALS_PATH
-        if not cat_path.is_file() and (catalog.get("exercises") or []):
+        # Never freeze the bundled fallback into a local copy: a stale local
+        # catalog would shadow later catalog.json changes.
+        if (
+            not cat_path.is_file()
+            and cat_src != "default"
+            and (catalog.get("exercises") or [])
+        ):
             from .workout_planner import save_json_file
 
             save_json_file(cat_path, catalog)

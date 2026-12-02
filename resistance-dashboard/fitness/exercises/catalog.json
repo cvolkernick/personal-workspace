@@ -747,7 +747,43 @@
         15
       ],
       "priority": 3,
-      "available": true
+      "available": false,
+      "notes": "Credit-only. Kept for history and the Log picker. Dumbbell Shrugs are the programmed shrug (wrist-friendlier than a Smith or barbell hang). Do not invent a starting load on the replacement."
+    },
+    {
+      "id": "db-shrugs",
+      "name": "Dumbbell Shrugs",
+      "session_types": [
+        "pull"
+      ],
+      "primary_muscles": [
+        "traps"
+      ],
+      "secondary_muscles": [],
+      "volume_primary": [
+        "traps"
+      ],
+      "volume_secondary": [],
+      "movement": "isolation",
+      "equipment": [
+        "dumbbells"
+      ],
+      "default_sets": 3,
+      "default_reps": 12,
+      "rep_range": [
+        10,
+        15
+      ],
+      "priority": 3,
+      "available": true,
+      "starting_load": false,
+      "rep_band_locked": true,
+      "aliases": [
+        "Dumbbell Shrugs",
+        "DB Shrugs",
+        "Neutral DB Shrugs"
+      ],
+      "notes": "Neutral-grip dumbbell shrug for upper traps. Same shrug slot as Smith / Barbell Shrugs; only one shrug per session. No starting load until the first log. Log the weight in one hand."
     },
     {
       "id": "db-floor-press",
@@ -1847,7 +1883,7 @@
       ],
       "priority": 4,
       "available": false,
-      "notes": "Credit-only alias for logged Barbell Shrugs. Smith shrugs stay the programmed shrug."
+      "notes": "Credit-only alias for logged Barbell Shrugs. Dumbbell Shrugs are the programmed shrug. A straight barbell hang is not the wrist-friendly swap."
     },
     {
       "id": "hack-squat",
@@ -1977,7 +2013,7 @@
     },
     {
       "id": "back-extension-45",
-      "name": "45-Degree Back Extension",
+      "name": "Back Extension (Free Weight)",
       "session_types": [
         "legs",
         "pull"
@@ -1997,7 +2033,9 @@
         "hamstrings"
       ],
       "movement": "isolation",
-      "equipment": [
+      "equipment": [],
+      "equipment_any": [
+        "dumbbells",
         "barbell"
       ],
       "default_sets": 3,
@@ -2010,7 +2048,17 @@
       "available": true,
       "starting_load": false,
       "rep_band_locked": true,
-      "notes": "Free-weight back extension on a 45-degree / hyperextension bench. Bodyweight, or a plate held at the chest. Same slot as the back extension machine, and only while the session hinge stays under 2 sets. No starting load until the first log."
+      "load_step_lbs": 5,
+      "aliases": [
+        "45-Degree Back Extension",
+        "45 Degree Back Extension",
+        "Free Weight Back Extension",
+        "Back Extension Freeweight",
+        "45-Degree Hyperextension",
+        "Hyperextension",
+        "Hyperextension Bench"
+      ],
+      "notes": "Free-weight back extension on a 45-degree / hyperextension bench. Bodyweight, or a plate or dumbbell held at the chest. Same slot as the back extension machine, and only while the session hinge stays under 2 sets. No starting load until the first log. Load step is 5 lb."
     },
     {
       "id": "preacher-curl-machine",

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
@@ -341,6 +342,18 @@ def _local_path(client: GitHubLiftClient, rel: str) -> Path:
     return Path(base) / rel
 
 
+def _read_default(rel: str, default: dict) -> dict:
+    """Fallback for a missing file: the caller's ``default``, never macro targets.
+
+    Catalog and goals reads used to fall through to ``normalize_targets`` (a
+    nutrition-targets object with no ``exercises``), which left the workout
+    catalog empty. Inventory keeps its bundled seed when no default is given.
+    """
+    if isinstance(default, dict):
+        return deepcopy(default)
+    return default_inventory() if "inventory" in rel else {}
+
+
 def read_nutrition_file(client: GitHubLiftClient, rel: str, default: dict) -> Tuple[dict, str]:
     """
     Returns (data, source) where source is github|local|default.
@@ -350,7 +363,7 @@ def read_nutrition_file(client: GitHubLiftClient, rel: str, default: dict) -> Tu
         p = _local_path(client, rel)
         if p.is_file():
             return load_json_file(p, default), "local"
-        return default_inventory() if "inventory" in rel else normalize_targets(DEFAULT_TARGETS), "default"
+        return _read_default(rel, default), "default"
 
     # try github
     try:
@@ -366,9 +379,7 @@ def read_nutrition_file(client: GitHubLiftClient, rel: str, default: dict) -> Tu
         if p.is_file():
             return load_json_file(p, default), "local_fallback"
 
-    if "inventory" in rel:
-        return default_inventory(), "default"
-    return normalize_targets(DEFAULT_TARGETS), "default"
+    return _read_default(rel, default), "default"
 
 
 def write_nutrition_file(
