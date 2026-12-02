@@ -1633,6 +1633,8 @@ def _build_dashboard_data(
         meal_plan=auto_plan,
         consumed=consumed,
         food_logs_today=today_logs,
+        # Recipe logs are stored under the ET calendar date (t371u).
+        log_day=str(civil_today.get("date") or local_today),
     )
     auto_plan = recipe_overlay.get("meal_plan") or auto_plan
     consumed = recipe_overlay.get("today_consumed") or consumed
