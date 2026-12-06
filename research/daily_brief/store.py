@@ -207,6 +207,38 @@ def normalize(edition: dict, *, now: datetime | None = None) -> dict:
     return ed
 
 
+
+# Chris (repeated, including 2026-12-04): Panamerica does not work with
+# SafeWheels or Alex (Djahankhah). The validator fails if any of these terms
+# survive in the finished edition. \bAlex\b must not match Alexandra.
+_SAFEWHEELS_ALEX_RE = re.compile(
+    r"(?i)(?:safe[\s-]*wheels|djahankhah|\balex\b|\bsentra\b|\btraverse\b|"
+    r"\bpathfinder\b|\bk4\b|santa\s*fe|\btelluride\b)"
+)
+
+
+def validate_safewheels_alex_exclusion(edition: Any) -> list[str]:
+    """Fail validate if SafeWheels / Alex (Djahankhah) terms are still in the edition."""
+    p: list[str] = []
+
+    def walk(obj: Any, path: str) -> None:
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                walk(v, f"{path}.{k}")
+        elif isinstance(obj, list):
+            for i, v in enumerate(obj):
+                walk(v, f"{path}[{i}]")
+        elif isinstance(obj, str):
+            m = _SAFEWHEELS_ALEX_RE.search(obj)
+            if m:
+                p.append(
+                    f"safewheels-alex-excluded: {path}: {m.group(0)!r} in {obj[:160]}"
+                )
+
+    walk(edition, "$")
+    return p
+
+
 def validate(edition: dict) -> list[str]:
     """Return a list of schema problems (empty list = valid)."""
     p: list[str] = []
@@ -311,6 +343,7 @@ def validate(edition: dict) -> list[str]:
                 p.append(f"{w0}.notion_url: https URL")
     p.extend(validate_mac_tasks(edition.get("mac_tasks")))
     p.extend(validate_fund(edition.get("fund")))
+    p.extend(validate_safewheels_alex_exclusion(edition))
     return p
 
 
