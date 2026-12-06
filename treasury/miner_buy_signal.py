@@ -563,7 +563,9 @@ def breakeven_per_th(
         "cost_th_day": cost_th,
         "margin_positive": margin_positive,
         "label": format_breakeven(total),
-        "label_ref": format_breakeven(total * th_ref, suffix=f" for {th_ref:.0f} TH"),
+        # When <= 0, label is the no-payback wording; leave label_ref blank
+        # so the UI does not repeat the same phrase after a middle dot.
+        "label_ref": "" if total <= 0 else format_breakeven(total * th_ref, suffix=f" for {th_ref:.0f} TH"),
         "needs": None,
         "machine_TH": th_ref,
         "horizon_days": horizon,
@@ -571,13 +573,18 @@ def breakeven_per_th(
     }
 
 
+NO_PAYBACK_LABEL = "No price pays back right now"
+
+
 def format_breakeven(v: Any, *, suffix: str = "/TH") -> str:
     n = _f(v)
     if n is None:
         return "—"
-    # Negative breakeven means the machine does not pay back at any price.
-    sign = "-" if n < 0 else ""
-    return f"{sign}${abs(n):,.2f}{suffix}"
+    # Chris (2026-12-06): when breakeven is <= 0, do not show a negative
+    # $/TH or $ per 200 TH figure. No machine price pays back in that case.
+    if n <= 0:
+        return NO_PAYBACK_LABEL
+    return f"${n:,.2f}{suffix}"
 
 
 

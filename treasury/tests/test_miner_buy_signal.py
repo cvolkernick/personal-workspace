@@ -23,6 +23,7 @@ from treasury.miner_buy_signal import (  # noqa: E402
     build_miner_signal,
     days_to_halving,
     difficulty_note,
+    NO_PAYBACK_LABEL,
     format_breakeven,
     format_hashprice,
     hashprice_usd_per_ph_day,
@@ -221,8 +222,9 @@ class TestBreakeven(unittest.TestCase):
         self.assertAlmostEqual(out["breakeven_usd_per_th"], 540 * 0.04293, places=6)
         self.assertAlmostEqual(out["breakeven_usd_ref"], 200 * 540 * 0.04293, places=4)
         self.assertTrue(out["margin_positive"])
+        self.assertEqual(out["label"], "$23.18/TH")
+        self.assertEqual(out["label_ref"], "$4,636.44 for 200 TH")
         self.assertEqual(out["label"], format_breakeven(540 * 0.04293))
-        self.assertIn("4,636.44", out["label_ref"])
 
     def test_worked_example_halving_inside_window(self):
         # Halving after day 100:
@@ -255,6 +257,9 @@ class TestBreakeven(unittest.TestCase):
         self.assertAlmostEqual(out["breakeven_usd_per_th"], expected, places=6)
         self.assertGreater(out["margin_th_day"], 0)
         self.assertFalse(out["margin_positive"])
+        self.assertLess(out["breakeven_usd_per_th"], 0)
+        self.assertEqual(out["label"], "No price pays back right now")
+        self.assertEqual(out["label_ref"], "")
         self.assertEqual(raw_level(10, out["margin_positive"]), "WAIT")
 
     def test_needs_inputs_when_hp7_missing(self):
@@ -266,6 +271,27 @@ class TestBreakeven(unittest.TestCase):
     def test_already_halved_sums_half_revenue(self):
         out = breakeven_per_th(80, _cfg(), days_to_halving_val=0)
         self.assertAlmostEqual(out["breakeven_usd_per_th"], 540 * (0.039 - 0.03507), places=6)
+
+    def test_nonpositive_breakeven_uses_no_price_wording(self):
+        no_halving = breakeven_per_th(20, _cfg(), days_to_halving_val=10_000)
+        self.assertLess(no_halving["breakeven_usd_per_th"], 0)
+        self.assertEqual(no_halving["label"], "No price pays back right now")
+        self.assertEqual(no_halving["label_ref"], "")
+        self.assertEqual(no_halving["label"], NO_PAYBACK_LABEL)
+
+        # Zero is also non-positive: no $0.00/TH and no 200 TH figure.
+        self.assertEqual(format_breakeven(0), "No price pays back right now")
+        self.assertEqual(format_breakeven(0, suffix=" for 200 TH"), "No price pays back right now")
+        self.assertEqual(format_breakeven(-5.62), "No price pays back right now")
+        self.assertEqual(format_breakeven(-1123.80, suffix=" for 200 TH"), "No price pays back right now")
+
+    def test_positive_breakeven_keeps_dollar_labels(self):
+        out = breakeven_per_th(80, _cfg(), days_to_halving_val=10_000)
+        self.assertGreater(out["breakeven_usd_per_th"], 0)
+        self.assertEqual(out["label"], "$23.18/TH")
+        self.assertEqual(out["label_ref"], "$4,636.44 for 200 TH")
+        self.assertNotIn("No price pays back right now", out["label"])
+        self.assertNotIn("No price pays back right now", out["label_ref"])
 
 
 class TestSignalAssembly(unittest.TestCase):
@@ -331,6 +357,8 @@ class TestSignalAssembly(unittest.TestCase):
         self.assertIn("wouldn't pay back, so hold", sig["reading"])
         self.assertFalse(sig["breakeven"]["margin_positive"])
         self.assertLess(sig["breakeven"]["breakeven_usd_per_th"], 0)
+        self.assertEqual(sig["breakeven"]["label"], "No price pays back right now")
+        self.assertEqual(sig["breakeven"]["label_ref"], "")
 
     def test_one_low_day_does_not_leave_rich(self):
         series = self._series(120, 80, low_days=1, mid_days=367)
