@@ -206,8 +206,8 @@ class TestNewsAndWeatherKept(RenderBase):
             "Panamerica opens a driver handbook",
             "SAMPLE: a short novel about a lighthouse keeper",
             "Review rent ledger",
-            "Call the shop, then review rent ledger before the $25 to Alex Sample",
-            "$25 to Alex Sample",
+            "Call the shop, then review rent ledger before the $25 to Alexandra Sample",
+            "$25 to Alexandra Sample",
             "SAMPLE money todo: move $900 USDC",
             "SAMPLE money paragraph: Coinbase USDC is about $154, so the Saturday send is $750 short.",
         ):
