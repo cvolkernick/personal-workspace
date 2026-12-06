@@ -1,4 +1,4 @@
-"""FCC Bitcoin tab: network hashrate + difficulty charts."""
+"""FCC Bitcoin tab: network hashrate, difficulty, and hashprice charts."""
 
 from __future__ import annotations
 
@@ -54,6 +54,10 @@ class TestBtcNetworkPage(unittest.TestCase):
         self.assertIn(">Bitcoin</span>", html)
         self.assertIn('id="btc-hr-chart"', html)
         self.assertIn('id="btc-diff-chart"', html)
+        self.assertIn('id="btc-hp-chart"', html)
+        self.assertIn('id="btc-miner-signal"', html)
+        self.assertIn("function formatHashprice", html)
+        self.assertIn("function renderMinerSignal", html)
         self.assertIn("/api/btc-network", html)
         self.assertIn("function renderBtcNetwork", html)
         self.assertIn("function btcLineChartSvg", html)
@@ -109,3 +113,21 @@ class TestBtcNetworkApi(unittest.TestCase):
         self.assertIn("current_hashrate", data)
         self.assertIn("current_difficulty", data)
         self.assertEqual(data.get("source"), "mempool.space")
+
+    def test_btc_network_api_includes_hashprice_fields(self) -> None:
+        payload = _normalized_fixture()
+        payload["current_hp7"] = 18.144
+        payload["hashprice_label"] = "$18.14"
+        payload["hashprice"] = [{"t": 1693958400, "v": 18.144}]
+        payload["miner_signal"] = {
+            "hp7": 18.144,
+            "hp7_label": "$18.14",
+            "history": "not enough history",
+            "breakeven": {"label": "$23.18/TH", "label_ref": "$4,636.44 for 200 TH"},
+        }
+        with mock.patch.object(self.mod, "_btc_network_live", return_value=payload):
+            code, body = self._get("/api/btc-network")
+        self.assertEqual(code, 200)
+        data = json.loads(body.decode("utf-8"))
+        self.assertEqual(data.get("hashprice_label"), "$18.14")
+        self.assertEqual(data["miner_signal"]["breakeven"]["label"], "$23.18/TH")
