@@ -1727,6 +1727,49 @@
     @media (min-width: 721px) {
       .btc-net-charts { grid-template-columns: 1fr 1fr; }
     }
+    @media (min-width: 1100px) {
+      .btc-net-charts { grid-template-columns: 1fr 1fr 1fr; }
+    }
+    .btc-miner-signal {
+      margin-top: 0.7rem;
+      padding: 0.55rem 0.65rem 0.6rem;
+      background: #0e1620;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+    .btc-signal-top {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.45rem 0.85rem;
+      align-items: baseline;
+      margin-bottom: 0.35rem;
+    }
+    .btc-signal-badge {
+      display: inline-block;
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      padding: 0.12rem 0.45rem;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      text-transform: uppercase;
+    }
+    .btc-signal-badge.level-opportunistic { background: #14331f; border-color: #2e8a4a; color: #8ee0a8; }
+    .btc-signal-badge.level-wait { background: #3a2a10; border-color: #c4922a; color: #f3c56b; }
+    .btc-signal-badge.level-neutral { background: #1b2430; border-color: #4a5d73; color: #c5d2e0; }
+    .btc-signal-badge.level-rich { background: #3a1518; border-color: #c45b5b; color: #f0a0a0; }
+    .btc-signal-badge.level-low { background: #1a2c3a; border-color: #3d7eab; color: #8ec4e8; }
+    .btc-signal-reading {
+      margin: 0.15rem 0 0.35rem;
+      font-size: 0.84rem;
+      line-height: 1.35;
+      color: var(--text);
+    }
+    .btc-signal-note, .btc-signal-assumed {
+      margin: 0.2rem 0 0;
+      font-size: 0.75rem;
+      color: var(--muted);
+    }
     .btc-chart {
       background: #0e1620;
       border: 1px solid var(--border);
@@ -2361,7 +2404,7 @@
       </details>
     </section>
 
-    <section class="card" id="btc-network-card" data-m-panel="mining" aria-label="Bitcoin network hashrate and difficulty">
+    <section class="card" id="btc-network-card" data-m-panel="mining" aria-label="Bitcoin network hashrate, difficulty, and hashprice">
       <div class="card-head">
         <h2>Bitcoin network</h2>
         <span class="live-dot off" id="btc-net-dot">—</span>
@@ -2388,7 +2431,15 @@
           </div>
           <div id="btc-diff-chart"><p class="hint">Loading…</p></div>
         </div>
+        <div class="btc-chart">
+          <div class="btc-chart-head">
+            <span class="hint">Hashprice (HP7)</span>
+            <span class="now" id="btc-hp-now"></span>
+          </div>
+          <div id="btc-hp-chart"><p class="hint">Loading…</p></div>
+        </div>
       </div>
+      <div class="btc-miner-signal" id="btc-miner-signal" hidden></div>
       <p class="hint" id="btc-net-src" style="margin:0.4rem 0 0"></p>
     </section>
 
@@ -2679,6 +2730,22 @@
       if (abs >= 1e12) return (n / 1e12).toFixed(1) + " T";
       if (abs >= 1e9) return (n / 1e9).toFixed(1) + " B";
       return n.toLocaleString(undefined, { maximumFractionDigits: 0 });
+    }
+    /** USD per PH per day. */
+    function formatHashprice(v) {
+      if (v == null || v === "" || !Number.isFinite(Number(v))) return "—";
+      return (
+        "$" +
+        Number(v).toLocaleString(undefined, {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        })
+      );
+    }
+    function formatPercentile(p) {
+      if (p == null || p === "" || !Number.isFinite(Number(p))) return "not enough history";
+      const n = Number(p);
+      return n.toFixed(n < 10 || n % 1 ? 1 : 0) + "th";
     }
     function effectiveActor(a, apiReachable) {
       if (a === "agent") return "agent";
@@ -5352,10 +5419,13 @@
       const kpis = document.getElementById("btc-net-kpis");
       const hrEl = document.getElementById("btc-hr-chart");
       const diffEl = document.getElementById("btc-diff-chart");
+      const hpEl = document.getElementById("btc-hp-chart");
       const hrNow = document.getElementById("btc-hr-now");
       const diffNow = document.getElementById("btc-diff-now");
+      const hpNow = document.getElementById("btc-hp-now");
       const src = document.getElementById("btc-net-src");
       const dot = document.getElementById("btc-net-dot");
+      const signalEl = document.getElementById("btc-miner-signal");
       if (!hrEl || !diffEl) return;
       const br = btcNetData;
       if (!br.ok) {
@@ -5367,8 +5437,14 @@
         if (kpis) kpis.innerHTML = `<p class="hint" style="margin:0">${err}</p>`;
         hrEl.innerHTML = `<p class="hint">${err}</p>`;
         diffEl.innerHTML = "";
+        if (hpEl) hpEl.innerHTML = "";
         if (hrNow) hrNow.textContent = "";
         if (diffNow) diffNow.textContent = "";
+        if (hpNow) hpNow.textContent = "";
+        if (signalEl) {
+          signalEl.hidden = true;
+          signalEl.innerHTML = "";
+        }
         if (src)
           src.innerHTML =
             `Source: <a href="https://mempool.space" target="_blank" rel="noopener">mempool.space</a>` +
@@ -5386,15 +5462,39 @@
           ? "—"
           : (Number(chg) >= 0 ? "+" : "") + Number(chg).toFixed(1) + "%";
       const blocks = adj.remaining_blocks;
-      const secs = adj.remaining_time_s;
+      let secs = adj.remaining_time_s;
+      const remBlocks = Number(adj.remaining_blocks);
+      if (
+        secs != null &&
+        Number.isFinite(Number(secs)) &&
+        Number.isFinite(remBlocks) &&
+        remBlocks > 0 &&
+        Number(secs) / remBlocks > 10000
+      ) {
+        secs = Number(secs) / 1000; // mempool remainingTime is milliseconds
+      }
       const eta =
         secs != null && Number.isFinite(Number(secs))
           ? `~${(Number(secs) / 86400).toFixed(1)}d`
           : "—";
       if (kpis) {
+        const sig = br.miner_signal || {};
+        const hp7Val = sig.hp7 != null ? sig.hp7 : br.current_hp7;
+        const pLabel =
+          sig.history === "not enough history" || sig.percentile == null
+            ? "not enough history"
+            : formatPercentile(sig.percentile);
+        const minLabel =
+          sig.range_365_min == null ? "not enough history" : formatHashprice(sig.range_365_min) + "/PH/day";
+        const maxLabel =
+          sig.range_365_max == null ? "not enough history" : formatHashprice(sig.range_365_max) + "/PH/day";
         kpis.innerHTML = [
           metric("Network hashrate", formatNetworkHashrate(br.current_hashrate)),
           metric("Difficulty", formatDifficulty(br.current_difficulty)),
+          metric("Hashprice (HP7)", formatHashprice(hp7Val) + (hp7Val != null ? "/PH/day" : "")),
+          metric("HP7 percentile", pLabel),
+          metric("365-day HP7 min", minLabel),
+          metric("365-day HP7 max", maxLabel),
           metric("Next adjustment", chgLabel + " · " + eta),
           metric(
             "Blocks remaining",
@@ -5404,6 +5504,12 @@
       }
       if (hrNow) hrNow.textContent = formatNetworkHashrate(br.current_hashrate);
       if (diffNow) diffNow.textContent = formatDifficulty(br.current_difficulty);
+      if (hpNow) {
+        const sigNow = br.miner_signal || {};
+        const hp7Now = sigNow.hp7 != null ? sigNow.hp7 : br.current_hp7;
+        hpNow.textContent =
+          formatHashprice(hp7Now) + (hp7Now != null ? "/PH/day" : "");
+      }
       const hrPts = btcDownsample(btcFilterDays(br.hashrate || [], btcNetRangeDays), 120);
       const diffPts = btcDownsample(
         btcFilterDays(br.difficulty || [], btcNetRangeDays),
@@ -5420,16 +5526,59 @@
         fill: "rgba(242,169,0,0.16)",
         step: true,
       });
+      const hpPts = btcDownsample(btcFilterDays(br.hashprice || br.hp7 || [], btcNetRangeDays), 120);
+      if (hpEl) {
+        if (hpPts.length) {
+          hpEl.innerHTML = btcLineChartSvg(hpPts, {
+            label: "Bitcoin hashprice",
+            stroke: "#7dce8a",
+            fill: "rgba(125,206,138,0.18)",
+          });
+        } else {
+          hpEl.innerHTML = `<p class="hint">${escapeHtml(br.hashprice_error || "No hashprice series")}</p>`;
+        }
+      }
+      if (signalEl) renderMinerSignal(signalEl, br);
       if (src) {
         const nHr = (br.hashrate || []).length;
         const nDiff = (br.difficulty || []).length;
+        const nHp = (br.hashprice || []).length;
         src.innerHTML =
           `Source: <a href="https://mempool.space/graphs/mining/hashrate-difficulty" target="_blank" rel="noopener">mempool.space</a>` +
-          ` · ${nHr} hashrate pts · ${nDiff} difficulty epochs` +
+          ` · hashprice derived from 144-block fees, USD price, and 3-day average hashrate` +
+          ` · ${nHr} hashrate pts · ${nDiff} difficulty epochs · ${nHp} hashprice pts` +
+          (br.hashprice_error
+            ? ` · hashprice ${escapeHtml(String(br.hashprice_error))}`
+            : "") +
           (br.refresh_error
             ? ` · stale (${escapeHtml(String(br.refresh_error))})`
             : "");
       }
+    }
+    function renderMinerSignal(el, br) {
+      const sig = br.miner_signal || {};
+      const level = sig.level;
+      const brk = sig.breakeven || {};
+      const beLabel = brk.label || "—";
+      const refLabel = brk.label_ref || "";
+      const badgeClass = level
+        ? "btc-signal-badge level-" + String(level).toLowerCase()
+        : "btc-signal-badge";
+      const badgeText = level || (sig.history === "not enough history" ? "not enough history" : "—");
+      el.hidden = false;
+      el.innerHTML =
+        `<div class="btc-signal-top">` +
+        `<span class="${badgeClass}">${escapeHtml(badgeText)}</span>` +
+        `<span class="hint">Breakeven: ${escapeHtml(beLabel)}` +
+        (refLabel ? ` · ${escapeHtml(refLabel)}` : "") +
+        `</span>` +
+        `</div>` +
+        (sig.reading
+          ? `<p class="btc-signal-reading">${escapeHtml(sig.reading)}</p>`
+          : "") +
+        (sig.difficulty_note
+          ? `<p class="btc-signal-note">${escapeHtml(sig.difficulty_note)}</p>`
+          : "");
     }
     function initBtcNetRange() {
       const bar = document.getElementById("btc-net-range");
