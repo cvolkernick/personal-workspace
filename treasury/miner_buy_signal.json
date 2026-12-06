@@ -1,0 +1,17 @@
+{
+  "machine_name": "Antminer S21",
+  "machine_TH": 200,
+  "J_per_TH": 17.5,
+  "power_rate_usd_kWh": 0.0835,
+  "pool_fee_pct": 2.5,
+  "payback_horizon_days": 540,
+  "next_halving_height": 1050000,
+  "include_negative_margin_days": true,
+  "notes": {
+    "machine": "Stock Antminer S21 at 200 TH/s and 17.5 J/TH (confirmed 2026-12-06).",
+    "power_rate_usd_kWh": "Confirmed 2026-12-06: $426.66/mo ÷ (7 kW × 730 h) = $0.0835/kWh.",
+    "pool_fee_pct": "Confirmed 2026-12-06: Braiins Pool standard FPPS fee is 2.5% per https://academy.braiins.com/braiins-pool/rewards-and-payouts/. That is not Braiins Solo (0.5%).",
+    "include_negative_margin_days": "The 540-day breakeven $/TH sums every day's (rev − cost), including post-halving days whose margin is negative. Those days reduce the total. This is conservative: a listing is cheap enough only if it still pays back after counting the drag of unprofitable post-halving days.",
+    "units": "HP7 is USD per PH/s per day. rev_TH_day and cost_TH_day are USD per TH/s per day. breakeven_usd_per_TH is the most 1 TH/s can cost up front and still pay back in 540 days. The 200 TH reference is breakeven_usd_per_TH \u00d7 200."
+  }
+}

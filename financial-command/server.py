@@ -14,7 +14,7 @@ Serves static UI + APIs:
   GET  /api/bias-spectrum — new-money consider-share (core + ready watchlist; not book weight)
   GET  /api/position?symbol=STRC — ticker dossier (stance, dive, policy, related)
   GET  /api/braiins       — Braiins Pool mining snapshot summary
-  GET  /api/btc-network   — Bitcoin network hashrate + difficulty (mempool.space)
+  GET  /api/btc-network   — Bitcoin network hashrate, difficulty, hashprice/HP7 (mempool.space)
   GET  /api/coach         — financial coach allocation plan (pay on time)
   GET  /api/planned-actual — display-only sheet planned vs YNAB/USDC actual flags
   GET  /api/coinbase_sends — display-only Coinbase v2 USDC send-book snapshot
@@ -392,7 +392,7 @@ def _braiins_live() -> dict:
 
 
 def _btc_network_live() -> dict:
-    """Public Bitcoin network hashrate + difficulty for the FCC Bitcoin tab."""
+    """Public Bitcoin network hashrate, difficulty, and hashprice for the FCC Bitcoin tab."""
     try:
         from treasury.btc_network_sync import btc_network_payload
 

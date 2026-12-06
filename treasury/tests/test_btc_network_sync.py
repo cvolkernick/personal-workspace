@@ -17,11 +17,13 @@ from treasury.btc_network_sync import (  # noqa: E402
     HASHRATE_URL,
     WINDOW,
     btc_network_payload,
+    enrich_hashprice,
     format_difficulty,
     format_hashrate_hs,
     normalize_network,
     write_btc_network_snapshot,
 )
+from treasury.miner_buy_signal import DAY_S  # noqa: E402
 
 FIXTURE = ROOT / "treasury" / "tests" / "fixtures" / "btc_network_mempool.json"
 
@@ -62,6 +64,15 @@ class TestNormalize(unittest.TestCase):
         self.assertEqual(adj["remaining_blocks"], 3)
         self.assertAlmostEqual(adj["difficulty_change_pct"], 1.268, places=3)
         self.assertTrue(str(adj["estimated_retarget_at"]).startswith("2026-"))
+        # Fixture remainingTime is 1,778,337 ms ≈ 29.6 minutes for 3 blocks.
+        self.assertAlmostEqual(adj["remaining_time_s"], 1778337 / 1000.0, places=3)
+
+    def test_remaining_time_already_in_seconds_is_left_alone(self):
+        raw = _fixture()
+        adj_in = dict(raw["adjustment"])
+        adj_in["remainingTime"] = 1800  # 3 blocks × 600 s
+        out = normalize_network(raw["hashrate"], adj_in)
+        self.assertAlmostEqual(out["adjustment"]["remaining_time_s"], 1800.0, places=3)
 
     def test_rejects_empty_object(self):
         out = normalize_network({})
@@ -110,6 +121,95 @@ class TestPayloadCache(unittest.TestCase):
                 fetch.assert_called_once()
             self.assertEqual(out["window"], WINDOW)
             self.assertEqual(out["hashrate_label"], "refetched")
+
+
+
+
+def _hp_config(**overrides):
+    cfg = {
+        "machine_name": "Antminer S21",
+        "machine_TH": 200,
+        "J_per_TH": 17.5,
+        "power_rate_usd_kWh": 0.0835,
+        "pool_fee_pct": 2.5,
+        "payback_horizon_days": 540,
+        "next_halving_height": 1_050_000,
+        "include_negative_margin_days": True,
+    }
+    cfg.update(overrides)
+    return cfg
+
+
+class TestHashpriceEnrich(unittest.TestCase):
+    def _base(self):
+        raw = _fixture()
+        return normalize_network(raw["hashrate"], raw["adjustment"], as_of="2026-09-05T20:00:00+00:00")
+
+    def test_dash_when_price_and_fees_missing(self):
+        out = enrich_hashprice(self._base(), config=_hp_config())
+        self.assertTrue(out["ok"])
+        self.assertIsNone(out["current_hashprice"])
+        self.assertIsNone(out["current_hp7"])
+        self.assertEqual(out["hashprice_label"], "—")
+        self.assertIn("hashprice_error", out)
+        self.assertEqual(out["miner_signal"]["hp7_label"], "—")
+        self.assertEqual(out["miner_signal"]["history"], "not enough history")
+
+    def test_worked_inputs_set_current_hashprice(self):
+        # Build a 3-day hashrate of 1e21 H/s (1,000,000 PH/s) and known fees/price.
+        t0 = 1_700_121_600  # already a UTC midnight
+        payload = {
+            "ok": True,
+            "status": "live",
+            "hashrate": [{"t": t0 + i * DAY_S, "v": 1e21} for i in range(10)],
+            "difficulty": [],
+            "adjustment": {
+                "difficulty_change_pct": -6.0,
+                "remaining_blocks": 698,
+                "remaining_time_s": 5 * 86_400,
+                "next_retarget_height": 979_776,
+            },
+        }
+        reward_stats = {
+            "startBlock": 978_935,
+            "endBlock": 979_078,
+            "totalFee": "348009158",
+            "totalReward": "45348009158",
+        }
+        prices = {"USD": 40_000}
+        # Historical rewards/prices so a short series exists; not 365 days.
+        rewards = [
+            {
+                "avgHeight": 900_000 + i,
+                "timestamp": t0 + i * DAY_S,
+                "avgRewards": int(3.15 * 1e8),
+                "USD": 40_000,
+            }
+            for i in range(10)
+        ]
+        hist = {"prices": [{"time": t0 + i * DAY_S, "USD": 40_000} for i in range(10)]}
+        out = enrich_hashprice(
+            payload,
+            prices_raw=prices,
+            reward_stats_raw=reward_stats,
+            rewards_raw=rewards,
+            hist_prices_raw=hist,
+            config=_hp_config(),
+            now_ts=t0 + 9 * DAY_S,
+        )
+        self.assertIsNotNone(out["current_hashprice"])
+        # reward = 3.125 + 348009158/144/1e8; hp = 144 * reward * 40000 / 1_000_000
+        fee = 348_009_158 / 144 / 1e8
+        expected = 144 * (3.125 + fee) * 40_000 / 1_000_000
+        self.assertAlmostEqual(out["current_hashprice"], expected, places=6)
+        self.assertIsNotNone(out["current_hp7"])
+        self.assertTrue(out["hashprice_label"].startswith("$"))
+        self.assertNotEqual(out["hashprice_label"], "—")
+        self.assertEqual(out["miner_signal"]["history"], "not enough history")
+        self.assertIn("breakeven_usd_per_th", out["miner_signal"]["breakeven"])
+        self.assertNotIn("payback", out["miner_signal"])
+        self.assertNotIn("assumed", str(out["miner_signal"]).lower())
+        self.assertIn("lifts hashprice", out["miner_signal"]["difficulty_note"] or "")
 
 
 if __name__ == "__main__":

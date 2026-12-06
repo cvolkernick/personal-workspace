@@ -87,7 +87,7 @@ Root-absolute assets from those apps (`fetch("/api/…")`, `<script src="/app.js
 | `/api/treasury` | GET | Latest evaluation |
 | `/api/config` | GET/POST | Read/merge-save `treasury/config.json` |
 | `/api/refresh` | POST | Re-run evaluation (`{"offline": true}` optional) |
-| `/api/btc-network` | GET | Bitcoin network hashrate + difficulty (mempool.space, 6h cache) |
+| `/api/btc-network` | GET | Bitcoin network hashrate, difficulty, and hashprice / HP7 (mempool.space, 6h cache) |
 | `/api/runway` | GET | Cash-flow forecast. Default min-buffer from `policy.min_liquid_buffer_usd`. `?threshold=` overrides per-view. |
 | `/brief` | GET | Daily Brief newspaper, newest edition (#1091, see `BRIEF.md`) |
 | `/brief/YYYY-MM-DD/am\|pm` | GET | Edition permalink |
@@ -107,7 +107,7 @@ Root-absolute assets from those apps (`fetch("/api/…")`, `<script src="/app.js
 5. Manual Morpho LTV / vault (and optional card override) from `treasury/config.json`.
 6. **Solana** public RPC + Jupiter prices → `treasury/snapshots/solana_latest.json` (whitelist SOL / USDC).
 7. Pure policy in `treasury/policy.py` → `financial-command/treasury_latest.json`.
-8. **Bitcoin network** hashrate + difficulty via mempool.space → `treasury/snapshots/btc_network_latest.json` (public; Pi can fetch).
+8. **Bitcoin network** hashrate, difficulty, and derived hashprice (HP7) via mempool.space → `treasury/snapshots/btc_network_latest.json` (public; Pi can fetch). Hashprice = 144 × (3.125 + 144-block average fees) × BTC_USD ÷ 3-day average hashrate in PH/s; HP7 is the 7-day SMA. The Bitcoin tab also shows Nakatoshi's miner-buy signal (HP7 percentile, 365-day range, level badge, breakeven $/TH). Inputs, units, and a worked example are in `treasury/miner_buy_signal.py` and `treasury/miner_buy_signal.json`. It is a signal only — no buy hooks.
 
 ```bash
 # Agent refreshes RH via MCP, then:
