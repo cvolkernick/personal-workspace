@@ -260,5 +260,71 @@ class TestPublishCli(TmpStore):
         self.assertFalse(json.loads(r.stdout)["page_found"])
 
 
+class TestSafewheelsAlexExclusion(unittest.TestCase):
+    """Pi exclusion helper: SafeWheels / Alex terms must not survive validate.
+
+    The helper does not mutate the edition; it returns problems so validate
+    rejects the finished edition (filters those items out of a publishable
+    brief). Fixtures are synthetic only; phones use the 555 prefix.
+    """
+
+    def test_helper_rejects_safewheels_and_alex_terms(self):
+        ed = {
+            "front_page": {"headline": "SafeWheels follow-up at 555-0100"},
+            "sections": [
+                {"items": [{"text": "Alex offered a used Sentra"}]},
+                {"items": ["Pathfinder and Traverse on the lot"]},
+            ],
+            "todos": [{"title": "Djahankhah mentioned a Telluride and a Santa Fe"}],
+            "note": "Also a K4 and a safe-wheels flyer",
+        }
+        probs = store.validate_safewheels_alex_exclusion(ed)
+        self.assertTrue(probs)
+        blob = " ".join(probs)
+        self.assertTrue(all(p.startswith("safewheels-alex-excluded:") for p in probs))
+        # Each banned term is caught at least once (case / hyphen variants included).
+        for term in (
+            "SafeWheels",
+            "Alex",
+            "Sentra",
+            "Pathfinder",
+            "Traverse",
+            "Djahankhah",
+            "Telluride",
+            "Santa Fe",
+            "K4",
+            "safe-wheels",
+        ):
+            self.assertTrue(
+                any(term.lower() in p.lower() for p in probs),
+                f"expected {term!r} in {blob}",
+            )
+
+    def test_helper_does_not_match_alexandra(self):
+        # Documented non-match: \bAlex\b must not flag Alexandra.
+        self.assertEqual(
+            store.validate_safewheels_alex_exclusion(
+                {"note": "Call Alexandra Sample at 555-0142 about the ledger"}
+            ),
+            [],
+        )
+
+    def test_validate_rejects_excluded_terms_in_otherwise_valid_edition(self):
+        ed = store.normalize(sample("sample-pm"))
+        self.assertEqual(store.validate(ed), [])
+        ed["front_page"] = dict(ed["front_page"])
+        ed["front_page"]["body"] = "Skip the SafeWheels offer; call 555-0142."
+        probs = store.validate(ed)
+        self.assertTrue(any(p.startswith("safewheels-alex-excluded:") for p in probs))
+        # Other schema checks still pass; the only new problems are the exclusion.
+        self.assertTrue(all(p.startswith("safewheels-alex-excluded:") for p in probs))
+
+    def test_clean_fixtures_including_alexandra_still_validate(self):
+        for n in ("sample-am", "sample-pm", "sample-empty-todos"):
+            self.assertEqual(store.validate(store.normalize(sample(n))), [], n)
+
+
+
+
 if __name__ == "__main__":
     unittest.main()
