@@ -115,7 +115,9 @@ class CatalogFallbackNeverReturnsTargets(unittest.TestCase):
     def test_load_catalog_and_goals_has_exercises_and_writes_no_files(self):
         with tempfile.TemporaryDirectory() as d:
             out = load_catalog_and_goals(_offline_client(d, True))
-            self.assertEqual(out["sources"]["catalog"], "default")
+            src = out["sources"]["catalog"]
+            self.assertIsInstance(src, dict)
+            self.assertEqual(src["kind"], "bundled")
             self.assertTrue(out["catalog"]["exercises"])
             self.assertIn(ID, {e["id"] for e in out["catalog"]["exercises"]})
             # The bundled fallback is never frozen into a local catalog copy.
@@ -127,7 +129,8 @@ class CatalogFallbackNeverReturnsTargets(unittest.TestCase):
             p.parent.mkdir(parents=True)
             p.write_text(json.dumps({"calories": 2200, "protein_g": 180}))
             out = load_catalog_and_goals(_offline_client(d, True))
-        self.assertEqual(out["sources"]["catalog"], "default")
+        src = out["sources"]["catalog"]
+        self.assertEqual(src["kind"], "bundled")
         self.assertIn(ID, {e["id"] for e in out["catalog"]["exercises"]})
 
 

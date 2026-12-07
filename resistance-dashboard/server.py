@@ -2544,6 +2544,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         parsed = urlparse(self.path)
         if parsed.path in ("/api/healthz", "/api/health"):
             from rt_dashboard.ai_planner import public_snapshot
+            from rt_dashboard.workout_store import catalog_source_health_fields
 
             self._send_json(
                 {
@@ -2554,6 +2555,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                     "auth_required": _auth_required(),
                     "ai_planner": public_snapshot(),
                     **agent_read_health_fields(),
+                    **catalog_source_health_fields(),
                 }
             )
             return

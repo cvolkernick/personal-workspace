@@ -9,6 +9,7 @@ dropped. Apply/Save never needs a GitHub token.
 from __future__ import annotations
 
 import json
+import logging
 import os
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -354,12 +355,21 @@ def _read_default(rel: str, default: dict) -> dict:
     return default_inventory() if "inventory" in rel else {}
 
 
-def read_nutrition_file(client: GitHubLiftClient, rel: str, default: dict) -> Tuple[dict, str]:
+def read_nutrition_file(
+    client: GitHubLiftClient,
+    rel: str,
+    default: dict,
+    *,
+    prefer_local: Optional[bool] = None,
+) -> Tuple[dict, str]:
     """
     Returns (data, source) where source is github|local|default.
     Prefers local if prefer_local, else github then local fallback.
+    Pass prefer_local=False to ignore the client's prefer_local flag
+    (used for the exercise catalog so a stale checkout cannot win).
     """
-    if client.prefer_local and client.local_fallback_dir:
+    use_local = client.prefer_local if prefer_local is None else prefer_local
+    if use_local and client.local_fallback_dir:
         p = _local_path(client, rel)
         if p.is_file():
             return load_json_file(p, default), "local"
@@ -370,8 +380,13 @@ def read_nutrition_file(client: GitHubLiftClient, rel: str, default: dict) -> Tu
         fc = client.get_file(rel)
         data = json.loads(fc.content)
         return data, "github"
-    except Exception:
-        pass
+    except Exception as exc:
+        logging.getLogger("fitdash.nutrition_store").warning(
+            "read_nutrition_file: GitHub read failed for %s (%s: %s); falling back",
+            rel,
+            type(exc).__name__,
+            exc,
+        )
 
     # local fallback
     if client.local_fallback_dir:

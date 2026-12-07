@@ -408,6 +408,15 @@ def build_plan(data: Dict[str, Any], agent_today: Dict[str, Any]) -> Tuple[Dict[
             as_of=today.get("date"),
             recovery=data.get("recovery") if isinstance(data.get("recovery"), dict) else None,
         )
+    catalog_source = None
+    src = store.get("sources") if isinstance(store.get("sources"), dict) else {}
+    if isinstance(src, dict):
+        catalog_source = src.get("catalog")
+    if isinstance(workout_plan, dict):
+        workout_plan = dict(workout_plan)
+        ctx = dict(workout_plan.get("context") or {})
+        ctx["catalog_source"] = catalog_source
+        workout_plan["context"] = ctx
     out = {
         "today": {
             "date": today.get("date"),
@@ -422,6 +431,7 @@ def build_plan(data: Dict[str, Any], agent_today: Dict[str, Any]) -> Tuple[Dict[
             "goals": store.get("goals"),
             "nutrition": week.get("nutrition"),
         },
+        "sources": {"catalog": catalog_source},
         "note": "Read-only: never triggers plan generation. An empty workout means no plan is stored yet.",
     }
     return out, today.get("date") or _d(data.get("meta")).get("generated_at")

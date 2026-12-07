@@ -29,6 +29,7 @@ def _git_sha() -> str | None:
 def healthz_body() -> dict:
     from rt_dashboard.ai_planner import public_snapshot
     from rt_dashboard.service_auth import agent_read_health_fields
+    from rt_dashboard.workout_store import catalog_source_health_fields
 
     return {
         "ok": True,
@@ -37,6 +38,7 @@ def healthz_body() -> dict:
         "gitSha": _git_sha(),
         "ai_planner": public_snapshot(),
         **agent_read_health_fields(),
+        **catalog_source_health_fields(),
     }
 
 
