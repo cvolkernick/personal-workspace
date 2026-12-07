@@ -1,7 +1,7 @@
 {
   "app.js": {
-    "sha256": "e88aa3b46865ce7a29c8e474e7947a1752c72c91d2393a5fd080aae88d45969d",
-    "v": "today-calday-1"
+    "sha256": "3ebae1a656296606febd03f87faa959ed093464c44dca16c1b85cd0bfc2d190f",
+    "v": "training-days-1"
   },
   "biomarkers.js": {
     "sha256": "bc0a2bdc40ffc45fab4e8a0716754e67397fa8c0cef1481590b4243fd41a133e",
@@ -36,12 +36,16 @@
     "v": "phase-check-1"
   },
   "styles.css": {
-    "sha256": "8a3bed786205d21e6ff4ca9c71b6a5fa2f9a61ffe9300f6de5b6797ba2da2c1f",
-    "v": "today-calday-1"
+    "sha256": "d5a1f4ef740e14b3297fe2742d738f60b706d5bc1cc1770e9be49a9461a8f5a2",
+    "v": "training-days-1"
   },
   "supergrok.js": {
     "sha256": "a8305965e54ca1659362eb7169fe7b0a61cd9579f4ccbf746ae3f0f2f4018139",
     "v": "connect-1"
+  },
+  "training-days.js": {
+    "sha256": "eb6d9a0dd52779c8e553673c1daca4ceae06b8d1af4c9f97f7364d3afd5e2a44",
+    "v": "training-days-1"
   },
   "trends-azm.js": {
     "sha256": "a4f2573b601133ce78444422fb265d0685d979c2d55209ad1bd7981edf54facd",
