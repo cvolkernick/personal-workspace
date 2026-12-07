@@ -52,12 +52,30 @@ Worked example (HP7 = $80 /PH/day, fee 2.5%, 17.5 J/TH, $0.0835/kWh)
         breakeven = $6.0222 /TH
         200 TH    = $1,204.44
 
-Levels (switch only after 3 straight days in a new band)
---------------------------------------------------------
-    OPPORTUNISTIC  P ≤ 20 and today's margin > 0 and 540-day breakeven > 0
-    WAIT           P ≤ 20 and (today's margin ≤ 0 or breakeven ≤ 0)
-    NEUTRAL        20 < P < 70
-    RICH           P ≥ 70
+Efficiency cutoff (info only on the tab; used by deal-watch too)
+----------------------------------------------------------------
+    J/TH_max = HP7 × (1 − fee) ÷ (24 × rate)
+    Worked: HP7=$25.67, fee 2.5%, rate $0.0835/kWh
+        25.67 × 0.975 ÷ (24 × 0.0835) = 12.489… ≈ 12.5 J/TH
+    The ¢ figure in the info line is formatted from power_rate_usd_kWh
+    (0.0835 → 8.35¢), never hardcoded.
+
+Tab badge (hardware-independent timing gauge)
+---------------------------------------------
+    The FCC Bitcoin tab badge uses only the trailing-365-day HP7
+    percentile P. It never uses breakeven, payback, or a reference
+    machine, and the cutoff line is informational only.
+
+    Switch only after 3 straight days in a new band:
+        GOOD TIME TO BUY  P ≤ 20
+        NEUTRAL           20 < P < 70
+        POOR TIME TO BUY  P ≥ 70
+
+    API change (2026-12-06): the tab previously showed OPPORTUNISTIC /
+    WAIT / RICH, and P ≤ 20 depended on margin. raw_level() still
+    accepts the old ``margin_positive`` argument but ignores it.
+    breakeven_per_th() and the payback helpers are unchanged for
+    Grok's deal-watch routine.
 """
 
 from __future__ import annotations
@@ -83,20 +101,19 @@ DIFF_NOTE_THRESHOLD_PCT = 3.0
 PH_PER_H = 1e-15
 DAY_S = 86_400
 
+LEVEL_GOOD = "GOOD TIME TO BUY"
+LEVEL_NEUTRAL = "NEUTRAL"
+LEVEL_POOR = "POOR TIME TO BUY"
+
 LEVEL_READINGS = {
-    "OPPORTUNISTIC": (
-        "Hashprice is near its 1-year low and a reference machine still pays "
-        "back in time at our power cost, the usual window when used miners get cheap."
+    LEVEL_GOOD: (
+        "Mining pays poorly, so miners are usually cheap; a good window to shop"
     ),
-    "WAIT": (
-        "Miners are cheap because mining barely pays right now; at our power "
-        "cost it wouldn't pay back, so hold."
-    ),
-    "NEUTRAL": (
+    LEVEL_NEUTRAL: (
         "Hashprice is in its normal range; no reason to add or avoid miners on this signal."
     ),
-    "RICH": (
-        "Hashprice is near its 1-year high, when machine prices usually run up too; don't chase."
+    LEVEL_POOR: (
+        "Mining pays well, so miners are pricey; better to hold or sell"
     ),
 }
 
@@ -388,22 +405,58 @@ def trailing_window(series: Sequence[Dict[str, float]], days: int) -> List[Dict[
     return [p for p in ordered if float(p["t"]) >= cutoff]
 
 
-def raw_level(p: Optional[float], margin_positive: Optional[bool]) -> Optional[str]:
-    """Band from today's percentile and whether today's 540-day breakeven is usable.
+def raw_level(p: Optional[float], margin_positive: Optional[bool] = None) -> Optional[str]:
+    """Tab badge band from today's HP7 percentile only.
 
-    OPPORTUNISTIC requires P ≤ 20 and a positive today's margin *and* a
-    positive 540-day breakeven. ``margin_positive`` is True only when both
-    hold; False when P is in range but margin ≤ 0 or breakeven ≤ 0.
+    ``margin_positive`` is accepted for backward compatibility and ignored.
+    Payback / breakeven do not affect the badge.
+
+    API change: P ≤ 20 is always GOOD TIME TO BUY (no longer OPPORTUNISTIC
+    vs WAIT). P ≥ 70 is POOR TIME TO BUY (was RICH).
     """
     if p is None:
         return None
     if p <= 20:
-        if margin_positive is None:
-            return None
-        return "OPPORTUNISTIC" if margin_positive else "WAIT"
+        return LEVEL_GOOD
     if p >= 70:
-        return "RICH"
-    return "NEUTRAL"
+        return LEVEL_POOR
+    return LEVEL_NEUTRAL
+
+
+def efficiency_cutoff_j_per_th(hp7: Any, config: Dict[str, Any]) -> Optional[float]:
+    """Max J/TH that still has a non-negative power margin at today's HP7.
+
+    J/TH_max = HP7 × (1 − fee) ÷ (24 × rate)
+    """
+    hp = _f(hp7)
+    rate = _f((config or {}).get("power_rate_usd_kWh"))
+    fee_pct = _f((config or {}).get("pool_fee_pct"))
+    if hp is None or rate is None or rate <= 0:
+        return None
+    fee = (fee_pct or 0.0) / 100.0
+    if fee >= 1:
+        return None
+    return hp * (1.0 - fee) / (24.0 * rate)
+
+
+def format_power_cents(rate: Any) -> Optional[str]:
+    """Format $/kWh as a ¢ figure taken from the config rate, not hardcoded."""
+    n = _f(rate)
+    if n is None:
+        return None
+    cents = n * 100.0
+    # Compact: 8, 8.4, or 8.35 — keep significant fraction from the json.
+    text = f"{cents:.2f}".rstrip("0").rstrip(".")
+    return f"{text}¢"
+
+
+def format_cutoff_info_line(cutoff: Any, config: Dict[str, Any]) -> Optional[str]:
+    """Info-only line for the tab. Never drives the badge."""
+    x = _f(cutoff)
+    cents = format_power_cents((config or {}).get("power_rate_usd_kWh"))
+    if x is None or x <= 0 or not cents:
+        return None
+    return f"Machines need under {x:.1f} J/TH to beat {cents} power right now"
 
 
 def apply_hysteresis(daily_raw: Sequence[Optional[str]], *, streak: int = HYSTERESIS_DAYS) -> List[Optional[str]]:
@@ -673,8 +726,8 @@ def build_miner_signal(
     brk = breakeven_per_th(current_hp7, config, days_to_halving_val=dth)
 
     # Each day's P uses the trailing 365 days ending that day.
-    # OPPORTUNISTIC vs WAIT uses today's margin/breakeven on every P≤20
-    # day in the history (inputs are confirmed and do not vary by day).
+    # The tab badge is percentile-only; breakeven stays in the payload
+    # for deal-watch but does not choose the band.
     raw_hist: List[Optional[str]] = []
     for i, pt in enumerate(ordered_hp7):
         start = i + 1 - PERCENTILE_WINDOW
@@ -683,7 +736,7 @@ def build_miner_signal(
             continue
         vals = [float(x["v"]) for x in ordered_hp7[start : i + 1]]
         pi = percentile_rank(vals, float(pt["v"]))
-        raw_hist.append(raw_level(pi, brk.get("margin_positive")))
+        raw_hist.append(raw_level(pi))
     official_hist = apply_hysteresis(raw_hist) if raw_hist else []
     level = official_hist[-1] if official_hist else None
 
@@ -702,6 +755,8 @@ def build_miner_signal(
         hp7_label = format_hashprice(current_hp7)
 
     reading = LEVEL_READINGS.get(level or "") if level else None
+    cutoff = efficiency_cutoff_j_per_th(current_hp7, config)
+    efficiency_info = format_cutoff_info_line(cutoff, config)
 
     return {
         "hp7": current_hp7,
@@ -713,11 +768,14 @@ def build_miner_signal(
         "history_label": history_label,
         "level": level,
         "reading": reading,
+        # breakeven stays in the payload for Grok's deal-watch routine
+        # and for backward compatibility. The tab must not render it.
         "breakeven": brk,
+        "efficiency_cutoff_j_per_th": cutoff,
+        "efficiency_info": efficiency_info,
         "difficulty_note": note["text"] if note else None,
         "difficulty_note_detail": note,
         "days_to_halving": dth,
-        "machine_name": config.get("machine_name"),
         "daily_hashprice_points": len(daily_hashprice),
         "hp7_points": len(hp7_series),
     }
