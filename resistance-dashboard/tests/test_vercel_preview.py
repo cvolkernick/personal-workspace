@@ -35,8 +35,9 @@ class VercelPreviewHealthz(unittest.TestCase):
         self.assertEqual(body["gitSha"], env["VERCEL_GIT_COMMIT_SHA"])
         self.assertEqual(
             set(body),
-            {"ok", "service", "role", "gitSha", "ai_planner", "agent_read", "alert"},
+            {"ok", "service", "role", "gitSha", "ai_planner", "agent_read", "alert", "sources"},
         )
+        self.assertEqual(body["sources"]["catalog"]["kind"], "bundled")
         self.assertEqual(body["agent_read"], "unconfigured")
         self.assertEqual(body["alert"], "fitdash_agent_read_unconfigured")
         dumped = str(body)
@@ -89,8 +90,9 @@ class VercelPreviewHealthz(unittest.TestCase):
         self.assertIsNone(body["gitSha"])
         self.assertEqual(
             set(body),
-            {"ok", "service", "role", "gitSha", "ai_planner", "agent_read", "alert"},
+            {"ok", "service", "role", "gitSha", "ai_planner", "agent_read", "alert", "sources"},
         )
+        self.assertEqual(body["sources"]["catalog"]["kind"], "bundled")
         self.assertEqual(body["agent_read"], "unconfigured")
 
 
