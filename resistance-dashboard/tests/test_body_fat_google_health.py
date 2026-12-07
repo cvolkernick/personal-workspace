@@ -109,7 +109,16 @@ class ParseBodyFat(unittest.TestCase):
             return PAYLOAD
 
         client._paginate_data_points = fake  # type: ignore[method-assign]
-        rows = client.fetch_body_fat(days=30)
+        # Freeze "now" so the 30-day window still includes the Nov 6 fixture
+        # after 2026-12-07 (when now-30d became Nov 7). datetime.now cannot be
+        # patched on the immutable class, so replace the module's datetime.
+        class _FrozenDateTime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime(2026, 11, 20, 12, 0, tzinfo=timezone.utc)
+
+        with mock.patch("rt_dashboard.google_health.datetime", _FrozenDateTime):
+            rows = client.fetch_body_fat(days=30)
         self.assertEqual(seen["type"], "body-fat")
         self.assertEqual(seen["pages"], 2)
         self.assertEqual(len(rows), 2)
