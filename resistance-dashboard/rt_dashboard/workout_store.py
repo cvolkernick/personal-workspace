@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+import logging
 from copy import deepcopy
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -45,6 +48,97 @@ def _workspace_file_candidates(rel: str) -> list:
             seen.add(resolved)
             out.append(resolved)
     return out
+
+
+_LOG = logging.getLogger("fitdash.workout_store")
+
+
+def _exercise_rows(catalog: Any) -> List[dict]:
+    rows = catalog.get("exercises") if isinstance(catalog, dict) else None
+    if not isinstance(rows, list):
+        return []
+    return [r for r in rows if isinstance(r, dict)]
+
+
+def catalog_available_count(catalog: Any) -> int:
+    return sum(1 for r in _exercise_rows(catalog) if r.get("available") is True)
+
+
+def catalog_source_info(
+    catalog: Any, *, kind: str, path: str, digest: str
+) -> Dict[str, Any]:
+    """Path/kind plus counts for the plan payload and /api/health."""
+    return {
+        "kind": kind,
+        "source": kind,
+        "path": path,
+        "rows": len(_exercise_rows(catalog)),
+        "available": catalog_available_count(catalog),
+        "md5": digest,
+    }
+
+
+def iter_bundled_catalog_paths() -> List[Path]:
+    """App-tree copy first (resistance-dashboard / ~/apps/fitdash), then repo root."""
+    here = Path(__file__).resolve()
+    ordered: List[Path] = []
+    if len(here.parents) >= 2:
+        ordered.append(here.parents[1] / CATALOG_PATH)
+    if len(here.parents) >= 3:
+        ordered.append(here.parents[2] / CATALOG_PATH)
+    seen = set()
+    out: List[Path] = []
+    for cand in ordered:
+        try:
+            resolved = cand.resolve()
+        except OSError:
+            continue
+        if resolved in seen:
+            continue
+        seen.add(resolved)
+        out.append(resolved)
+    return out
+
+
+def read_bundled_catalog(
+    bundled_path: Optional[Path] = None,
+) -> Optional[Tuple[dict, Path, str]]:
+    """Return (catalog, path, md5) from the deployed/app-tree catalog, if present."""
+    paths = [Path(bundled_path)] if bundled_path is not None else iter_bundled_catalog_paths()
+    for path in paths:
+        if not path.is_file():
+            continue
+        raw_bytes = path.read_bytes()
+        try:
+            raw = json.loads(raw_bytes.decode("utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            continue
+        if isinstance(raw, dict) and _exercise_rows(raw):
+            return raw, path, hashlib.md5(raw_bytes).hexdigest()
+    return None
+
+
+def catalog_source_health_fields() -> Dict[str, Any]:
+    """Cheap /api/health snapshot. File read only; no GitHub, no Turso."""
+    bundled = read_bundled_catalog()
+    if not bundled:
+        info = {
+            "kind": "missing",
+            "source": "missing",
+            "path": CATALOG_PATH,
+            "rows": 0,
+            "available": 0,
+            "md5": "",
+        }
+        return {"sources": {"catalog": info}}
+    catalog, path, digest = bundled
+    return {
+        "sources": {
+            "catalog": catalog_source_info(
+                catalog, kind="bundled", path=str(path), digest=digest
+            )
+        }
+    }
 
 
 def load_workspace_goals() -> Tuple[dict, str]:
@@ -583,42 +677,109 @@ def apply_rest_gate(
     return plan
 
 
-def load_catalog_and_goals(client: GitHubLiftClient) -> Dict[str, Any]:
-    catalog, cat_src = read_nutrition_file(client, CATALOG_PATH, default_catalog())
+def load_catalog_and_goals(
+    client: GitHubLiftClient,
+    *,
+    bundled_path: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Load the exercise catalog and goals.
+
+    Catalog order: bundled app-tree copy, then GitHub (if a token), then the
+    local workspace checkout, then the in-code default. A stale
+    ``LOCAL_WORKSPACE_DIR`` checkout must not win, even when the client has
+    ``prefer_local=True``. Goals stay on the existing prefer-local path
+    (workspace-sync treats goals.json as durable user data).
+    """
+    bundled = read_bundled_catalog(bundled_path)
+    catalog: Optional[dict] = None
+    kind = "default"
+    path_s = "default"
+    digest = ""
+
+    if bundled:
+        catalog, path, digest = bundled
+        kind = "bundled"
+        path_s = str(path)
+    else:
+        # Bundled file missing: GitHub then local, never prefer_local-first.
+        catalog, cat_src = read_nutrition_file(
+            client,
+            CATALOG_PATH,
+            default_catalog(),
+            prefer_local=False,
+        )
+        if not _exercise_rows(catalog):
+            catalog, cat_src = default_catalog(), "default"
+        if cat_src == "github":
+            kind = "github"
+            path_s = CATALOG_PATH
+        elif cat_src in ("local", "local_fallback"):
+            kind = "local"
+            base = Path(client.local_fallback_dir or "")
+            path_s = str(base / CATALOG_PATH) if client.local_fallback_dir else CATALOG_PATH
+        else:
+            kind = "default"
+            path_s = "default"
+        digest = hashlib.md5(
+            json.dumps(catalog, sort_keys=True, default=str).encode("utf-8")
+        ).hexdigest()
+        _LOG.warning(
+            "catalog fallback source=%s path=%s rows=%s (bundled app-tree catalog missing)",
+            kind,
+            path_s,
+            len(_exercise_rows(catalog)),
+        )
+
+    # Prefer the bundled copy when a fallback catalog is thinner.
+    if bundled and catalog is not bundled[0]:
+        chosen_avail = catalog_available_count(catalog)
+        bundled_avail = catalog_available_count(bundled[0])
+        if chosen_avail < bundled_avail:
+            _LOG.warning(
+                "catalog source=%s available=%s is thinner than bundled available=%s; preferring bundled %s",
+                kind,
+                chosen_avail,
+                bundled_avail,
+                bundled[1],
+            )
+            catalog, path, digest = bundled
+            kind = "bundled"
+            path_s = str(path)
+        elif kind != "bundled":
+            _LOG.warning(
+                "catalog source=%s path=%s; not using bundled %s",
+                kind,
+                path_s,
+                bundled[1],
+            )
+
     goals, goals_src = read_nutrition_file(
         client, GOALS_PATH, normalize_goals(default_goals())
     )
-    # A catalog read must never come back as something else (macro targets, an
-    # empty object). No exercises means the bundled catalog, not an empty library.
-    if not (
-        isinstance(catalog, dict)
-        and isinstance(catalog.get("exercises"), list)
-        and catalog["exercises"]
-    ):
-        catalog, cat_src = default_catalog(), "default"
-    # Seed local files on first run
+    # Seed goals on first run. Never write the catalog into the local
+    # checkout — that is how a stale file starts shadowing the app tree.
     if client.local_fallback_dir:
-        base = Path(client.local_fallback_dir)
-        cat_path = base / CATALOG_PATH
-        goals_path = base / GOALS_PATH
-        # Never freeze the bundled fallback into a local copy: a stale local
-        # catalog would shadow later catalog.json changes.
-        if (
-            not cat_path.is_file()
-            and cat_src != "default"
-            and (catalog.get("exercises") or [])
-        ):
-            from .workout_planner import save_json_file
-
-            save_json_file(cat_path, catalog)
+        goals_path = Path(client.local_fallback_dir) / GOALS_PATH
         if not goals_path.is_file():
             from .workout_planner import save_json_file
 
             save_json_file(goals_path, normalize_goals(goals))
+    if not isinstance(catalog, dict) or not _exercise_rows(catalog):
+        catalog = default_catalog()
+        kind = "default"
+        path_s = "default"
+        digest = hashlib.md5(
+            json.dumps(catalog, sort_keys=True, default=str).encode("utf-8")
+        ).hexdigest()
     return {
-        "catalog": catalog if isinstance(catalog, dict) else default_catalog(),
+        "catalog": catalog,
         "goals": normalize_goals(goals if isinstance(goals, dict) else None),
-        "sources": {"catalog": cat_src, "goals": goals_src},
+        "sources": {
+            "catalog": catalog_source_info(
+                catalog, kind=kind, path=path_s, digest=digest
+            ),
+            "goals": goals_src,
+        },
     }
 
 
