@@ -434,6 +434,18 @@
     return "";
   }
 
+  /** Hide the Recovery notes row (why / reasons / Health note) when it has no text. */
+  function syncRecoveryNotes() {
+    const box = $("recovery-notes");
+    if (!box) return;
+    const any =
+      ["recovery-why", "recovery-reasons", "health-note"].some((id) => {
+        const el = $(id);
+        return el && String(el.textContent || "").trim() !== "";
+      });
+    box.hidden = !any;
+  }
+
   function fmtBatteryWhen(iso) {
     if (!iso) return "—";
     try {
@@ -562,6 +574,7 @@
           </div>
           ${timelineHtml}
         </div>
+        <div class="sb-badge-slot"><div id="recovery-badge"></div></div>
       </div>
       <p class="sb-summary muted">${b.summary || "Sync Google Health sleep to charge the battery."}</p>
       <p class="sb-meta muted">${sleepBatteryMetaLine(b, mode, sleepTgt)}</p>`;
@@ -7475,14 +7488,23 @@
     if (!quiet) clearAlerts();
 
     const rec = data.recovery || {};
-    if ($("recovery-badge")) {
-      const why = rec.score == null ? recoveryMissingWhy(rec) : "";
-      const whyHtml = why ? `<p class="muted">${why}</p>` : "";
-      $("recovery-badge").innerHTML = recoveryBadgeInner(rec) + whyHtml;
-    }
+    // Battery first: it owns the #recovery-badge slot (right of the battery,
+    // under the "full at wake" hint).
     renderSleepBatteryMini(
       (rec && rec.sleep_battery) || data.sleep_battery || null
-    ); // bottom of recovery card
+    );
+    if ($("recovery-badge")) {
+      $("recovery-badge").innerHTML = recoveryBadgeInner(rec);
+    }
+    if ($("recovery-why")) {
+      const why = rec.score == null ? recoveryMissingWhy(rec) : "";
+      $("recovery-why").textContent = why;
+    }
+    try {
+      if (window.FitDashTrainingDays) window.FitDashTrainingDays.render(data);
+    } catch (_) {
+      /* the training-days bar must never break the dashboard */
+    }
     const reasons = $("recovery-reasons");
     if (reasons) {
       reasons.innerHTML = "";
@@ -7569,6 +7591,7 @@
       }
       $("health-note").textContent = `Google Health connected · ${data.health.weight.length} weight pts, ${(data.health.sleep || []).length} sleep nights.`;
     }
+    syncRecoveryNotes();
     if ($("nutrition-note")) {
       const note = $("nutrition-note");
       const n = ((data.health && data.health.nutrition) || []).length;

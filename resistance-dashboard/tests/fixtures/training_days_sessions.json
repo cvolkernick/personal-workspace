@@ -1,0 +1,17 @@
+{
+  "today": "2026-12-07",
+  "expected_count": 2,
+  "expected_days": ["2026-12-01", "2026-12-06"],
+  "sessions": [
+    {"date": "2026-11-24", "session_type": "legs", "closed_at": "2026-11-24T20:10:00-05:00", "volume": 9000.0,
+     "exercises": [{"name": "Leg Press", "sets": [{"weight_lbs": 200, "reps": 10, "sets": 3}], "volume": 6000.0}]},
+    {"date": "2026-11-29", "session_type": "push", "closed_at": "2026-11-30T06:40:19Z", "volume": 7000.0,
+     "exercises": [{"name": "DB Flat Press", "sets": [{"weight_lbs": 60, "reps": 10, "sets": 3}], "volume": 1800.0}]},
+    {"date": "2026-12-01", "session_type": "pull", "closed_at": "2026-12-01T19:30:00-05:00", "volume": 8689.1,
+     "exercises": [{"name": "Lat Pulldown", "sets": [{"weight_lbs": 120, "reps": 10, "sets": 3}], "volume": 3600.0}]},
+    {"date": "2026-12-06", "session_type": "legs", "closed_at": "2026-12-07T02:45:19-05:00", "volume": 11285.0,
+     "exercises": [{"name": "Leg Press", "sets": [{"weight_lbs": 250, "reps": 10, "sets": 3}], "volume": 7500.0}]},
+    {"date": "2026-12-07", "session_type": "push", "closed_at": "2026-12-07T09:00:00-05:00", "volume": 3000.0,
+     "exercises": [{"name": "DB Flat Press", "sets": [{"weight_lbs": 60, "reps": 10, "sets": 2}], "volume": 1200.0}]}
+  ]
+}
