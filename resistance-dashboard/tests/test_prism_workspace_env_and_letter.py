@@ -39,8 +39,14 @@ class WorkspaceEnv(unittest.TestCase):
                 ws = fitdash_server.normalize_workspace_env(env)
             client = GitHubLiftClient(prefer_local=True, local_fallback_dir=ws, token="")
             wo = load_catalog_and_goals(client)
-            self.assertEqual(wo["sources"]["catalog"], "local")
-            self.assertEqual([e["name"] for e in wo["catalog"]["exercises"]], ["Back Squat"])
+            # A thin local checkout must not win over the bundled app-tree catalog.
+            src = wo["sources"]["catalog"]
+            self.assertEqual(src["kind"], "bundled")
+            ids = {e["id"] for e in wo["catalog"]["exercises"]}
+            self.assertIn("back-extension-45", ids)
+            self.assertNotEqual(
+                [e["name"] for e in wo["catalog"]["exercises"]], ["Back Squat"]
+            )
 
 
 class StampedLetter(unittest.TestCase):
