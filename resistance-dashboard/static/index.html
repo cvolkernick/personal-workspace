@@ -13,7 +13,7 @@
     <link rel="icon" href="/favicon.ico" sizes="any" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <title>FitDash</title>
-    <link rel="stylesheet" href="/styles.css?v=today-calday-1" />
+    <link rel="stylesheet" href="/styles.css?v=training-days-1" />
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js" defer></script>
     <script src="/meal-snapshot.js?v=recipe-planner-1288-2" defer></script>
@@ -28,7 +28,8 @@
     <script src="/trends-steps.js?v=steps-2" defer></script>
     <script src="/body-fat-series.js?v=bf-band-75-125-1" defer></script>
     <script src="/phase-check.js?v=phase-check-1" defer></script>
-    <script src="/app.js?v=today-calday-1" defer></script>
+    <script src="/training-days.js?v=training-days-1" defer></script>
+    <script src="/app.js?v=training-days-1" defer></script>
   </head>
   <body>
     <!-- Default visible: signed-out first paint. JS hides this only after auth/status OK. -->
@@ -276,7 +277,9 @@
       </section>
 
       <!-- Recovery + sleep-battery: same-wake decision gate → Today (not Trends).
-           Sleep-battery left · score/reasons right (stacked on narrow screens). -->
+           Sleep battery with the Ready badge to the right of the battery (under the
+           "full at wake" hint), then the 7-segment training-days bar (last 7 ET days,
+           today excluded). Reasons / Google Health note sit last, hidden when empty. -->
       <section
         class="card"
         style="margin-top: 1rem"
@@ -291,11 +294,12 @@
             class="sleep-battery-panel"
             title="100% at wake · 8h sleep + 30m wind-down + 30m onset · 15h awake · empty = start wind-down"
           ></div>
-          <div class="recovery-status-col">
-            <div id="recovery-badge"></div>
-            <ul class="reasons" id="recovery-reasons"></ul>
-            <p class="muted" id="health-note" style="margin-top: 0.5rem; font-size: 0.8rem"></p>
-          </div>
+        </div>
+        <div id="training-days-slot"></div>
+        <div class="recovery-notes" id="recovery-notes">
+          <p class="muted" id="recovery-why"></p>
+          <ul class="reasons" id="recovery-reasons"></ul>
+          <p class="muted" id="health-note"></p>
         </div>
       </section>
 
