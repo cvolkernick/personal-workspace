@@ -24,6 +24,12 @@ from treasury.miner_buy_signal import (  # noqa: E402
     days_to_halving,
     difficulty_note,
     NO_PAYBACK_LABEL,
+    LEVEL_GOOD,
+    LEVEL_NEUTRAL,
+    LEVEL_POOR,
+    efficiency_cutoff_j_per_th,
+    format_cutoff_info_line,
+    format_power_cents,
     format_breakeven,
     format_hashprice,
     hashprice_usd_per_ph_day,
@@ -188,21 +194,31 @@ class TestHysteresis(unittest.TestCase):
         official = apply_hysteresis(raw)
         self.assertEqual(official, [None, None, "NEUTRAL", "NEUTRAL", "NEUTRAL", "NEUTRAL", "RICH"])
 
+    def test_new_band_names_switch_after_three_days(self):
+        raw = [LEVEL_POOR, LEVEL_POOR, LEVEL_POOR, LEVEL_GOOD, LEVEL_GOOD, LEVEL_GOOD]
+        official = apply_hysteresis(raw)
+        self.assertEqual(
+            official,
+            [None, None, LEVEL_POOR, LEVEL_POOR, LEVEL_POOR, LEVEL_GOOD],
+        )
+
 
 class TestRawLevel(unittest.TestCase):
-    def test_bands(self):
-        self.assertEqual(raw_level(20, True), "OPPORTUNISTIC")
-        self.assertEqual(raw_level(20, False), "WAIT")
-        self.assertEqual(raw_level(20.01, True), "NEUTRAL")
-        self.assertEqual(raw_level(69.99, False), "NEUTRAL")
-        self.assertEqual(raw_level(70, True), "RICH")
-        self.assertIsNone(raw_level(10, None))
-        self.assertIsNone(raw_level(None, True))
-
-    def test_no_percentile_only_fallback(self):
-        self.assertIsNone(raw_level(10, None))
-        self.assertEqual(raw_level(10, False), "WAIT")
-        self.assertNotIn("LOW", (raw_level(10, False), raw_level(10, True), raw_level(10, None)))
+    def test_boundaries_at_p20_and_p70(self):
+        self.assertEqual(raw_level(20), LEVEL_GOOD)
+        self.assertEqual(raw_level(0), LEVEL_GOOD)
+        self.assertEqual(raw_level(20.01), LEVEL_NEUTRAL)
+        self.assertEqual(raw_level(69.99), LEVEL_NEUTRAL)
+        self.assertEqual(raw_level(70), LEVEL_POOR)
+        self.assertEqual(raw_level(100), LEVEL_POOR)
+        self.assertIsNone(raw_level(None))
+        # margin_positive is ignored (API compat)
+        self.assertEqual(raw_level(10, False), LEVEL_GOOD)
+        self.assertEqual(raw_level(10, True), LEVEL_GOOD)
+        self.assertEqual(raw_level(10, None), LEVEL_GOOD)
+        self.assertNotIn("OPPORTUNISTIC", (raw_level(10), raw_level(20), raw_level(70)))
+        self.assertNotIn("WAIT", (raw_level(10, False), raw_level(20, False)))
+        self.assertNotIn("RICH", (raw_level(70), raw_level(100)))
 
 
 class TestBreakeven(unittest.TestCase):
@@ -242,7 +258,9 @@ class TestBreakeven(unittest.TestCase):
         self.assertFalse(no_halving["margin_positive"])
         self.assertLess(no_halving["breakeven_usd_per_th"], 0)
         self.assertAlmostEqual(no_halving["breakeven_usd_per_th"], 540 * (0.0195 - 0.03507), places=6)
-        self.assertEqual(raw_level(10, no_halving["margin_positive"]), "WAIT")
+        self.assertFalse(no_halving["margin_positive"])
+        # Badge is percentile-only; deal-watch still uses margin/breakeven.
+        self.assertEqual(raw_level(10, no_halving["margin_positive"]), LEVEL_GOOD)
 
         with_halving = breakeven_per_th(20, _cfg(), days_to_halving_val=100)
         expected = 100 * (0.0195 - 0.03507) + 440 * (0.00975 - 0.03507)
@@ -260,7 +278,7 @@ class TestBreakeven(unittest.TestCase):
         self.assertLess(out["breakeven_usd_per_th"], 0)
         self.assertEqual(out["label"], "No price pays back right now")
         self.assertEqual(out["label_ref"], "")
-        self.assertEqual(raw_level(10, out["margin_positive"]), "WAIT")
+        self.assertEqual(raw_level(10, out["margin_positive"]), LEVEL_GOOD)
 
     def test_needs_inputs_when_hp7_missing(self):
         out = breakeven_per_th(None, _cfg(), days_to_halving_val=400)
@@ -321,9 +339,7 @@ class TestSignalAssembly(unittest.TestCase):
         self.assertNotIn("machine_price", str(sig))
         self.assertNotIn("needs machine price", str(sig).lower())
 
-    def test_low_percentile_positive_breakeven_is_opportunistic(self):
-        # Year of 120, then 3 days at 80 (P low; 80 still has a healthy breakeven
-        # even with a 100-day halving).
+    def test_low_percentile_is_good_time_to_buy_regardless_of_margin(self):
         series = self._series(120, 80)
         sig = build_miner_signal(
             hp7_series=series,
@@ -336,13 +352,19 @@ class TestSignalAssembly(unittest.TestCase):
         )
         self.assertEqual(sig["history"], "ok")
         self.assertLessEqual(sig["percentile"], 20)
-        self.assertEqual(sig["level"], "OPPORTUNISTIC")
-        self.assertIn("used miners get cheap", sig["reading"])
-        self.assertTrue(sig["breakeven"]["margin_positive"])
+        self.assertEqual(sig["level"], LEVEL_GOOD)
+        self.assertEqual(
+            sig["reading"],
+            "Mining pays poorly, so miners are usually cheap; a good window to shop",
+        )
         self.assertAlmostEqual(sig["range_365_min"], 80.0)
         self.assertAlmostEqual(sig["range_365_max"], 120.0)
+        self.assertIn("Machines need under", sig["efficiency_info"])
+        self.assertNotIn("S21", sig["reading"])
+        self.assertNotIn("S21", sig["efficiency_info"] or "")
 
-    def test_low_percentile_nonpositive_margin_is_wait(self):
+    def test_low_percentile_stays_good_when_margin_is_negative(self):
+        # HP7=20 has a negative power margin; the badge still says GOOD TIME TO BUY.
         series = self._series(50, 20)
         sig = build_miner_signal(
             hp7_series=series,
@@ -353,14 +375,15 @@ class TestSignalAssembly(unittest.TestCase):
             adjustment=None,
             seconds_per_block=600,
         )
-        self.assertEqual(sig["level"], "WAIT")
-        self.assertIn("wouldn't pay back, so hold", sig["reading"])
+        self.assertEqual(sig["level"], LEVEL_GOOD)
+        self.assertEqual(
+            sig["reading"],
+            "Mining pays poorly, so miners are usually cheap; a good window to shop",
+        )
         self.assertFalse(sig["breakeven"]["margin_positive"])
         self.assertLess(sig["breakeven"]["breakeven_usd_per_th"], 0)
-        self.assertEqual(sig["breakeven"]["label"], "No price pays back right now")
-        self.assertEqual(sig["breakeven"]["label_ref"], "")
 
-    def test_one_low_day_does_not_leave_rich(self):
+    def test_one_low_day_does_not_leave_poor(self):
         series = self._series(120, 80, low_days=1, mid_days=367)
         sig = build_miner_signal(
             hp7_series=series,
@@ -371,7 +394,26 @@ class TestSignalAssembly(unittest.TestCase):
             adjustment=None,
         )
         self.assertLessEqual(sig["percentile"], 20)
-        self.assertEqual(sig["level"], "RICH")
+        self.assertEqual(sig["level"], LEVEL_POOR)
+
+    def test_high_percentile_is_poor_time_to_buy(self):
+        # Year of 40, then 3 days at 80 (P high).
+        series = self._series(40, 80)
+        sig = build_miner_signal(
+            hp7_series=series,
+            daily_hashprice=series,
+            current_hp7=80.0,
+            config=_cfg(),
+            tip_height=979_078,
+            adjustment=None,
+            seconds_per_block=600,
+        )
+        self.assertGreaterEqual(sig["percentile"], 70)
+        self.assertEqual(sig["level"], LEVEL_POOR)
+        self.assertEqual(
+            sig["reading"],
+            "Mining pays well, so miners are pricey; better to hold or sell",
+        )
 
     def test_dash_when_hp7_missing(self):
         sig = build_miner_signal(
@@ -400,6 +442,25 @@ class TestSignalAssembly(unittest.TestCase):
         self.assertNotIn("assumed, confirm", blob)
         self.assertNotIn("needs machine price", blob)
         self.assertIn("conservative", blob)
+
+
+class TestEfficiencyCutoff(unittest.TestCase):
+    def test_worked_example(self):
+        # 25.67 × 0.975 ÷ (24 × 0.0835) = 12.489… ≈ 12.5
+        x = efficiency_cutoff_j_per_th(25.67, _cfg())
+        self.assertAlmostEqual(x, 25.67 * 0.975 / (24 * 0.0835), places=8)
+        self.assertAlmostEqual(x, 12.489146706586826, places=6)
+        self.assertEqual(format_power_cents(0.0835), "8.35¢")
+        self.assertEqual(format_power_cents(0.08), "8¢")
+        self.assertEqual(
+            format_cutoff_info_line(x, _cfg()),
+            "Machines need under 12.5 J/TH to beat 8.35¢ power right now",
+        )
+
+    def test_missing_hp7_returns_none(self):
+        self.assertIsNone(efficiency_cutoff_j_per_th(None, _cfg()))
+        self.assertIsNone(format_cutoff_info_line(None, _cfg()))
+
 
 
 

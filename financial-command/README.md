@@ -107,7 +107,7 @@ Root-absolute assets from those apps (`fetch("/api/…")`, `<script src="/app.js
 5. Manual Morpho LTV / vault (and optional card override) from `treasury/config.json`.
 6. **Solana** public RPC + Jupiter prices → `treasury/snapshots/solana_latest.json` (whitelist SOL / USDC).
 7. Pure policy in `treasury/policy.py` → `financial-command/treasury_latest.json`.
-8. **Bitcoin network** hashrate, difficulty, and derived hashprice (HP7) via mempool.space → `treasury/snapshots/btc_network_latest.json` (public; Pi can fetch). Hashprice = 144 × (3.125 + 144-block average fees) × BTC_USD ÷ 3-day average hashrate in PH/s; HP7 is the 7-day SMA. The Bitcoin tab also shows Nakatoshi's miner-buy signal (HP7 percentile, 365-day range, level badge, breakeven $/TH). Inputs, units, and a worked example are in `treasury/miner_buy_signal.py` and `treasury/miner_buy_signal.json`. It is a signal only — no buy hooks.
+8. **Bitcoin network** hashrate, difficulty, and derived hashprice (HP7) via mempool.space → `treasury/snapshots/btc_network_latest.json` (public; Pi can fetch). Hashprice = 144 × (3.125 + 144-block average fees) × BTC_USD ÷ 3-day average hashrate in PH/s; HP7 is the 7-day SMA. The Bitcoin tab also shows a hardware-independent miner timing gauge (HP7 percentile, 365-day range, GOOD TIME TO BUY / NEUTRAL / POOR TIME TO BUY badge, an info-only efficiency cutoff, and a difficulty note). Per-machine payback math stays in `treasury/miner_buy_signal.py` and `treasury/miner_buy_signal.json` for Grok's deal-watch routine and is not rendered on the tab. It is a signal only — no buy hooks.
 
 ```bash
 # Agent refreshes RH via MCP, then:

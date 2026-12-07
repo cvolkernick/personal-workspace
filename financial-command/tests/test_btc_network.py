@@ -70,6 +70,30 @@ class TestBtcNetworkPage(unittest.TestCase):
         # ASIC fleet stays on the same tab
         self.assertIn('id="braiins-card"', html)
 
+    def test_miner_signal_ui_has_no_machine_or_payback_text(self) -> None:
+        """The Bitcoin tab badge is a timing gauge only: no S21, payback, or breakeven."""
+        html = INDEX.read_text(encoding="utf-8")
+        # Limit the check to the miner-signal CSS/JS and the signal container,
+        # not the whole FCC page (other tabs can mention machines).
+        start = html.find("function renderMinerSignal")
+        self.assertGreater(start, 0)
+        end = html.find("function initBtcNetRange", start)
+        fn = html[start:end]
+        low = fn.lower()
+        for needle in (
+            "s21",
+            "antminer",
+            "breakeven",
+            "payback",
+            "no price pays back",
+            "200 th",
+            "your s21",
+        ):
+            self.assertNotIn(needle, low, needle)
+        self.assertIn("efficiency_info", fn)
+        self.assertIn("btc-signal-info", fn)
+        self.assertNotIn("Breakeven:", fn)
+
 
 class TestBtcNetworkApi(unittest.TestCase):
     @classmethod

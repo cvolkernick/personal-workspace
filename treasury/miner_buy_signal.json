@@ -9,9 +9,11 @@
   "include_negative_margin_days": true,
   "notes": {
     "machine": "Stock Antminer S21 at 200 TH/s and 17.5 J/TH (confirmed 2026-12-06).",
-    "power_rate_usd_kWh": "Confirmed 2026-12-06: $426.66/mo ÷ (7 kW × 730 h) = $0.0835/kWh.",
+    "power_rate_usd_kWh": "Confirmed 2026-12-06: $426.66/mo \u00f7 (7 kW \u00d7 730 h) = $0.0835/kWh.",
     "pool_fee_pct": "Confirmed 2026-12-06: Braiins Pool standard FPPS fee is 2.5% per https://academy.braiins.com/braiins-pool/rewards-and-payouts/. That is not Braiins Solo (0.5%).",
-    "include_negative_margin_days": "The 540-day breakeven $/TH sums every day's (rev − cost), including post-halving days whose margin is negative. Those days reduce the total. This is conservative: a listing is cheap enough only if it still pays back after counting the drag of unprofitable post-halving days.",
-    "units": "HP7 is USD per PH/s per day. rev_TH_day and cost_TH_day are USD per TH/s per day. breakeven_usd_per_TH is the most 1 TH/s can cost up front and still pay back in 540 days. The 200 TH reference is breakeven_usd_per_TH \u00d7 200."
+    "include_negative_margin_days": "The 540-day breakeven $/TH sums every day's (rev \u2212 cost), including post-halving days whose margin is negative. Those days reduce the total. This is conservative: a listing is cheap enough only if it still pays back after counting the drag of unprofitable post-halving days.",
+    "units": "HP7 is USD per PH/s per day. rev_TH_day and cost_TH_day are USD per TH/s per day. breakeven_usd_per_TH is the most 1 TH/s can cost up front and still pay back in 540 days. The 200 TH reference is breakeven_usd_per_TH \u00d7 200.",
+    "efficiency_cutoff": "J/TH_max = HP7 \u00d7 (1 \u2212 fee) \u00f7 (24 \u00d7 rate). The tab shows this as an info line only ('Machines need under X J/TH to beat Y\u00a2 power right now'); it does not affect the badge. The \u00a2 figure is formatted from power_rate_usd_kWh.",
+    "tab_badge": "The FCC Bitcoin tab badge is a hardware-independent timing gauge from the trailing-365-day HP7 percentile only (GOOD TIME TO BUY / NEUTRAL / POOR TIME TO BUY). Per-machine payback stays in this module for deal-watch and is not rendered on the tab."
   }
 }
