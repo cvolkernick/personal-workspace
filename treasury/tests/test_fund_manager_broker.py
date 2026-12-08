@@ -235,8 +235,12 @@ class TestAllowlist(Base):
         self.assertEqual(btc["residual_to"], ("MSTR", "ASST", "BITA"))
         self.assertEqual({k: float(v) for k, v in dep["sleeves"]["energy"]["members"].items()},
                          {"CCJ": 40, "GEV": 20, "VRT": 20, "OKLO": 10, "MARA": 10})
-        self.assertEqual(cfg["sats_guards"].get("btc_floor_usd"), 60000)
-        self.assertNotIn("limit_price_max_usd", cfg["sats_guards"])
+        sats_guards = SHIPPED_POLICY["sleeves"]["btc_digital_credit"].get("sats_guards") or {}
+        for key in ("btc_floor_usd", "stop_buy_active", "stop_buy_reason", "stop_buy_triggers", "limit_price_max_usd"):
+            self.assertNotIn(key, sats_guards)  # Chris 2026-12-08 2:19 PM ET: SATS guard removed
+        guards = SHIPPED_POLICY["guardrails"]
+        self.assertIs(guards["below_cost_add_pause"]["active"], False)
+        self.assertIs(guards["thesis_check_flag"]["blocks_buys"], False)
         self.assertFalse(SHIPPED_POLICY["approval"]["require_user_confirm"])
 
     def test_prompt_describes_underweight_first_not_ibit_fold(self):
@@ -244,7 +248,9 @@ class TestAllowlist(Base):
         self.assertIn("underweight_first", text)
         self.assertIn("IBIT gets NO new money", text)
         self.assertIn("SATS has no price cap", text)
-        self.assertIn("BTC spot under $60,000", text)
+        self.assertNotIn("BTC spot under $60,000", text)
+        self.assertIn("no stop-buy guard", text)
+        self.assertIn("No below-cost pause on adds", text)
         self.assertIn("GLDM, AI-defense and energy buys auto-execute", text)
         self.assertNotIn("The floating 25% is always IBIT", text)
         self.assertNotIn("$95 or less", text)
@@ -1315,8 +1321,6 @@ class TestAdvisoryOnlyRefusesExecution(Base):
 
 
 # ------------------------------------------------- underweight_first (2026-11-24)
-CB_FRESH = {"btc_usd_price": 70000, "as_of": (NOW - timedelta(minutes=30)).isoformat()}
-CB_LOW = {"btc_usd_price": 59000, "as_of": (NOW - timedelta(minutes=30)).isoformat()}
 
 
 class TestUnderweightFirst(Base):
@@ -1328,14 +1332,6 @@ class TestUnderweightFirst(Base):
         p["live"] = live
         p["execution"]["broker_adapter"].update(adapter)
         self.policy.write_text(json.dumps(p), encoding="utf-8")
-
-    def setUp(self):
-        super().setUp()
-        self.cb = self.dir / "coinbase_latest.json"
-        self.cb.write_text(json.dumps(CB_FRESH), encoding="utf-8")
-        cbp = mock.patch.object(broker, "COINBASE_SNAPSHOT_PATH", self.cb)
-        cbp.start()
-        self.addCleanup(cbp.stop)
 
     def test_most_underweight_sleeve_fills_first(self):
         # $100 invested: BTC sleeve 50 (35 target), TSLA 25, SPCX 25; GLDM/AI/energy empty.
@@ -1356,7 +1352,7 @@ class TestUnderweightFirst(Base):
         self.assertIn("GLDM", legs)
         self.assertEqual(info.get("pending_approvals"), [])
 
-    def test_sats_market_no_cap_and_btc_floor_guard(self):
+    def test_sats_buys_normally_sats_guard_removed(self):
         positions = [pos("TSLA", 1, 100), pos("SPCX", 1, 100), pos("PLTR", 1, 25), pos("CRWD", 1, 13),
                      pos("S", 1, 13), pos("CCJ", 1, 20), pos("GEV", 1, 10), pos("VRT", 1, 10),
                      pos("OKLO", 1, 5), pos("MARA", 1, 5), pos("GLDM", 1, 25),
@@ -1365,19 +1361,78 @@ class TestUnderweightFirst(Base):
         c = FakeClient(quotes={"SATS": 150.0})
         _, info = self.plan([], snapshot=snap(cash=20.0, positions=positions), client=c)
         self.assertIn("SATS", self.legs(info))  # no price cap; quote is irrelevant
-        self.cb.write_text(json.dumps(CB_LOW), encoding="utf-8")
+        # Chris 2026-12-08 2:19 PM ET: SATS guard removed. Old stop-buy keys left in a
+        # config (BTC floor, manual dividend/senior stop) no longer skip SATS.
+        pol = json.loads(self.policy.read_text(encoding="utf-8"))
+        sg = pol["sleeves"]["btc_digital_credit"].setdefault("sats_guards", {})
+        sg.update({"btc_floor_usd": 60000, "stop_buy_active": True, "stop_buy_reason": "dividend skipped"})
+        self.policy.write_text(json.dumps(pol), encoding="utf-8")
         led = self.dir / "ledger2.json"
         _, info2 = broker.plan_intents([], snapshot=snap(cash=20.0, positions=positions), policy_path=self.policy,
                                        ledger_path=led, now=NOW, persist=False, client=c)
-        self.assertNotIn("SATS", self.legs(info2))
-        self.assertIn("SATS", info2["guarded"])
-        self.assertTrue(set(self.legs(info2)) & {"MSTR", "ASST", "BITA"})
+        self.assertEqual(self.legs(info2), self.legs(info))
+        self.assertIn("SATS", self.legs(info2))
+        self.assertNotIn("SATS", info2["guarded"])
 
-    def test_stale_btc_price_fails_closed_for_sats(self):
-        self.cb.write_text(json.dumps({"btc_usd_price": 90000, "as_of": (NOW - timedelta(days=2)).isoformat()}))
+    def test_sats_not_guarded_without_coinbase_snapshot(self):
         cfg, err = broker.load_adapter_config(self.policy)
         self.assertEqual(err, "")
-        self.assertIn("SATS", broker.guarded_symbols(cfg, NOW))
+        self.assertFalse(hasattr(broker, "COINBASE_SNAPSHOT_PATH"))
+        self.assertNotIn("SATS", broker.guarded_symbols(cfg, NOW))
+
+    def _below_cost(self, sym, qty, avg_cost, last):
+        return {"symbol": sym, "quantity": str(qty), "average_buy_price": str(avg_cost), "last_price": str(last)}
+
+    def _mara_below_cost_book(self, mara_avg_cost):
+        """Every sleeve near target except energy, where only MARA is short."""
+        return [pos("TSLA", 1, 200), pos("SPCX", 1, 200), pos("PLTR", 1, 50), pos("CRWD", 1, 25),
+                pos("S", 1, 25), pos("GLDM", 1, 50), pos("CCJ", 1, 40), pos("GEV", 1, 20), pos("VRT", 1, 20),
+                pos("OKLO", 1, 10), self._below_cost("MARA", 1, mara_avg_cost, 2),
+                pos("STRC", 1, 87.5), pos("SATA", 1, 87.5), pos("STRK", 1, 52.5), pos("SATS", 1, 35),
+                pos("MSTR", 1, 31.5), pos("ASST", 1, 28), pos("BITA", 1, 28)]
+
+    def test_below_cost_names_buy_normally_toward_targets(self):
+        # Chris 2026-12-08 1:32 PM ET: the -25%-vs-cost pause on adds is dropped for
+        # every name (MARA included) and not extended to MSTR/ASST/BITA.
+        _, info_a = self.plan([], snapshot=snap(cash=20.0, positions=self._mara_below_cost_book(2)))
+        led = self.dir / "ledger_b.json"
+        # MARA at $2 vs $10 average cost = 80% below cost.
+        _, info_b = broker.plan_intents([], snapshot=snap(cash=20.0, positions=self._mara_below_cost_book(10)),
+                                        policy_path=self.policy, ledger_path=led, now=NOW, persist=False)
+        legs_b = self.legs(info_b)
+        self.assertIn("MARA", legs_b)
+        self.assertGreater(legs_b["MARA"], 1.0)
+        self.assertEqual(self.legs(info_a), legs_b)  # cost basis does not change the plan
+        self.assertNotIn("MARA", info_b["guarded"])
+
+    def test_btc_sleeve_below_cost_names_not_guarded(self):
+        # MSTR/ASST/BITA far below cost must not be guarded either (rule not extended).
+        positions = [pos("TSLA", 1, 100), pos("SPCX", 1, 100), pos("PLTR", 1, 25), pos("CRWD", 1, 13),
+                     pos("S", 1, 13), pos("GLDM", 1, 25), pos("CCJ", 1, 20), pos("GEV", 1, 10), pos("VRT", 1, 10),
+                     pos("OKLO", 1, 5), pos("MARA", 1, 5),
+                     self._below_cost("STRC", 1, 100, 40), self._below_cost("SATA", 1, 100, 40),
+                     self._below_cost("STRK", 1, 100, 26), self._below_cost("MSTR", 1, 60, 17),
+                     self._below_cost("ASST", 1, 50, 14), self._below_cost("BITA", 1, 50, 14)]
+        _, info = self.plan([], snapshot=snap(cash=40.0, positions=positions))
+        self.assertEqual(info["guarded"], {})
+        self.assertTrue({"MSTR", "ASST", "BITA", "SATS"} & set(self.legs(info)))
+
+    def test_thesis_check_flag_is_advisory_and_does_not_block(self):
+        positions = [pos("TSLA", 1, 100), pos("SPCX", 1, 100), pos("PLTR", 1, 25), pos("CRWD", 1, 13),
+                     pos("S", 1, 13), pos("GLDM", 1, 25), pos("STRC", 1, 40), pos("SATA", 1, 40), pos("STRK", 1, 26)]
+        _, info = self.plan([], snapshot=snap(cash=40.0, positions=positions))
+        self.assertEqual(info["thesis_check_flags"], {"mode": "flag_only", "blocks_buys": False, "flagged": {}})
+        pol = json.loads(self.policy.read_text(encoding="utf-8"))
+        pol["guardrails"]["thesis_check_flag"]["flagged_symbols"] = {"MARA": "delisting notice (test)"}
+        self.policy.write_text(json.dumps(pol), encoding="utf-8")
+        led = self.dir / "ledger_flag.json"
+        _, info_f = broker.plan_intents([], snapshot=snap(cash=40.0, positions=positions), policy_path=self.policy,
+                                        ledger_path=led, now=NOW, persist=False)
+        self.assertEqual(info_f["thesis_check_flags"]["flagged"], {"MARA": "delisting notice (test)"})
+        self.assertIs(info_f["thesis_check_flags"]["blocks_buys"], False)
+        self.assertEqual(self.legs(info_f), self.legs(info))
+        self.assertNotIn("MARA", info_f["guarded"])
+        self.assertTrue(any("MARA flagged for thesis check" in n for n in info_f["notes"]))
 
     def test_sub_minimum_legs_roll(self):
         positions = [pos("TSLA", 1, 40), pos("SPCX", 1, 40), pos("STRC", 1, 20)]
