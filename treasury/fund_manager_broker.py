@@ -363,7 +363,8 @@ def load_adapter_config(policy_path: Optional[Path] = None) -> Tuple[Optional[Di
         "sound_money_symbols": tuple(s for s in (gldm_symbol,) if s),
         "gldm_auto_execute": gldm.get("auto_execute") is True,
         "deploy": deploy,
-        "sats_guards": btc.get("sats_guards") if isinstance(btc.get("sats_guards"), dict) else {},
+        "thesis_check_flag": ((data.get("guardrails") or {}).get("thesis_check_flag")
+                              if isinstance((data.get("guardrails") or {}).get("thesis_check_flag"), dict) else {}),
     }
     return cfg, ""
 
@@ -373,7 +374,6 @@ def load_adapter_config(policy_path: Optional[Path] = None) -> Tuple[Optional[Di
 # --------------------------------------------------------------------------
 
 DEPLOY_MODE_UNDERWEIGHT = "underweight_first"
-COINBASE_SNAPSHOT_PATH = ROOT / "treasury" / "snapshots" / "coinbase_latest.json"
 
 
 def _load_deploy_targets(data: Dict[str, Any], allow: List[str]) -> Tuple[Optional[Dict[str, Any]], str]:
@@ -433,29 +433,43 @@ def _load_deploy_targets(data: Dict[str, Any], allow: List[str]) -> Tuple[Option
     }, ""
 
 
-def _btc_spot(path: Optional[Path], now: datetime, max_age_hours: float) -> Tuple[Optional[Decimal], str]:
-    """BTC spot from the Coinbase snapshot (read-only file). None if missing or stale."""
-    p = Path(path or gate.test_path("FM_COINBASE_SNAPSHOT_PATH", COINBASE_SNAPSHOT_PATH))
-    try:
-        data = json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None, "coinbase snapshot unreadable"
-    px = _d((data or {}).get("btc_usd_price"))
-    ts = gate._parse_ts((data or {}).get("as_of"))
-    if px is None or px <= 0:
-        return None, "no btc_usd_price in coinbase snapshot"
-    if ts is None or (now - ts).total_seconds() / 3600.0 > max_age_hours:
-        return None, "coinbase snapshot stale"
-    return px, "coinbase_latest"
+def thesis_check_flags(cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """Advisory thesis-check flags. Never blocks or resizes a buy.
+
+    Replaces the removed 12/3 below-cost pause ("a name -25% vs avg cost ->
+    pause adds"), dropped by Chris 2026-12-08 1:32 PM ET. A name is flagged for a
+    thesis check only on real breaking news (e.g. a delisting or a fraud filing),
+    listed in ``guardrails.thesis_check_flag.flagged_symbols``. Price below cost
+    never flags or blocks a name."""
+    g = cfg.get("thesis_check_flag") or {}
+    flagged: Dict[str, str] = {}
+    raw = g.get("flagged_symbols")
+    if isinstance(raw, dict):
+        for sym, why in raw.items():
+            s = str(sym or "").strip().upper()
+            if s:
+                flagged[s] = str(why or "breaking news; thesis check")
+    elif isinstance(raw, list):
+        for item in raw:
+            if isinstance(item, str) and item.strip():
+                flagged[item.strip().upper()] = "breaking news; thesis check"
+            elif isinstance(item, dict):
+                s = str(item.get("symbol") or "").strip().upper()
+                if s:
+                    flagged[s] = str(item.get("reason") or "breaking news; thesis check")
+    return {"mode": "flag_only", "blocks_buys": False, "flagged": flagged}
 
 
-def guarded_symbols(cfg: Dict[str, Any], now: datetime, coinbase_path: Optional[Path] = None) -> Dict[str, str]:
+def guarded_symbols(cfg: Dict[str, Any], now: Optional[datetime] = None) -> Dict[str, str]:
     """{symbol: reason} for deploy members that must get no new money this run.
 
-    blocked_symbols, theme_buy_hold, and the SATS stop-buy guards: a manual
-    ``stop_buy_active`` (skipped dividend / senior issuance) or BTC spot under
-    ``btc_floor_usd``. An unknown or stale BTC price fails closed (SATS skipped).
-    There is no SATS price cap (Chris 2026-11-24, t7743s171743)."""
+    blocked_symbols and theme_buy_hold only.
+
+    The SATS stop-buy guards (BTC spot under ~$60,000, skipped dividend, senior
+    issuance) were removed by Chris 2026-12-08 2:19 PM ET ("Remove the SATS guard
+    entirely."): SATS buys normally toward its target weight. There is no SATS
+    price cap (Chris 2026-11-24, t7743s171743), and no below-cost pause on adds
+    (Chris 2026-12-08 1:32 PM ET): names below cost buy normally."""
     out: Dict[str, str] = {}
     dep = cfg.get("deploy") or {}
     for sym in (dep.get("sleeve_of") or {}):
@@ -465,19 +479,6 @@ def guarded_symbols(cfg: Dict[str, Any], now: datetime, coinbase_path: Optional[
             why = _theme_hold_reason(cfg, sym)
             if why:
                 out[sym] = why
-    g = cfg.get("sats_guards") or {}
-    gsym = str(g.get("symbol") or "").strip().upper()
-    if gsym and gsym not in out and gsym in (dep.get("sleeve_of") or {}):
-        if g.get("stop_buy_active") is True:
-            out[gsym] = f"sats_guards.stop_buy_active ({g.get('stop_buy_reason') or 'manual stop'})"
-        else:
-            floor = _d(g.get("btc_floor_usd"))
-            if floor is not None and floor > 0:
-                px, why = _btc_spot(coinbase_path, now, cfg["snapshot_max_age_hours"])
-                if px is None:
-                    out[gsym] = f"BTC spot unknown ({why}); BTC-floor guard fails closed"
-                elif px < floor:
-                    out[gsym] = f"BTC spot ${px:,.0f} < ${floor:,.0f} floor (SATS stop-buy guard)"
     return out
 
 
@@ -1761,6 +1762,10 @@ def _plan_underweight(cfg, snapshot, quotes, invested, run_total, proposed, info
     guarded = guarded_symbols(cfg, now)
     info["deploy_mode"] = DEPLOY_MODE_UNDERWEIGHT
     info["guarded"] = dict(guarded)
+    thesis = thesis_check_flags(cfg)
+    info["thesis_check_flags"] = thesis
+    for sym, why in thesis["flagged"].items():
+        info["notes"].append(f"{sym} flagged for thesis check (advisory, buy not blocked): {why}")
     info["pending_approvals"] = []
     legs, report = allocate_underweight_first(run_total, held, invested, cfg, guarded)
     info["underweight_report"] = report

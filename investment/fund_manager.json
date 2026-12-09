@@ -247,7 +247,7 @@
             "ASST",
             "BITA"
           ],
-          "notes": "11/10 ruling inside the sleeve. IBIT gets no new money (held IBIT and miners still count toward the 35). A guarded member's share (e.g. SATS under its stop-buy guards) goes to MSTR/ASST/BITA."
+          "notes": "11/10 ruling inside the sleeve. IBIT gets no new money (held IBIT and miners still count toward the 35). A guarded member's share (on guardrails.blocked_symbols, or held by theme_buy_hold) goes to MSTR/ASST/BITA. SATS has no stop-buy guard since Chris 2026-12-08 2:19 PM ET."
         },
         "gldm": {
           "whole_fund_pct": 5,
@@ -452,19 +452,11 @@
         "symbol": "SATS",
         "no_margin": true,
         "no_margin_enforced": "partly. Every run is capped at settled cash (min(settled cash, max_run, daily cap left)), and submit re-checks live settled cash and buying power, so the adapter never buys on margin. 'No margin borrowing against SATS' (and not counting SATS toward the HY LTV buffer) is a manual or policy rule. No code checks it.",
-        "stop_buy_triggers": [
-          "Any SATS regular dividend skipped, deferred or not declared by its business-day payment date",
-          "BTC spot below ~$60,000",
-          "Strive issues any new security that ranks senior to SATS (new senior preferred, notes or other debt)"
-        ],
-        "stop_buy_enforced": "BTC floor ENFORCED by treasury/fund_manager_broker.guarded_symbols from treasury/snapshots/coinbase_latest.json btc_usd_price (unknown/stale fails closed). Skipped dividend and senior issuance: set stop_buy_active true with a reason (or add SATS to guardrails.blocked_symbols). A tripped guard sends SATS's share to MSTR/ASST/BITA; never a sell.",
+        "stop_buy_removed": "Chris 2026-12-08 2:19 PM ET (relayed by Grok), in his words: \"Remove the SATS guard entirely.\" The BTC-floor stop-buy (BTC spot below ~$60,000, including the fail-closed skip on an unknown or stale BTC price) and the dividend-skip and senior-issuance stop-buy are removed. SATS buys normally toward its target weight in targets.deploy, dividend reinvestment included. The planner (treasury/fund_manager_broker.guarded_symbols) no longer reads sats_guards. History: the triggers were a skipped/undeclared SATS dividend, BTC spot below ~$60,000, and a new Strive security senior to SATS.",
         "source": "/workspace/treasury/sats-candidate-20261028.md",
         "order_type": "market",
         "price_cap": null,
-        "price_cap_removed": "Chris 2026-11-24 4:06 PM ET (card t7743s171743): drop the SATS cap; SATS buys at market like everything else",
-        "btc_floor_usd": 60000,
-        "stop_buy_active": false,
-        "stop_buy_reason": ""
+        "price_cap_removed": "Chris 2026-11-24 4:06 PM ET (card t7743s171743): drop the SATS cap; SATS buys at market like everything else"
       }
     },
     "stocks_growth": {
@@ -636,7 +628,27 @@
     "notes": "v1: agentic funding is the risk budget. FCC card/loan stress does not block agentic trades (separate capital). | 2026-09-08: BE in blocked_symbols — owner exit 2026-09-03; never auto-buy / never Monday theme-gap.",
     "blocked_symbols": [
       "BE"
-    ]
+    ],
+    "below_cost_add_pause": {
+      "active": false,
+      "removed": "Chris 2026-12-08 1:32 PM ET (relayed by Grok), in his words: \"Drop that rule for anything it currently applies to in general.\" The 12/3 rule \"a name -25% vs avg cost -> pause adds\" is removed for every name it applied to, MARA included. It is not extended to MSTR, ASST or BITA.",
+      "effect": "Names below cost, however far, buy normally toward their target weights in targets.deploy. The planner never compares price with cost."
+    },
+    "thesis_check_flag": {
+      "mode": "flag_only",
+      "blocks_buys": false,
+      "flagged_symbols": {},
+      "flagged_symbols_note": "Optional {SYMBOL: reason}. Only real breaking news (delisting, fraud filing). Read by treasury/fund_manager_broker.thesis_check_flags and written to the plan as advisory notes; never removes or shrinks a leg.",
+      "triggers": [
+        "real breaking news, e.g. a delisting",
+        "real breaking news, e.g. a fraud filing"
+      ],
+      "not_triggers": [
+        "price below cost",
+        "a drawdown of 25% or more versus average cost"
+      ],
+      "notes": "Chris 2026-12-08 1:32 PM ET: replaces the below-cost pause. A flagged name is surfaced for a thesis check in the daily fund brief only; the flag never removes or shrinks a buy leg. No code raises this flag automatically; it is set by the brief writer when such news exists."
+    }
   },
   "execution": {
     "venue": "robinhood_mcp",
