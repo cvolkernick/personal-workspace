@@ -43,6 +43,7 @@ function assert(cond, msg) {
 const questSessionLetter = loadFn("questSessionLetter");
 global.questSessionLetter = questSessionLetter;
 const applyManualLogSessionPrefill = loadFn("applyManualLogSessionPrefill");
+global.loggedLetterForDate = loadFn("loggedLetterForDate");
 
 function payload(opts) {
   const o = opts || {};
@@ -181,6 +182,37 @@ assert(
 assert(
   SRC.indexOf('el.dataset.userPick = "1"') > 0,
   "changing the dropdown marks an explicit pick"
+);
+
+// Same-day guard: the log date already has a push session, so a second log
+// defaults to push even though the quest/rotation moved on to pull.
+const dateEl = { value: "2026-09-21", dataset: {} };
+global.$ = (id) => (id === "session_type" ? el : id === "log-date" ? dateEl : null);
+el.value = "";
+el.dataset = {};
+applyManualLogSessionPrefill(mismatch);
+assert(el.value === "push", "second log on a date with a push session defaults to push");
+
+dateEl.value = "2026-09-22";
+el.value = "";
+applyManualLogSessionPrefill(mismatch);
+assert(el.value === "pull", "a date with no session keeps the quest letter");
+
+dateEl.value = "2026-09-21";
+el.value = "legs";
+el.dataset = { userPick: "1" };
+applyManualLogSessionPrefill(mismatch);
+assert(el.value === "legs", "explicit pick on a same-day second log is kept");
+
+assert(
+  global.loggedLetterForDate(
+    { sessions: [
+      { date: "2026-09-21", session_type: "push", closed_at: "2026-09-22T07:09:00-05:00" },
+      { date: "2026-09-21", session_type: "pull", closed_at: "2026-09-22T07:41:00-05:00" },
+    ] },
+    "2026-09-21"
+  ) === "pull",
+  "two letters on one date: latest close wins"
 );
 
 console.log("manual_log_session_prefill: ok");

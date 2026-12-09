@@ -413,6 +413,10 @@ def apply_quest_to_session(
         sessions=sessions,
         today=today,
     )
+    if st in SESSION_TYPES:
+        from .workout_log import same_day_default_session_type
+
+        st = same_day_default_session_type(sessions, today, st)
     if st not in SESSION_TYPES:
         info["ok"] = False
         info["reason"] = "session_type_required"

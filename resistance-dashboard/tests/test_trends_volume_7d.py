@@ -87,9 +87,9 @@ class TrendsVolume7dMarkup(unittest.TestCase):
 
     def test_cache_bumped(self):
         self.assertNotIn("/app.js?v=hsa-834-1", SW)
-        self.assertIn("/app.js?v=training-days-1", HTML)
-        self.assertIn("/app.js?v=training-days-1", SW)
-        self.assertIn('const CACHE = "fitdash-shell-v187"', SW)
+        self.assertIn("/app.js?v=sameday-guard-1", HTML)
+        self.assertIn("/app.js?v=sameday-guard-1", SW)
+        self.assertIn('const CACHE = "fitdash-shell-v188"', SW)
         self.assertNotIn("/app.js?v=first-set-977-1", HTML)
         self.assertNotIn("/app.js?v=first-set-977-1", SW)
         self.assertNotIn('const CACHE = "fitdash-shell-v125"', SW)
