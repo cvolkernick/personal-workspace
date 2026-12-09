@@ -8470,8 +8470,34 @@
   function applyManualLogSessionPrefill(data) {
     const el = typeof $ === "function" ? $("session_type") : null;
     if (!el || (el.dataset && el.dataset.userPick === "1")) return;
-    const letter = questSessionLetter(data);
+    // Same-day guard: a date that already has a PPL session keeps that
+    // session's letter, so a second log that day does not open the
+    // rotation's next letter. An explicit dropdown pick (userPick) wins.
+    const dateEl = typeof $ === "function" ? $("log-date") : null;
+    const logDate = dateEl && dateEl.value ? String(dateEl.value).slice(0, 10) : "";
+    const sameDay = loggedLetterForDate(data, logDate);
+    const letter = sameDay || questSessionLetter(data);
     el.value = letter || "";
+  }
+
+  /** PPL letter already logged on day (latest close wins), or "". */
+  function loggedLetterForDate(data, day) {
+    const target = String(day || "").slice(0, 10);
+    if (!target) return "";
+    const sessions = (data && (data.sessions || (data.workout_store && data.workout_store.sessions))) || [];
+    let best = "";
+    let bestStamp = null;
+    (sessions || []).forEach((s) => {
+      if (!s || String(s.date || "").slice(0, 10) !== target) return;
+      const st = String(s.session_type || "").trim().toLowerCase();
+      if (st !== "push" && st !== "pull" && st !== "legs") return;
+      const stamp = String(s.closed_at || s.created_at || "");
+      if (bestStamp === null || stamp >= bestStamp) {
+        best = st;
+        bestStamp = stamp;
+      }
+    });
+    return best;
   }
 
   /** `^Already trained today` with no working volume. Stored rows stay; the log hides them (#1110). */
@@ -10296,6 +10322,13 @@
     const body = {
       // Current dropdown, including an explicit change after prefill (#895).
       session_type: $("session_type").value,
+      // True only when the athlete changed the dropdown; the server's
+      // same-day guard leaves an explicit pick alone.
+      session_type_explicit: !!(
+        $("session_type") &&
+        $("session_type").dataset &&
+        $("session_type").dataset.userPick === "1"
+      ),
       date: $("log-date").value,
       notes: $("log-notes").value,
       exercises: draft.exercises,
@@ -11003,6 +11036,8 @@
       $("log-date").value = logDayISO();
       $("log-date").addEventListener("change", () => {
         if ($("log-date").dataset) $("log-date").dataset.userPick = "1";
+        // Re-run the same-day guard for the newly picked date.
+        applyManualLogSessionPrefill(state);
       });
     }
     if ($("exercise-rows") && !$("exercise-rows").children.length) addExerciseRow();

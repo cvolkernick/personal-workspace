@@ -583,6 +583,50 @@ def merge_same_day_session(
     )
 
 
+def same_day_default_session_type(
+    sessions: Sequence[Session], date: str, requested: str, *, explicit: bool = False
+) -> str:
+    """Same-day guard for a new log on a date that already has a session.
+
+    Once the first session of a date closes, the rotation moves on, so a
+    second log on that date used to open as the next letter (12/8: the
+    second push log landed as pull). When the date already has a PPL
+    session (open or closed), default to that date's letter. An explicit
+    user choice (session_type_explicit) keeps the requested letter. If the
+    date already holds more than one letter, the latest close wins.
+    """
+    req = str(requested or "").lower().strip()
+    if explicit:
+        return req
+    day = str(date or "")[:10]
+    found = []
+    for s in sessions or []:
+        if str(getattr(s, "date", "") or "")[:10] != day:
+            continue
+        st = str(getattr(s, "session_type", "") or "").lower().strip()
+        if st not in ("push", "pull", "legs"):
+            continue
+        stamp = str(getattr(s, "closed_at", "") or "")
+        found.append((stamp, st))
+    if not found:
+        return req
+    types = {st for _, st in found}
+    if req in types:
+        return req
+    found.sort(key=lambda item: item[0])
+    return found[-1][1]
+
+
+def session_type_is_explicit(payload: Any) -> bool:
+    """True when the client says the athlete picked the session type."""
+    if not isinstance(payload, dict):
+        return False
+    raw = payload.get("session_type_explicit")
+    if isinstance(raw, bool):
+        return raw
+    return str(raw or "").strip().lower() in ("1", "true", "yes")
+
+
 def merge_log_with_history(
     incoming: Session, history: Sequence[Session]
 ) -> Session:

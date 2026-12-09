@@ -110,10 +110,12 @@ class TrainingDaysBarTests(unittest.TestCase):
         self.assertIn('<script src="/training-days.js?v=training-days-1" defer></script>', HTML)
         self.assertLess(HTML.index("/training-days.js?v="), HTML.index("/app.js?v="))
         self.assertIn('"/training-days.js?v=training-days-1"', SW)
-        self.assertIn('const CACHE = "fitdash-shell-v187"', SW)
-        for name in ("app.js", "styles.css", "training-days.js"):
+        self.assertIn('const CACHE = "fitdash-shell-v188"', SW)
+        for name in ("styles.css", "training-days.js"):
             self.assertIn(f"/{name}?v=training-days-1", HTML)
             self.assertIn(f'"/{name}?v=training-days-1"', SW)
+        self.assertIn("/app.js?v=sameday-guard-1", HTML)
+        self.assertIn('"/app.js?v=sameday-guard-1"', SW)
 
     def test_agent_logs_with_from_today_minus_7_returns_the_window(self):
         """The bar's source list is data.sessions; /api/agent/logs filters the same rows."""

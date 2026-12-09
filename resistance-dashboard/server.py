@@ -3378,6 +3378,20 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 session = parse_log_body(body)
                 # Auto-tag PRs from history (prior sessions only), then write.
                 history, _, _, _ = pull_merged_sessions(user_id=uid)
+                # Same-day guard: a second log on a date that already has a
+                # session defaults to that date's letter unless the athlete
+                # explicitly picked one.
+                from rt_dashboard.workout_log import (
+                    same_day_default_session_type,
+                    session_type_is_explicit,
+                )
+
+                session.session_type = same_day_default_session_type(
+                    history,
+                    session.date,
+                    session.session_type,
+                    explicit=session_type_is_explicit(body),
+                )
                 prior = find_same_day_session(history, session.date, session.session_type)
                 submission_id = str(body.get("submission_id") or "").strip()
                 if submission_id and prior is not None and prior.submission_id == submission_id:
