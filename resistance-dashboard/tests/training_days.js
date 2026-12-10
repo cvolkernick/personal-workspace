@@ -86,10 +86,10 @@ eq(live.days.map((d) => d.types[0]), ["Pull", "Legs"], "fixture session types");
 
 // 8. Colour map: 0 has no fill, 1..7 follow the table, empties are #2A3546.
 eq(td.colorFor(0), null, "0 has no fill");
-const HEX = ["#0F7A3E", "#1B9550", "#2DB866", "#5CD48C", "#F0C44A", "#F08C3A", "#F07178"];
+const HEX = ["#F07178", "#F08C3A", "#F0C44A", "#2DB866", "#2DB866", "#F0C44A", "#F08C3A"];
 HEX.forEach((hex, i) => eq(td.colorFor(i + 1), hex, `colour for ${i + 1}`));
 eq(td.EMPTY_COLOR, "#2A3546", "empty colour");
-eq(td.colorFor(9), "#F07178", "clamped to 7");
+eq(td.colorFor(9), "#F08C3A", "clamped to 7");
 for (let n = 0; n <= 7; n += 1) {
   const result = { count: n, days: [], start: "", end: "" };
   const html = td.barHtml(result);

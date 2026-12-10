@@ -29,13 +29,13 @@ SW = (ROOT / "static" / "sw.js").read_text(encoding="utf-8")
 FIXTURE = json.loads((ROOT / "tests" / "fixtures" / "training_days_sessions.json").read_text())
 
 RAMP = {
-    1: "#0f7a3e",
-    2: "#1b9550",
-    3: "#2db866",
-    4: "#5cd48c",
-    5: "#f0c44a",
-    6: "#f08c3a",
-    7: "#f07178",
+    1: "#f07178",
+    2: "#f08c3a",
+    3: "#f0c44a",
+    4: "#2db866",
+    5: "#2db866",
+    6: "#f0c44a",
+    7: "#f08c3a",
 }
 
 
@@ -107,13 +107,13 @@ class TrainingDaysBarTests(unittest.TestCase):
         self.assertIn("window.FitDashTrainingDays.render(data)", JS)
 
     def test_asset_pins_sw_and_script_order(self):
-        self.assertIn('<script src="/training-days.js?v=training-days-1" defer></script>', HTML)
+        self.assertIn('<script src="/training-days.js?v=td-lean-palette-1" defer></script>', HTML)
         self.assertLess(HTML.index("/training-days.js?v="), HTML.index("/app.js?v="))
-        self.assertIn('"/training-days.js?v=training-days-1"', SW)
-        self.assertIn('const CACHE = "fitdash-shell-v188"', SW)
+        self.assertIn('"/training-days.js?v=td-lean-palette-1"', SW)
+        self.assertIn('const CACHE = "fitdash-shell-v189"', SW)
         for name in ("styles.css", "training-days.js"):
-            self.assertIn(f"/{name}?v=training-days-1", HTML)
-            self.assertIn(f'"/{name}?v=training-days-1"', SW)
+            self.assertIn(f"/{name}?v=td-lean-palette-1", HTML)
+            self.assertIn(f'"/{name}?v=td-lean-palette-1"', SW)
         self.assertIn("/app.js?v=sameday-guard-1", HTML)
         self.assertIn('"/app.js?v=sameday-guard-1"', SW)
 

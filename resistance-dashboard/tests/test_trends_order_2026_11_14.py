@@ -108,10 +108,10 @@ class TrendsMuscleSetsPlacement(unittest.TestCase):
     def test_cache_bumped(self):
         self.assertIn("/app.js?v=sameday-guard-1", HTML)
         self.assertIn("/app.js?v=sameday-guard-1", SW)
-        self.assertIn('const CACHE = "fitdash-shell-v188"', SW)
+        self.assertIn('const CACHE = "fitdash-shell-v189"', SW)
         self.assertNotIn("/app.js?v=muscle-map-1399", HTML)
         self.assertNotIn("/app.js?v=muscle-map-1399", SW)
-        self.assertIn("/styles.css?v=training-days-1", HTML)
+        self.assertIn("/styles.css?v=td-lean-palette-1", HTML)
 
 
 if __name__ == "__main__":

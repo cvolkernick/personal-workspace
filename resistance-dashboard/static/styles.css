@@ -818,13 +818,13 @@ button:disabled {
 /* Recovery Status training-days bar: N of the previous 7 ET days (today excluded).
    Every filled segment takes the one colour for the total N. */
 #recovery-card {
-  --td-1: #0f7a3e;
-  --td-2: #1b9550;
-  --td-3: #2db866;
-  --td-4: #5cd48c;
-  --td-5: #f0c44a;
-  --td-6: #f08c3a;
-  --td-7: #f07178;
+  --td-1: #f07178;
+  --td-2: #f08c3a;
+  --td-3: #f0c44a;
+  --td-4: #2db866;
+  --td-5: #2db866;
+  --td-6: #f0c44a;
+  --td-7: #f08c3a;
   --td-empty: #2a3546;
 }
 
