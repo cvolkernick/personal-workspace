@@ -21,13 +21,13 @@
   // Index = total count. 0 has no fill. Every filled segment uses the colour for N.
   var COLORS = [
     null,
-    "#0F7A3E",
-    "#1B9550",
+    "#F07178",
+    "#F08C3A",
+    "#F0C44A",
     "#2DB866",
-    "#5CD48C",
+    "#2DB866",
     "#F0C44A",
     "#F08C3A",
-    "#F07178",
   ];
   var NUM_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven"];
   var MONTHS = [
