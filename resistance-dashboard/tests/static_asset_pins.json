@@ -36,16 +36,16 @@
     "v": "phase-check-1"
   },
   "styles.css": {
-    "sha256": "d5a1f4ef740e14b3297fe2742d738f60b706d5bc1cc1770e9be49a9461a8f5a2",
-    "v": "training-days-1"
+    "sha256": "774533293f5aac5beb744cdac181b2f37da31f657eca43f25ef74c97e16460f1",
+    "v": "td-lean-palette-1"
   },
   "supergrok.js": {
     "sha256": "a8305965e54ca1659362eb7169fe7b0a61cd9579f4ccbf746ae3f0f2f4018139",
     "v": "connect-1"
   },
   "training-days.js": {
-    "sha256": "eb6d9a0dd52779c8e553673c1daca4ceae06b8d1af4c9f97f7364d3afd5e2a44",
-    "v": "training-days-1"
+    "sha256": "678188daba12bb9d86a1aaeced3199ba4a3e0f86a0bdcda7f637b83ff915ef61",
+    "v": "td-lean-palette-1"
   },
   "trends-azm.js": {
     "sha256": "a4f2573b601133ce78444422fb265d0685d979c2d55209ad1bd7981edf54facd",
