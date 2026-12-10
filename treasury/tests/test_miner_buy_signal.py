@@ -433,7 +433,7 @@ class TestSignalAssembly(unittest.TestCase):
         cfg = load_signal_config()
         self.assertNotIn("machine_price_usd", cfg)
         self.assertNotIn("assumed_confirm", cfg)
-        self.assertAlmostEqual(cfg["power_rate_usd_kWh"], 0.0835)
+        self.assertAlmostEqual(cfg["power_rate_usd_kWh"], 0.085)  # 8.5¢ all-in, CoreX invoices, eff. 2026-07-01
         self.assertAlmostEqual(cfg["pool_fee_pct"], 2.5)
         self.assertAlmostEqual(cfg["J_per_TH"], 17.5)
         self.assertEqual(cfg["machine_TH"], 200)

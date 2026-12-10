@@ -15,6 +15,7 @@ Serves static UI + APIs:
   GET  /api/position?symbol=STRC — ticker dossier (stance, dive, policy, related)
   GET  /api/braiins       — Braiins Pool mining snapshot summary
   GET  /api/btc-network   — Bitcoin network hashrate, difficulty, hashprice/HP7 (mempool.space)
+                            + live rent-vs-own signal (Braiins Hashpower best ask; signal only)
   GET  /api/coach         — financial coach allocation plan (pay on time)
   GET  /api/planned-actual — display-only sheet planned vs YNAB/USDC actual flags
   GET  /api/coinbase_sends — display-only Coinbase v2 USDC send-book snapshot
@@ -404,6 +405,21 @@ def _btc_network_live() -> dict:
             "error": f"btc network attach failed: {e}",
         }
     if isinstance(data, dict):
+        # Rent-vs-own is a live, signal-only line. It must never break this route.
+        data = dict(data)
+        try:
+            from treasury.rent_vs_own import rent_vs_own_live
+
+            data["rent_vs_own"] = rent_vs_own_live()
+        except Exception as e:  # noqa: BLE001
+            data["rent_vs_own"] = {
+                "ok": False,
+                "status": "unavailable",
+                "label": "signal only",
+                "signal_only": True,
+                "verdict": None,
+                "error": f"rent-vs-own attach failed: {e}",
+            }
         return data
     return {"ok": False, "status": "error", "error": "invalid btc network payload"}
 

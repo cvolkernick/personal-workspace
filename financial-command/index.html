@@ -1768,6 +1768,55 @@
       font-size: 0.75rem;
       color: var(--muted);
     }
+    .btc-rent-vs-own {
+      margin-top: 0.55rem;
+      padding: 0.55rem 0.65rem 0.6rem;
+      background: #0e1620;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+    .btc-rvo-top {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.35rem 0.7rem;
+      align-items: baseline;
+      margin-bottom: 0.3rem;
+    }
+    .btc-rvo-title { font-size: 0.8rem; font-weight: 650; color: var(--text); }
+    .btc-rvo-tag {
+      font-size: 0.68rem;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 0.08rem 0.4rem;
+    }
+    .btc-rvo-badge {
+      display: inline-block;
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      padding: 0.12rem 0.45rem;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      text-transform: uppercase;
+    }
+    .btc-rvo-badge.verdict-rent { background: #14331f; border-color: #2e8a4a; color: #8ee0a8; }
+    .btc-rvo-badge.verdict-own { background: #1b2430; border-color: #4a5d73; color: #c5d2e0; }
+    .btc-rvo-badge.verdict-unavailable { background: #2a2418; border-color: #8a7a3e; color: #e0d08e; }
+    .btc-rvo-line {
+      margin: 0.15rem 0 0.2rem;
+      font-size: 0.84rem;
+      line-height: 1.35;
+      color: var(--text);
+      font-variant-numeric: tabular-nums;
+    }
+    .btc-rvo-info {
+      margin: 0.2rem 0 0;
+      font-size: 0.75rem;
+      color: var(--muted);
+    }
     .btc-chart {
       background: #0e1620;
       border: 1px solid var(--border);
@@ -2438,6 +2487,7 @@
         </div>
       </div>
       <div class="btc-miner-signal" id="btc-miner-signal" hidden></div>
+      <div class="btc-rent-vs-own" id="btc-rent-vs-own" hidden></div>
       <p class="hint" id="btc-net-src" style="margin:0.4rem 0 0"></p>
     </section>
 
@@ -5443,6 +5493,11 @@
           signalEl.hidden = true;
           signalEl.innerHTML = "";
         }
+        const rvoErrEl = document.getElementById("btc-rent-vs-own");
+        if (rvoErrEl) {
+          rvoErrEl.hidden = true;
+          rvoErrEl.innerHTML = "";
+        }
         if (src)
           src.innerHTML =
             `Source: <a href="https://mempool.space" target="_blank" rel="noopener">mempool.space</a>` +
@@ -5537,6 +5592,8 @@
         }
       }
       if (signalEl) renderMinerSignal(signalEl, br);
+      const rvoEl = document.getElementById("btc-rent-vs-own");
+      if (rvoEl) renderRentVsOwn(rvoEl, br);
       if (src) {
         const nHr = (br.hashrate || []).length;
         const nDiff = (br.difficulty || []).length;
@@ -5604,6 +5661,74 @@
           error: e.message || "Could not load Bitcoin network series",
         });
       }
+    }
+
+    // Rent vs own: signal only. Shows numbers and a verdict; there are no buy actions.
+    function rvoNum(v) {
+      if (v == null || v === "" || typeof v === "boolean") return null;
+      const n = Number(v);
+      return Number.isFinite(n) ? n : null;
+    }
+    function rvoUsd(v) {
+      const n = rvoNum(v);
+      return n == null ? "unavailable" : "$" + n.toFixed(2);
+    }
+    function rvoCents(rate) {
+      const n = rvoNum(rate);
+      return n == null || n <= 0 ? "" : String(parseFloat((n * 100).toFixed(2))) + "\u00a2/kWh";
+    }
+    function renderRentVsOwn(el, br) {
+      const r = (br && br.rent_vs_own) || null;
+      if (!r || typeof r !== "object") {
+        el.hidden = true;
+        el.innerHTML = "";
+        return;
+      }
+      const v = r.verdict === "RENT" || r.verdict === "OWN" ? r.verdict : null;
+      const badgeText = v || "unavailable";
+      const badgeClass = "btc-rvo-badge verdict-" + (v ? v.toLowerCase() : "unavailable");
+      const rentTxt = rvoUsd(r.rent_usd_per_ph_day);
+      const ownTxt = rvoUsd(r.own_usd_per_ph_day);
+      const perDay = (t) => (t === "unavailable" ? t : t + "/PH/day");
+      const capex = rvoNum(r.own_capex_usd_per_ph_day);
+      const power = rvoNum(r.own_power_usd_per_ph_day);
+      const detail = capex != null && power != null ? " (" + rvoUsd(capex) + " machine + " + rvoUsd(power) + " power)" : "";
+      const ask = rvoNum(r.best_ask_btc_per_eh_day);
+      const px = rvoNum(r.btc_usd);
+      const rentBasis =
+        ask != null && px != null
+          ? "Rent = Braiins Hashpower best ask " + ask.toFixed(4) + " BTC/EH/day \u00d7 BTC-USD $" + Math.round(px).toLocaleString("en-US") + " \u00f7 1000."
+          : "Rent = Braiins Hashpower best ask \u00d7 BTC-USD \u00f7 1000 (live price unavailable right now).";
+      const ref = r.reference_machine || {};
+      const refPrice = rvoNum(ref.price_usd);
+      const refTh = rvoNum(ref.TH);
+      const refW = rvoNum(ref.W);
+      const cents = rvoCents(r.power_rate_usd_kWh);
+      const refTxt =
+        ref.name && refPrice != null && refTh != null && refW != null
+          ? " Own = " + ref.name + " ($" + refPrice.toLocaleString("en-US") + ", " + refTh + " TH, " +
+            refW.toLocaleString("en-US") + " W) over " + (rvoNum(r.payback_horizon_days) || 540) + " days" +
+            (cents ? " at " + cents : "") + "."
+          : "";
+      const fleet = r.fleet || {};
+      const fleetPower = rvoNum(fleet.power_usd_per_ph_day);
+      const fleetTh = rvoNum(fleet.total_th);
+      const fleetN = rvoNum(fleet.count);
+      const fleetTxt =
+        fleetPower != null && fleetTh != null && fleetN != null
+          ? " Current fleet (" + fleetN + " machines, " + fleetTh + " TH) runs at about " + rvoUsd(fleetPower) + "/PH/day in power alone."
+          : "";
+      el.hidden = false;
+      el.innerHTML =
+        '<div class="btc-rvo-top">' +
+        '<span class="btc-rvo-title">Rent vs own</span>' +
+        '<span class="btc-rvo-tag">signal only</span>' +
+        '<span class="' + badgeClass + '">' + escapeHtml(badgeText) + "</span>" +
+        "</div>" +
+        '<p class="btc-rvo-line">Rent ' + escapeHtml(perDay(rentTxt)) + " vs own " + escapeHtml(perDay(ownTxt)) +
+        escapeHtml(detail) + "</p>" +
+        '<p class="btc-rvo-info">' + escapeHtml(rentBasis + refTxt + fleetTxt) + "</p>" +
+        (r.error && !v ? '<p class="btc-rvo-info">' + escapeHtml("Live rent price unavailable: " + String(r.error)) + "</p>" : "");
     }
 
     function readManualForm() {
