@@ -159,3 +159,38 @@ Host tag identifies which machine posted.
 See **`RH_PRODUCER.md` step 1**. Chris OAuth is created on Pi. Mac tokens do
 not travel. Box RH MCP is spare only. Success must move `as_of`; auth-fail
 must leave it. Mac re-auth is short-term only until Pi smoke is green.
+
+## Panamerica Auto Fleet producer (FCC "Auto Fleet" tab)
+Feeds `financial-command/auto-fleet.html` via `GET /api/auto-fleet`. Business-level
+numbers only (no per-owner balances, no free-text line items). Do not install
+until the PR is merged and Grok orders the Pi step.
+
+1. Token file (read-scope team token, never committed, never logged):
+   ```bash
+   install -d -m 700 /home/prism-agent/.config
+   install -m 600 /dev/null /home/prism-agent/.config/panamerica-fleet-read.env
+   # edit in place; one line:
+   # PANAMERICA_FLEET_READ_TOKEN=<read token>
+   # optional: PANAMERICA_API_BASE=https://www.panamericafleet.com
+   ```
+   Alternative: `PANAMERICA_FLEET_TOKEN_FILE=/path/to/token` (file chmod 600).
+2. Units (system units, `User=prism-agent`; the service reads
+   `EnvironmentFile=-/home/prism-agent/.config/panamerica-fleet-read.env`):
+   ```bash
+   sudo cp treasury/deploy/panamerica-fleet-refresh.service treasury/deploy/panamerica-fleet-refresh.timer /etc/systemd/system/
+   sudo systemctl daemon-reload
+   sudo systemctl start panamerica-fleet-refresh.service   # one-shot smoke
+   systemctl status panamerica-fleet-refresh.service --no-pager
+   sudo systemctl enable --now panamerica-fleet-refresh.timer
+   ```
+3. Smoke: `curl -s http://127.0.0.1:8000/api/auto-fleet | python3 -m json.tool | head`
+   shows `"available": true` and a fresh `as_of`; and
+   `curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/treasury/snapshots/panamerica_fleet_latest.json`
+   returns `404` (static lockdown).
+
+| Timer | Cadence | Writes |
+|-------|---------|--------|
+| `panamerica-fleet-refresh` | 30m (`OnBootSec=2min`, `Persistent=true`) | `treasury/snapshots/panamerica_fleet_latest.json` (month · ytd · all) |
+
+FCC marks the tab stale after 90 min. A failed pull (401, network, bad JSON)
+exits 1 and leaves the previous snapshot in place.

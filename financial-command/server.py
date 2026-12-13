@@ -10,6 +10,7 @@ Serves static UI + APIs:
   GET  /api/cash-streams — rolling YNAB + Braiins mining Sankey (live, no model file)
   GET  /api/cash-streams-rolling — 90d chart of 30d mean inflow and outflow; Lyft, Grubhub, Turo, Bitcoin, and other stacked under the inflow-plus-BTC envelope
   GET  /api/runway — cash-flow forecast timeline (live, never stored)
+  GET  /api/auto-fleet — Panamerica Auto business financials (Pi snapshot, read-only)
   GET  /api/interest-spectrum — APR/APY visual spectrum (no invented rates)
   GET  /api/bias-spectrum — new-money consider-share (core + ready watchlist; not book weight)
   GET  /api/position?symbol=STRC — ticker dossier (stance, dive, policy, related)
@@ -147,6 +148,7 @@ from treasury.bias_spectrum import build_bias_spectrum  # noqa: E402
 from treasury.position_dossier import get_position_dossier  # noqa: E402
 from treasury.cash_streams import load_cash_streams, load_rolling_cash_series  # noqa: E402
 from treasury.runway import load_runway  # noqa: E402
+from treasury.panamerica_fleet_sync import load_auto_fleet_payload  # noqa: E402
 from treasury.planned_actual import load_planned_actual  # noqa: E402
 from treasury.coinbase_usdc_sends import (  # noqa: E402
     load_send_book,
@@ -155,6 +157,10 @@ from treasury.coinbase_usdc_sends import (  # noqa: E402
 
 BRAIINS_SNAPSHOT = ROOT / "treasury" / "snapshots" / "braiins_latest.json"
 BTC_NETWORK_SNAPSHOT = ROOT / "treasury" / "snapshots" / "btc_network_latest.json"
+# FCC Auto Fleet tab (v1). Written by treasury/panamerica_fleet_sync.py on the
+# Pi timer. Served only through /api/auto-fleet (sanitized); the raw file stays
+# 404 under the static lockdown like every other treasury/snapshots/* file.
+AUTO_FLEET_SNAPSHOT = ROOT / "treasury" / "snapshots" / "panamerica_fleet_latest.json"
 _YNAB_REFRESH_COOLDOWN_S = 300.0  # don't hammer YNAB more than once / 5 min
 _last_ynab_refresh_ts = 0.0
 _EXPENSES_REFRESH_COOLDOWN_S = 300.0
@@ -758,6 +764,21 @@ FCC_STATIC_EXTENSIONS = frozenset(
     {".html", ".js", ".css", ".png", ".ico", ".svg", ".webmanifest", ".woff", ".woff2"}
 )
 FCC_STATIC_SUBDIRS = frozenset({"vendor"})
+# Top-level FCC pages that must stay reachable (asserted by tests). The rule
+# above already admits them; this set documents the tab pages explicitly.
+FCC_PAGES = frozenset(
+    {
+        "index.html",
+        "capital-flows.html",
+        "cash-streams.html",
+        "runway.html",
+        "watchlist.html",
+        "interest-spectrum.html",
+        "bias-spectrum.html",
+        "position.html",
+        "auto-fleet.html",
+    }
+)
 _FCC_STATIC_PREFIX = "/financial-command/"
 _STATIC_DENIED = FCC_DIR / ".fcc-static-denied" / "404"
 
@@ -1246,6 +1267,16 @@ class FCCHandler(SimpleHTTPRequestHandler):
                         "points": [],
                     },
                 )
+            return
+        if path == "/api/auto-fleet":
+            try:
+                payload = load_auto_fleet_payload(AUTO_FLEET_SNAPSHOT)
+            except Exception as e:  # noqa: BLE001 - never leak paths/tokens
+                sys.stderr.write(f"[fcc] auto-fleet error: {e.__class__.__name__}\n")
+                payload = {"ok": False, "available": False, "reason": "snapshot_error"}
+                self._json(500, payload)
+                return
+            self._json(200, payload)
             return
         if path == "/api/runway":
             try:

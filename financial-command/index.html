@@ -2044,7 +2044,8 @@
       #nav-runway,
       #nav-interest-spectrum,
       #nav-bias-spectrum,
-      #nav-fleet {
+      #nav-fleet,
+      #nav-auto-fleet {
         display: none;
       }
     }
@@ -2249,6 +2250,7 @@
         <a class="btn" href="interest-spectrum.html" id="nav-interest-spectrum" title="APR / APY interest spectrum">Interest Spectrum</a>
         <a class="btn" href="bias-spectrum.html" id="nav-bias-spectrum" title="New-money consider-share across core + watchlist">Bias Spectrum</a>
         <a class="btn" href="watchlist.html" id="nav-watchlist" title="Watchlist research">Watchlist</a>
+        <a class="btn" href="auto-fleet.html" id="nav-auto-fleet" title="Panamerica Auto business financials (FCC tab)">Auto Fleet</a>
         <a class="btn" href="/fleet/" id="nav-fleet" title="Auto Fleet ops (same origin)">Fleet</a>
         <span class="poll-note" id="poll-note" title="Local treasury JSON poll">auto 5m</span>
         <button type="button" id="btn-refresh" class="primary">Refresh</button>
@@ -2521,6 +2523,13 @@
       </div>
     </details>
 
+    <details class="panel" id="auto-fleet-card" data-m-panel="more">
+      <summary>Auto Fleet financials <a class="btn" href="auto-fleet.html" id="link-auto-fleet-full" style="margin-left:0.5rem;font-size:0.72rem;padding:0.2rem 0.45rem" onclick="event.stopPropagation()">Open →</a></summary>
+      <div class="body">
+        <p class="hint">Panamerica Auto business P&amp;L (month · YTD · all-time). FCC tab, read-only. Car ops live under Fleet.</p>
+      </div>
+    </details>
+
     <details class="panel" id="fleet-card" data-m-panel="more">
       <summary>Fleet dashboard <a class="btn" href="/fleet/" id="link-fleet-full" data-nav-fleet style="margin-left:0.5rem;font-size:0.72rem;padding:0.2rem 0.45rem" onclick="event.stopPropagation()">Open →</a></summary>
       <div class="body">
@@ -2663,6 +2672,7 @@
     <a href="runway.html">Runway</a> ·
     <a href="interest-spectrum.html">Interest Spectrum</a> ·
     <a href="bias-spectrum.html">Bias Spectrum</a> ·
+    <a href="auto-fleet.html" id="link-auto-fleet-footer">Auto Fleet</a> ·
     <a href="/fleet/" id="link-fleet-footer" data-nav-fleet>Fleet</a> ·
     <a href="https://github.com/cvolkernick/personal-workspace/blob/work/treasury/investment/treasury-action-items.md" target="_blank" rel="noopener">action items</a> ·
     <a href="https://github.com/cvolkernick/personal-workspace/blob/work/treasury/research/coinbase-automation-feasibility.md" target="_blank" rel="noopener">API feasibility</a>

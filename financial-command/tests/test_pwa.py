@@ -33,6 +33,7 @@ SURFACES = (
     "watchlist.html",
     "interest-spectrum.html",
     "bias-spectrum.html",
+    "auto-fleet.html",
     "position.html",
 )
 
