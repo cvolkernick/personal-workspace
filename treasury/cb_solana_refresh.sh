@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Mac producer: live Coinbase CLI (liquid balances) + Solana RPC, assemble
-# treasury, push non-Pi-SoT snapshots to Pi.
+# Mac producer: live Coinbase CLI (liquid balances), assemble treasury, push
+# non-Pi-SoT snapshots to Pi. The FCC Solana integration was removed
+# (2026-12-12); the file name and launchd label keep their old "cb-solana"
+# spelling only so the loaded Mac LaunchAgent keeps working without a reload.
 #
 # #695: Pi owns coinbase_latest.json for BTC/USD price (public spot timer).
-# Do not push that file. Liquid USDC/BTC still Mac CLI; Solana still this job.
+# Do not push that file. Liquid USDC/BTC still Mac CLI.
 #
 # Schedule hourly:
 #   launchd: treasury/deploy/com.personalworkspace.cb-solana-refresh.plist
@@ -35,14 +37,6 @@ if "$PY" -c 'from treasury.adapters import fetch_coinbase_liquid; r=fetch_coinba
 else
   rc=$?
   echo "WARN: coinbase live exit ${rc}"
-fi
-
-if "$PY" -m treasury.solana_sync; then
-  echo "solana_sync: ok"
-else
-  sol_rc=$?
-  rc="${sol_rc}"
-  echo "WARN: solana_sync exit ${sol_rc}"
 fi
 
 # Re-merge dashboard JSON from snapshots (no second live CB)

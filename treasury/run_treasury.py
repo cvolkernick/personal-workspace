@@ -29,7 +29,6 @@ from treasury.fund_manager import (  # noqa: E402
     write_fund_manager_snapshot,
 )
 from treasury.policy import evaluate_treasury  # noqa: E402
-from treasury.solana_sync import overlay_solana_snapshot  # noqa: E402
 from treasury.x_money_glance import (  # noqa: E402
     attach_plaid_x_money,
     failed_row,
@@ -54,7 +53,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--skip-coinbase",
         action="store_true",
-        help="Do not call Coinbase CLI (keep coinbase_latest.json; Solana can still be live)",
+        help="Do not call Coinbase CLI (keep coinbase_latest.json)",
     )
     parser.add_argument(
         "--out",
@@ -71,7 +70,6 @@ def main(argv: list[str] | None = None) -> int:
         prefer_live_coinbase=live and not args.skip_coinbase,
         prefer_live_ynab=live and not args.skip_ynab,
         prefer_live_expenses=live,
-        prefer_live_solana=live,
     )
     dash_out = ROOT / "financial-command" / "treasury_latest.json"
     # Same live/offline gate as the rest of the snapshot. A failed Plaid read
@@ -108,7 +106,6 @@ def main(argv: list[str] | None = None) -> int:
         "evaluation": result,
         "fund_manager": fm,
     }
-    overlay_solana_snapshot(out)
     save_json(args.out, out)
     # Also publish to financial-command UI path
     save_json(dash_out, out)

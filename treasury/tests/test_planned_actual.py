@@ -1017,9 +1017,9 @@ class TestCoachAndSpectrumUnchanged(unittest.TestCase):
                 }
             },
         }
-        before = build_interest_spectrum(treasury=treasury, config={}, x_money={}, solana={})
+        before = build_interest_spectrum(treasury=treasury, config={}, x_money={})
         strip = build_planned_actual_strip(_snaps(_ac_items(), []), _ac_map(), as_of=AS_OF)
-        after = build_interest_spectrum(treasury=treasury, config={}, x_money={}, solana={})
+        after = build_interest_spectrum(treasury=treasury, config={}, x_money={})
         self.assertEqual(before.get("coach_wired"), after.get("coach_wired"))
         self.assertEqual(before.get("policy", {}).get("coach_wired"), after.get("policy", {}).get("coach_wired"))
         self.assertEqual(before.get("coach_nudge"), after.get("coach_nudge"))

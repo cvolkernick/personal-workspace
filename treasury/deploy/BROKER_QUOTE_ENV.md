@@ -1,6 +1,6 @@
 # Read-only quote env for run_treasury writers
 
-`solana-refresh` (and the other offline `run_treasury` writers) were rewriting
+The offline `run_treasury` writers were rewriting
 `treasury/snapshots/fund_manager_latest.json` with `price missing` whenever
 quotes came back empty. The code now carries the last market marks forward
 (`price_stale`, `price_as_of`) and will not replace a priced snapshot with an
@@ -32,18 +32,14 @@ its drop-in.
 
 ## Install on prism (after this merges; Nakatoshi runs these)
 
-User units (`solana-refresh`, `financial-command`):
+User unit (`financial-command`):
 
 ```bash
 cd ~/personal-workspace
-mkdir -p ~/.config/systemd/user/solana-refresh.service.d \
-  ~/.config/systemd/user/financial-command.service.d
-cp treasury/deploy/drop-ins/user/solana-refresh.service.d/20-broker-quote.conf \
-  ~/.config/systemd/user/solana-refresh.service.d/20-broker-quote.conf
+mkdir -p ~/.config/systemd/user/financial-command.service.d
 cp treasury/deploy/drop-ins/user/financial-command.service.d/20-broker-quote.conf \
   ~/.config/systemd/user/financial-command.service.d/20-broker-quote.conf
 systemctl --user daemon-reload
-systemctl --user restart solana-refresh.service
 systemctl --user restart financial-command.service
 ```
 
@@ -72,6 +68,6 @@ has the three variables; leave that drop-in and the buy path alone.
 Check, without placing an order:
 
 ```bash
-systemctl --user show solana-refresh.service -p EnvironmentFiles -p Environment
+systemctl --user show financial-command.service -p EnvironmentFiles -p Environment
 systemctl show braiins-refresh.service -p EnvironmentFiles -p Environment
 ```

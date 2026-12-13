@@ -55,7 +55,7 @@ class TestConfigSettingsPlaceholders(unittest.TestCase):
             "robinhood": {"agentic_fund_cagr_est": None, "rh_margin_apr": None},
         }
         payload = build_interest_spectrum(
-            treasury={}, config=cfg, x_money={}, solana={}
+            treasury={}, config=cfg, x_money={}
         )
         chips = {c["id"]: c for c in payload["chips"]}
         self.assertAlmostEqual(chips[BITCOIN_ID]["rate_pct"], 30.0)
