@@ -192,7 +192,7 @@ def _is_snapshot_consumer() -> bool:
     token *and* no Coinbase CLI. Probe/import failures fail closed (no creds).
 
     A host with YNAB but no Coinbase CLI is *not* a full consumer (Pi): Refresh
-    still live-fetches YNAB/Sheet/Solana; Coinbase stays on the Mac snapshot.
+    still live-fetches YNAB/Sheet; Coinbase stays on the Mac snapshot.
     """
     from treasury.adapters import should_force_offline_consumer
 
@@ -746,6 +746,62 @@ def rewrite_location(location: str, prefix: str, host: str, port: int) -> str:
     return loc
 
 
+# Static lockdown (Chris 2026-12-12). The handler's document root is still the
+# repo ROOT (remaps and /financial-command/* URLs depend on it), but only
+# allowlisted FCC UI assets are ever served: top-level files in
+# financial-command/ plus financial-command/vendor/, with a UI extension.
+# Everything else (treasury/config.json, treasury/snapshots/*, .git/*, *.py,
+# *.json runtime files, tests/, deploy/, docs/, README.md, dotfiles, other
+# products' trees, traversal and symlinks out of financial-command/) is 404.
+FCC_DIR = ROOT / "financial-command"
+FCC_STATIC_EXTENSIONS = frozenset(
+    {".html", ".js", ".css", ".png", ".ico", ".svg", ".webmanifest", ".woff", ".woff2"}
+)
+FCC_STATIC_SUBDIRS = frozenset({"vendor"})
+_FCC_STATIC_PREFIX = "/financial-command/"
+_STATIC_DENIED = FCC_DIR / ".fcc-static-denied" / "404"
+
+
+def fcc_static_file(url_path: str) -> Path | None:
+    """Return the allowlisted FCC static file for a (remapped) URL path, else None.
+
+    url_path is the request path after FCC's own remaps (query and fragment
+    are ignored). It is percent-decoded once, the same way the stdlib handler
+    decodes it, and must name a regular file that resolves inside
+    financial-command/ (top level or an allowlisted subdir).
+    """
+    raw = urlparse(url_path or "").path
+    path = unquote(raw)
+    if not path.startswith(_FCC_STATIC_PREFIX):
+        return None
+    if "\x00" in path or "\\" in path:
+        return None
+    rel = path[len(_FCC_STATIC_PREFIX):]
+    if not rel:
+        return None
+    parts = rel.split("/")
+    for part in parts:
+        if part in ("", ".", "..") or part.startswith(".") or part == "__pycache__":
+            return None
+    if len(parts) > 2:
+        return None
+    if len(parts) == 2 and parts[0] not in FCC_STATIC_SUBDIRS:
+        return None
+    if Path(parts[-1]).suffix.lower() not in FCC_STATIC_EXTENSIONS:
+        return None
+    try:
+        base = FCC_DIR.resolve(strict=True)
+        real = FCC_DIR.joinpath(*parts).resolve(strict=True)
+    except (OSError, RuntimeError, ValueError):
+        return None
+    allowed_parents = {base} | {base / sub for sub in FCC_STATIC_SUBDIRS}
+    if real.parent not in allowed_parents:
+        return None
+    if real.suffix.lower() not in FCC_STATIC_EXTENSIONS or not real.is_file():
+        return None
+    return real
+
+
 def _root_fcc_js_remap(path: str) -> str | None:
     """JS-only slice of origin aliases (kept for existing tests)."""
     name = path.lstrip("/")
@@ -875,6 +931,18 @@ class FCCHandler(SimpleHTTPRequestHandler):
 
     def log_message(self, fmt: str, *args) -> None:
         sys.stderr.write("[fcc] " + (fmt % args) + "\n")
+
+    def translate_path(self, path: str) -> str:
+        # Static lockdown: only allowlisted FCC assets map to a real file.
+        # Anything else maps to a path that never exists, so the stdlib
+        # send_head answers 404 (GET and HEAD alike).
+        hit = fcc_static_file(path)
+        return str(hit) if hit is not None else str(_STATIC_DENIED)
+
+    def list_directory(self, path):  # noqa: ANN001 - stdlib signature
+        # Never emit directory listings.
+        self.send_error(404, "File not found")
+        return None
 
     def end_headers(self) -> None:
         # Phone browsers 304-cache index.html hard; always revalidate static UI.
@@ -1069,12 +1137,6 @@ class FCCHandler(SimpleHTTPRequestHandler):
                 return
             data = dict(data)
             data.setdefault("ok", True)
-            try:
-                from treasury.solana_sync import overlay_solana_snapshot
-
-                overlay_solana_snapshot(data)
-            except Exception:
-                pass
             try:
                 data["braiins"] = _braiins_live()
             except Exception as be:
@@ -1562,9 +1624,9 @@ class FCCHandler(SimpleHTTPRequestHandler):
             rh_mcp = bool(body.get("rh_mcp")) or os.environ.get(
                 "FCC_REFRESH_RH_MCP", ""
             ).strip() in ("1", "true", "yes")
-            # Prefer live YNAB + Solana + Braiins unless offline.
+            # Prefer live YNAB + Braiins unless offline.
             # Coinbase CLI is Mac-only; skip live CB on Pi instead of failing
-            # the whole producer path (that used to drop snapshot.solana).
+            # the whole producer path.
             args = ["--offline"] if offline else []
             skip_cb = (not offline) and (not _coinbase_cli_available())
             if skip_cb:
@@ -1577,7 +1639,6 @@ class FCCHandler(SimpleHTTPRequestHandler):
                 "braiins": "skipped" if offline else "pending",
                 "btc_network": "pending",
                 "robinhood": "skipped" if offline else "pending",
-                "solana": "skipped" if offline else "pending",
             }
             code: int | None = 0
             try:
@@ -1639,10 +1700,8 @@ class FCCHandler(SimpleHTTPRequestHandler):
                     )
                 elif code in (0, None):
                     report["coinbase_treasury"] = "skipped"
-                # Surface CB / Solana ages. Overlay sidecar if assemble omitted SOL.
+                # Surface Coinbase ages.
                 try:
-                    from treasury.solana_sync import overlay_solana_snapshot
-
                     p_cb = ROOT / "treasury" / "snapshots" / "coinbase_latest.json"
                     cb_snap = (
                         json.loads(p_cb.read_text(encoding="utf-8"))
@@ -1656,16 +1715,10 @@ class FCCHandler(SimpleHTTPRequestHandler):
                         else {}
                     )
                     if isinstance(t_data, dict):
-                        overlay_solana_snapshot(t_data)
-                        if p_t.is_file():
-                            from treasury.adapters import save_json
-
-                            save_json(p_t, t_data)
                         snap = t_data.get("snapshot") or {}
                         cb_block = snap.get("coinbase") or {}
-                        sol_block = snap.get("solana") or {}
                     else:
-                        cb_block, sol_block = {}, {}
+                        cb_block = {}
                     if cb_block.get("live_error"):
                         report["coinbase_live_error"] = cb_block["live_error"]
                     if cb_block.get("as_of"):
@@ -1675,15 +1728,6 @@ class FCCHandler(SimpleHTTPRequestHandler):
                     elif cb_snap.get("as_of"):
                         report["coinbase_as_of"] = cb_snap.get("as_of")
                         report["coinbase_source"] = cb_snap.get("source")
-                    if sol_block.get("live_error"):
-                        report["solana_live_error"] = sol_block["live_error"]
-                        report["solana"] = f"error: {sol_block['live_error']}"
-                    elif sol_block.get("as_of"):
-                        report["solana"] = "ok"
-                        report["solana_as_of"] = sol_block.get("as_of")
-                        report["solana_source"] = sol_block.get("source")
-                    elif not offline:
-                        report["solana"] = "missing"
                 except Exception:
                     pass
                 if not offline:
@@ -1760,12 +1804,6 @@ class FCCHandler(SimpleHTTPRequestHandler):
             p = ROOT / "financial-command" / "treasury_latest.json"
             data = json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
             if isinstance(data, dict):
-                try:
-                    from treasury.solana_sync import overlay_solana_snapshot
-
-                    overlay_solana_snapshot(data)
-                except Exception:
-                    pass
                 try:
                     data["braiins"] = _braiins_live()
                 except Exception as be:

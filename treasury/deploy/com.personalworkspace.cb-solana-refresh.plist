@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  Install (macOS user launchd) — Coinbase + Solana live snapshot every hour:
+  Install (macOS user launchd) — Coinbase live snapshot every hour (label keeps its old cb-solana name; Solana removed 2026-12-12):
     cp treasury/deploy/com.personalworkspace.cb-solana-refresh.plist ~/Library/LaunchAgents/
     launchctl bootout gui/$(id -u)/com.personalworkspace.cb-solana-refresh 2>/dev/null || true
     launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.personalworkspace.cb-solana-refresh.plist

@@ -112,7 +112,6 @@ TREASURY_SNAP = ROOT / "treasury" / "snapshots" / "treasury_latest.json"
 EXPENSES_SNAP = ROOT / "treasury" / "snapshots" / "expenses_latest.json"
 ONE_CARD_SNAP = ROOT / "treasury" / "snapshots" / "one_card_latest.json"
 XM_SNAPSHOT = ROOT / "treasury" / "snapshots" / "x_money_latest.json"
-SOLANA_SNAPSHOT = ROOT / "treasury" / "snapshots" / "solana_latest.json"
 MORPHO_HY_SNAPSHOT = ROOT / "treasury" / "snapshots" / "morpho_hy_latest.json"
 USDG_HY_SNAPSHOT = ROOT / "treasury" / "snapshots" / "usdg_hy_latest.json"
 MORPHO_BORROW_SNAPSHOT = ROOT / "treasury" / "snapshots" / "morpho_borrow_latest.json"
@@ -617,16 +616,12 @@ def _books_ctx(
     treasury: Dict[str, Any],
     config: Dict[str, Any],
     x_money: Dict[str, Any],
-    solana: Optional[Dict[str, Any]] = None,
     morpho_hy: Optional[Dict[str, Any]] = None,
     usdg_hy: Optional[Dict[str, Any]] = None,
     morpho_borrow: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     snap = treasury.get("snapshot") if isinstance(treasury.get("snapshot"), dict) else {}
     snap = dict(snap)
-    sol = solana if isinstance(solana, dict) else {}
-    if not sol and isinstance(snap.get("solana"), dict):
-        sol = snap["solana"]
     mh = morpho_hy if isinstance(morpho_hy, dict) else {}
     if not mh and isinstance(snap.get("morpho_hy"), dict):
         mh = snap["morpho_hy"]
@@ -647,7 +642,6 @@ def _books_ctx(
         "snapshot": snap,
         "config": config if isinstance(config, dict) else {},
         "x_money": x_money if isinstance(x_money, dict) else {},
-        "solana": sol,
         "morpho_hy": mh,
         "usdg_hy": uh,
         "morpho_borrow": mb,
@@ -1263,7 +1257,6 @@ def build_interest_spectrum(
     treasury: Optional[Dict[str, Any]] = None,
     config: Optional[Dict[str, Any]] = None,
     x_money: Optional[Dict[str, Any]] = None,
-    solana: Optional[Dict[str, Any]] = None,
     stub: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Assemble APR/APY chips on a shared 0→~30% two-lane axis."""
@@ -1277,17 +1270,6 @@ def build_interest_spectrum(
         snap_xm = (treasury.get("snapshot") or {}).get("x_money")
         if isinstance(snap_xm, dict):
             x_money = snap_xm
-    if not isinstance(solana, dict):
-        try:
-            from treasury.solana_sync import load_preferred_solana
-
-            solana = load_preferred_solana(snapshot_path=SOLANA_SNAPSHOT) or {}
-        except Exception:  # noqa: BLE001 — chip read must not fail the spectrum
-            solana = _load_json(SOLANA_SNAPSHOT)
-    if not solana:
-        snap_sol = (treasury.get("snapshot") or {}).get("solana")
-        if isinstance(snap_sol, dict):
-            solana = snap_sol
     snap_mh = (treasury.get("snapshot") or {}).get("morpho_hy")
     morpho_hy = snap_mh if isinstance(snap_mh, dict) else {}
     snap_uh = (treasury.get("snapshot") or {}).get("usdg_hy")
@@ -1314,7 +1296,6 @@ def build_interest_spectrum(
         treasury,
         config,
         x_money,
-        solana,
         morpho_hy,
         usdg_hy,
         morpho_borrow,

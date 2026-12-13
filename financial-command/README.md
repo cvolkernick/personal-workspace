@@ -105,16 +105,14 @@ Root-absolute assets from those apps (`fetch("/api/…")`, `<script src="/app.js
    Tabs: **Personal/Essential** = burn; **Fleet** = `fleet_ops` (combined adds funded unique names only; empty-From out); **Collateral** = investments (not burn); **Productive / Consumer Discretionary** = capital targets.
    **Forecast tab "Buffer target"** is the monthly planning floor. Runway's daily min-buffer is `treasury/config.json` `policy.min_liquid_buffer_usd` (currently $200, matching the sheet). They are intentionally separate; disagreement is visible drift on Runway, never silent.
 5. Manual Morpho LTV / vault (and optional card override) from `treasury/config.json`.
-6. **Solana** public RPC + Jupiter prices → `treasury/snapshots/solana_latest.json` (whitelist SOL / USDC).
-7. Pure policy in `treasury/policy.py` → `financial-command/treasury_latest.json`.
-8. **Bitcoin network** hashrate, difficulty, and derived hashprice (HP7) via mempool.space → `treasury/snapshots/btc_network_latest.json` (public; Pi can fetch). Hashprice = 144 × (3.125 + 144-block average fees) × BTC_USD ÷ 3-day average hashrate in PH/s; HP7 is the 7-day SMA. The Bitcoin tab also shows a hardware-independent miner timing gauge (HP7 percentile, 365-day range, GOOD TIME TO BUY / NEUTRAL / POOR TIME TO BUY badge, an info-only efficiency cutoff, and a difficulty note). Per-machine payback math stays in `treasury/miner_buy_signal.py` and `treasury/miner_buy_signal.json` for Grok's deal-watch routine and is not rendered on the tab. It is a signal only — no buy hooks.
+6. Pure policy in `treasury/policy.py` → `financial-command/treasury_latest.json`.
+7. **Bitcoin network** hashrate, difficulty, and derived hashprice (HP7) via mempool.space → `treasury/snapshots/btc_network_latest.json` (public; Pi can fetch). Hashprice = 144 × (3.125 + 144-block average fees) × BTC_USD ÷ 3-day average hashrate in PH/s; HP7 is the 7-day SMA. The Bitcoin tab also shows a hardware-independent miner timing gauge (HP7 percentile, 365-day range, GOOD TIME TO BUY / NEUTRAL / POOR TIME TO BUY badge, an info-only efficiency cutoff, and a difficulty note). Per-machine payback math stays in `treasury/miner_buy_signal.py` and `treasury/miner_buy_signal.json` for Grok's deal-watch routine and is not rendered on the tab. It is a signal only — no buy hooks.
 
 ```bash
 # Agent refreshes RH via MCP, then:
 python3 treasury/rh_sync.py --stdin < envelope.json
 python3 treasury/ynab_sync.py      # refresh One Card from YNAB
 python3 treasury/expenses_sync.py  # refresh expense sheet
-python3 treasury/solana_sync.py    # refresh Solana whitelist book
 python3 treasury/run_treasury.py   # full evaluation
 ```
 

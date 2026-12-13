@@ -187,11 +187,9 @@ class TestBrokerQuoteEnv(unittest.TestCase):
             text = (ROOT / rel).read_text(encoding="utf-8")
             self.assertIn("broker_quote_env.sh", text, rel)
         for rel in (
-            "treasury/deploy/solana-refresh.service",
             "treasury/deploy/braiins-refresh.service",
             "treasury/deploy/coinbase-price-refresh.service",
             "treasury/deploy/rh-refresh.service",
-            "treasury/deploy/drop-ins/user/solana-refresh.service.d/20-broker-quote.conf",
             "treasury/deploy/drop-ins/user/financial-command.service.d/20-broker-quote.conf",
             "treasury/deploy/drop-ins/system/braiins-refresh.service.d/20-broker-quote.conf",
             "treasury/deploy/drop-ins/system/coinbase-price-refresh.service.d/20-broker-quote.conf",

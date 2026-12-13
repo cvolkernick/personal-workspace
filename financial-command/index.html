@@ -2418,15 +2418,6 @@
       </details>
     </section>
 
-    <details class="panel" id="panel-solana" data-m-panel="cash">
-      <summary>Solana</summary>
-      <div class="body">
-        <p class="hint">Public RPC whitelist — SOL + USDC. NFT/meme dust ignored.</p>
-        <div id="solana-metrics"></div>
-        <div id="solana-holdings" style="margin-top:0.4rem"></div>
-      </div>
-    </details>
-
     <section class="card" id="fund-manager-card" data-m-panel="cash">
       <span id="agentic-fund" hidden></span>
       <div class="card-head">
@@ -2673,8 +2664,8 @@
     <a href="interest-spectrum.html">Interest Spectrum</a> ·
     <a href="bias-spectrum.html">Bias Spectrum</a> ·
     <a href="/fleet/" id="link-fleet-footer" data-nav-fleet>Fleet</a> ·
-    <a href="../investment/treasury-action-items.md">action items</a> ·
-    <a href="../research/coinbase-automation-feasibility.md">API feasibility</a>
+    <a href="https://github.com/cvolkernick/personal-workspace/blob/work/treasury/investment/treasury-action-items.md" target="_blank" rel="noopener">action items</a> ·
+    <a href="https://github.com/cvolkernick/personal-workspace/blob/work/treasury/research/coinbase-automation-feasibility.md" target="_blank" rel="noopener">API feasibility</a>
   </footer>
 
   <script>
@@ -3794,7 +3785,6 @@
         ["Card", src.one_card || (snap.one_card || {}).source, (snap.one_card || {}).as_of, 6],
         ["RH✓", src.rh_checking || (snap.rh_checking || {}).source, (snap.rh_checking || {}).as_of, 6],
         ["X$", src.x_money || (snap.x_money || {}).source, (snap.x_money || {}).as_of, 6],
-        ["SOL", src.solana || (snap.solana || {}).source, (snap.solana || {}).as_of, 6],
         ["Sheet", src.expenses || (snap.expenses || {}).source, (snap.expenses || {}).as_of, 12],
         ["RH", src.robinhood || (snap.robinhood || {}).source, (snap.robinhood || {}).as_of, 6],
         [
@@ -4411,10 +4401,10 @@
 
       // MECE capital pools for Cash & credit pies (#756).
       // Counted once: RH Checking, X Money main (if >0), X Money spaces,
-      // idle spot USDC, Liquid BTC USD, SOL USD, on-chain USDC,
+      // idle spot USDC, Liquid BTC USD,
       // HY LTV Buffer (vault), USDC security deposit.
       // Excluded (derived / overlap / not assets): working_usdc, bank_cash,
-      // bill_pay_cash, solana_book_usd, liquid_btc qty, card_available_credit,
+      // bill_pay_cash, liquid_btc qty, card_available_credit,
       // card_balance, x_money_cash aggregate when spaces are sliced,
       // negative X Money main (liability).
       const cashAllocationPools = () => {
@@ -4443,7 +4433,6 @@
         } else {
           xmPools = [pool("X Money", inp.x_money_cash ?? xm.cash)];
         }
-        const sol = snap.solana || {};
         const cashPools = pos([
           pool("RH Checking", inp.rh_checking_cash ?? rhc.cash),
           pool("Idle spot USDC", inp.liquid_usdc),
@@ -4451,8 +4440,6 @@
         ]);
         const cryptoPools = pos([
           pool("Liquid BTC", inp.liquid_btc_usd),
-          pool("SOL", sol.sol_usd),
-          pool("On-chain USDC", inp.solana_usdc ?? sol.usdc),
           pool("HY LTV Buffer", inp.vault_usdc),
           pool("USDC security deposit", inp.card_security_deposit_usdc),
         ]);
@@ -4479,7 +4466,7 @@
       }
 
       // Cash & credit unique stats (#824). Redundant rows dropped — pies,
-      // sleeve bars, Glance chips, Solana panel, and Settings morpho-live
+      // sleeve bars, Glance chips, and Settings morpho-live
       // already show those figures. Remaining rows live in #cash-credit-more
       // (collapsed by default). man is reused below for Settings prefills.
       const man = snap.coinbase_manual || {};
@@ -4559,50 +4546,6 @@
       document.getElementById("cash-credit-side").innerHTML = cashCreditRows
         .slice(cashMid)
         .join("");
-
-      const solSnap = snap.solana || {};
-      const solHold = solSnap.holdings || [];
-      const solEl = document.getElementById("solana-metrics");
-      if (solEl) {
-        const w = inp.solana_wallet || solSnap.wallet || "";
-        solEl.innerHTML = [
-          metric("Book USD", money(inp.solana_book_usd ?? solSnap.book_usd) + " · not HY"),
-          metric(
-            "SOL",
-            (inp.solana_sol != null ? Number(inp.solana_sol).toFixed(6) : "—") +
-              " · " +
-              money(solSnap.sol_usd)
-          ),
-          metric("On-chain USDC", money(inp.solana_usdc ?? solSnap.usdc)),
-          metric("Wallet", w ? w.slice(0, 4) + "…" + w.slice(-4) : "—"),
-          metric("Feed", (solSnap.source || "—") + (solSnap.slot ? " · slot " + solSnap.slot : "")),
-        ].join("");
-      }
-      const solHoldEl = document.getElementById("solana-holdings");
-      if (solHoldEl) {
-        const expl = solSnap.explorer
-          ? `<p class="hint"><a href="${escapeHtml(solSnap.explorer)}" target="_blank" rel="noopener">Solscan →</a>` +
-            (solSnap.ignored_token_accounts
-              ? ` · ${solSnap.ignored_token_accounts} non-book token accounts ignored`
-              : "") +
-            `</p>`
-          : "";
-        solHoldEl.innerHTML =
-          expl +
-          (solHold.length
-            ? solHold
-                .map((h) =>
-                  metric(
-                    h.symbol || "?",
-                    (h.amount != null ? Number(h.amount).toFixed(4) : "—") +
-                      " · " +
-                      money(h.usd) +
-                      (h.role ? " · " + h.role : "")
-                  )
-                )
-                .join("")
-            : `<p class="hint">No whitelist holdings yet — Refresh FCC</p>`);
-      }
 
       // Bills side panel (pay-from + KPIs). List filled by coach when available.
       // Pay-urgency list: Essential + Fleet ops + Collateral (awareness). Burn = funded unique Fleet only.
@@ -6081,11 +6024,8 @@
           const res = await fetch("/api/treasury?ts=" + Date.now());
           if (res.ok) data = await res.json();
         } catch (_) {}
-        if (!data || !data.evaluation) {
-          const res = await fetch("treasury_latest.json?ts=" + Date.now());
-          if (!res.ok) throw new Error("HTTP " + res.status);
-          data = await res.json();
-        }
+        // Static lockdown: treasury_latest.json is never served as a file.
+        if (!data || !data.evaluation) throw new Error("/api/treasury unavailable");
         if (!data.evaluation || !data.snapshot) throw new Error("malformed treasury payload");
         if (!data.braiins) {
           try {
@@ -6144,9 +6084,6 @@
           bits.push("CB");
         else if (r.coinbase_treasury && r.coinbase_treasury !== "skipped")
           bits.push("CB⚠");
-        if (r.solana_live_error) bits.push("SOL⚠");
-        else if (r.solana === "ok" || r.solana === "pending") bits.push("SOL");
-        else if (r.solana && r.solana !== "skipped") bits.push("SOL⚠");
         if (String(r.braiins || "").startsWith("ok")) bits.push("Braiins");
         else if (r.braiins && r.braiins !== "skipped")
           bits.push("Braiins⚠");

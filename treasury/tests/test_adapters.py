@@ -321,39 +321,26 @@ class TestOfflineConsumerPolicy(unittest.TestCase):
         )
 
 
-class TestSolanaIndependentOfCoinbase(unittest.TestCase):
-    def test_explicit_live_solana_when_cb_skipped(self):
-        called = {}
+class TestSnapshotHasNoSolana(unittest.TestCase):
+    """FCC Solana integration removed (2026-12-12): no feed, no block, no meta."""
 
-        def fake_solana(*, prefer_live=True, config=None, snapshot_path=None):
-            called["prefer_live"] = prefer_live
-            return {"source": "live", "as_of": "now", "book_usd": 9.58}
-
-        with mock.patch("treasury.solana_sync.fetch_solana", side_effect=fake_solana):
-            with mock.patch(
-                "treasury.adapters.fetch_coinbase_liquid",
-                return_value={"source": "snapshot", "as_of": "old"},
-            ):
-                with mock.patch("treasury.adapters.fetch_robinhood", return_value={}):
-                    with mock.patch("treasury.ynab_sync.fetch_one_card", return_value={}):
-                        with mock.patch(
-                            "treasury.ynab_sync.fetch_rh_checking", return_value={}
-                        ):
-                            with mock.patch(
-                                "treasury.ynab_sync.fetch_x_money", return_value={}
-                            ):
-                                with mock.patch(
-                                    "treasury.expenses_sync.fetch_expenses",
-                                    return_value={},
-                                ):
-                                    snap = build_snapshot(
-                                        prefer_live_coinbase=False,
-                                        prefer_live_ynab=True,
-                                        prefer_live_solana=True,
-                                        config={"policy": {}, "coinbase_manual": {}},
-                                    )
-        self.assertTrue(called.get("prefer_live"))
-        self.assertAlmostEqual(snap["solana"]["book_usd"], 9.58)
+    def test_build_snapshot_has_no_solana_block(self):
+        with mock.patch(
+            "treasury.adapters.fetch_coinbase_liquid",
+            return_value={"source": "snapshot", "as_of": "old"},
+        ), mock.patch("treasury.adapters.fetch_robinhood", return_value={}), mock.patch(
+            "treasury.ynab_sync.fetch_one_card", return_value={}
+        ), mock.patch("treasury.ynab_sync.fetch_rh_checking", return_value={}), mock.patch(
+            "treasury.ynab_sync.fetch_x_money", return_value={}
+        ), mock.patch("treasury.expenses_sync.fetch_expenses", return_value={}):
+            snap = build_snapshot(
+                prefer_live_coinbase=False,
+                prefer_live_ynab=True,
+                config={"policy": {}, "coinbase_manual": {}},
+            )
+        self.assertNotIn("solana", snap)
+        self.assertNotIn("solana_source", snap["meta"])
+        self.assertNotIn("solana", snap["meta"]["rh_accounts"])
 
 
 if __name__ == "__main__":
