@@ -29,6 +29,7 @@ SURFACES = (
     "watchlist.html",
     "interest-spectrum.html",
     "bias-spectrum.html",
+    "auto-fleet.html",
 )
 HARDCODED_IPS = ("192.0.2.10", "192.0.2.11")
 PUBLIC_URL_NEEDLES = (
