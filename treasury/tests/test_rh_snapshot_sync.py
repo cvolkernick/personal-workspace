@@ -505,15 +505,39 @@ class RhProducerRoleTests(unittest.TestCase):
         push.assert_not_called()
 
     def test_sync_no_refresh_path_does_not_page(self) -> None:
-        with mock.patch.dict(
-            os.environ,
-            {"TREASURY_RH_ROLE": "producer", "TREASURY_SKIP_LOCAL_MCP": "1"},
+        """Consumer that is not the Pi, with both refresh paths off, still skips.
+
+        Producer + MCP-skipped now reads the local snapshot instead (see
+        RhPiSelfTargetTests). This case never skipped a Pi pull for those
+        reasons, so the error stays no_refresh_path and does not page.
+        """
+        env = {
+            k: v
+            for k, v in os.environ.items()
+            if k
+            not in (
+                "TREASURY_RH_ROLE",
+                "TREASURY_RH_PRODUCER",
+                "TREASURY_RH_BACKUP",
+                "TREASURY_SKIP_LOCAL_MCP",
+                "TREASURY_SKIP_PI",
+                "FCC_HOST_TAG",
+            )
+        }
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(
+            rss, "_this_host", return_value="laptop"
+        ), mock.patch.object(
+            rss, "_sot_host", return_value="prism"
+        ), mock.patch.object(
+            rss, "_pi_target_is_self", return_value=False
         ), mock.patch.object(rss, "write_producer_status"), mock.patch.object(
+            rss, "pull_from_pi"
+        ) as pull, mock.patch.object(
             rss, "notify_rh_producer_failure", wraps=rss.notify_rh_producer_failure
         ) as notify:
             out = rss.sync_rh_snapshot(
-                prefer_pi=True,
-                allow_local_mcp=True,
+                prefer_pi=False,
+                allow_local_mcp=False,
                 reevaluate=False,
                 push_to_pi=False,
                 notify=True,
@@ -523,6 +547,7 @@ class RhProducerRoleTests(unittest.TestCase):
         self.assertEqual(out["error_class"], "skipped")
         self.assertFalse((out.get("notify") or {}).get("notified"))
         self.assertEqual((out.get("notify") or {}).get("reason"), "skipped_or_no_refresh_path")
+        pull.assert_not_called()
         notify.assert_called_once()
 
     def test_consumer_does_not_run_mcp_when_pi_ok(self) -> None:
@@ -580,6 +605,191 @@ class RhProducerRoleTests(unittest.TestCase):
             self.assertEqual(out.get("note"), "left_existing_snapshot")
             self.assertEqual(after["as_of"], before["as_of"])
             self.assertNotEqual(out.get("as_of"), datetime.now(timezone.utc).isoformat())
+
+
+def _env_without_rh_role() -> dict:
+    drop = {
+        "TREASURY_RH_ROLE",
+        "TREASURY_RH_PRODUCER",
+        "TREASURY_RH_BACKUP",
+        "TREASURY_RH_SOT_HOST",
+        "TREASURY_PI_SSH",
+        "TREASURY_SKIP_PI",
+        "TREASURY_SKIP_LOCAL_MCP",
+        "FCC_HOST_TAG",
+    }
+    return {k: v for k, v in os.environ.items() if k not in drop}
+
+
+class RhPiSelfTargetTests(unittest.TestCase):
+    """FCC on prism-gateway must not SSH to itself for the Refresh button."""
+
+    def _sync(self, **kwargs):
+        defaults = dict(
+            prefer_pi=True,
+            allow_local_mcp=False,
+            reevaluate=False,
+            push_to_pi=True,
+            notify=False,
+        )
+        defaults.update(kwargs)
+        return rss.sync_rh_snapshot(**defaults)
+
+    def test_self_target_fresh_local_snapshot_skips_ssh(self) -> None:
+        as_of = datetime.now(timezone.utc)
+        path = Path("/tmp/robinhood_latest.json")
+        with mock.patch.dict(os.environ, _env_without_rh_role(), clear=True), mock.patch.object(
+            rss, "load_config", return_value={}
+        ), mock.patch.object(
+            rss, "_this_host", return_value="prism-gateway.tail.ts.net"
+        ), mock.patch.object(
+            rss, "pull_from_pi"
+        ) as pull, mock.patch.object(
+            rss, "pi_reachable", side_effect=AssertionError("ssh")
+        ), mock.patch.object(
+            rss, "refresh_via_local_mcp"
+        ) as mcp, mock.patch.object(
+            rss,
+            "_local_dual_fresh",
+            return_value=(True, as_of, 0.4, path),
+        ), mock.patch.object(
+            rss, "reevaluate_offline"
+        ) as reeval, mock.patch.object(
+            rss, "write_producer_status"
+        ), mock.patch.object(
+            rss, "push_snapshots_to_pi"
+        ) as push:
+            out = self._sync(reevaluate=True)
+        self.assertTrue(out["ok"])
+        self.assertEqual(out["source"], "local_existing")
+        self.assertEqual(out["role"], "consumer")
+        self.assertEqual(out["note"], "pi_target_is_self")
+        self.assertEqual(out["as_of"], as_of.isoformat())
+        self.assertEqual(out["age_hours"], 0.4)
+        self.assertEqual(out["path"], str(path))
+        pull.assert_not_called()
+        mcp.assert_not_called()
+        push.assert_not_called()
+        reeval.assert_called_once()
+
+    def test_self_target_stale_local_snapshot_no_ssh(self) -> None:
+        path = Path("/tmp/robinhood_latest.json")
+        with mock.patch.dict(os.environ, _env_without_rh_role(), clear=True), mock.patch.object(
+            rss, "load_config", return_value={}
+        ), mock.patch.object(
+            rss, "_this_host", return_value="Prism-Gateway"
+        ), mock.patch.object(
+            rss, "pull_from_pi"
+        ) as pull, mock.patch.object(
+            rss, "pi_reachable", side_effect=AssertionError("ssh")
+        ), mock.patch.object(
+            rss.subprocess, "run", side_effect=AssertionError("ssh")
+        ), mock.patch.object(
+            rss,
+            "_local_dual_fresh",
+            return_value=(False, None, 20.0, path),
+        ), mock.patch.object(
+            rss, "write_producer_status"
+        ):
+            out = self._sync()
+        self.assertFalse(out["ok"])
+        self.assertEqual(out["error"], "local_snapshot_stale")
+        self.assertEqual(out["note"], "pi_target_is_self")
+        pull.assert_not_called()
+
+    def test_other_host_still_pulls_from_pi(self) -> None:
+        pi_ok = {
+            "ok": True,
+            "source": "pi",
+            "as_of": datetime.now(timezone.utc).isoformat(),
+            "age_hours": 0.5,
+            "path": "/tmp/x",
+        }
+        with mock.patch.dict(os.environ, _env_without_rh_role(), clear=True), mock.patch.object(
+            rss, "load_config", return_value={}
+        ), mock.patch.object(
+            rss, "_this_host", return_value="laptop.local"
+        ), mock.patch.object(
+            rss, "pull_from_pi", return_value=pi_ok
+        ) as pull, mock.patch.object(
+            rss, "refresh_via_local_mcp"
+        ) as mcp, mock.patch.object(
+            rss, "reevaluate_offline"
+        ), mock.patch.object(
+            rss, "write_producer_status"
+        ):
+            out = self._sync()
+        self.assertTrue(out["ok"])
+        self.assertEqual(out["source"], "pi")
+        self.assertNotEqual(out.get("note"), "pi_target_is_self")
+        pull.assert_called_once()
+        mcp.assert_not_called()
+
+    def test_producer_without_local_mcp_uses_fresh_snapshot(self) -> None:
+        as_of = datetime.now(timezone.utc)
+        path = Path("/tmp/robinhood_latest.json")
+        env = _env_without_rh_role()
+        env["TREASURY_RH_ROLE"] = "producer"
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(
+            rss, "_this_host", return_value="laptop"
+        ), mock.patch.object(
+            rss, "load_config", return_value={}
+        ), mock.patch.object(
+            rss, "pull_from_pi"
+        ) as pull, mock.patch.object(
+            rss, "pi_reachable", side_effect=AssertionError("ssh")
+        ), mock.patch.object(
+            rss, "refresh_via_local_mcp"
+        ) as mcp, mock.patch.object(
+            rss,
+            "_local_dual_fresh",
+            return_value=(True, as_of, 1.25, path),
+        ), mock.patch.object(
+            rss, "reevaluate_offline"
+        ) as reeval, mock.patch.object(
+            rss, "write_producer_status"
+        ), mock.patch.object(
+            rss, "push_snapshots_to_pi"
+        ) as push:
+            out = self._sync(allow_local_mcp=False, reevaluate=False)
+        self.assertTrue(out["ok"])
+        self.assertEqual(out["source"], "local_existing")
+        self.assertEqual(out["role"], "producer")
+        self.assertEqual(out["as_of"], as_of.isoformat())
+        self.assertEqual(out["age_hours"], 1.25)
+        self.assertEqual(out["path"], str(path))
+        pull.assert_not_called()
+        mcp.assert_not_called()
+        push.assert_not_called()
+        reeval.assert_not_called()
+
+    def test_producer_skip_mcp_stale_snapshot_is_not_ssh_error(self) -> None:
+        env = _env_without_rh_role()
+        env["TREASURY_RH_ROLE"] = "producer"
+        env["TREASURY_SKIP_LOCAL_MCP"] = "1"
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(
+            rss, "_this_host", return_value="laptop"
+        ), mock.patch.object(
+            rss, "pull_from_pi"
+        ) as pull, mock.patch.object(
+            rss, "pi_reachable", side_effect=AssertionError("ssh")
+        ), mock.patch.object(
+            rss,
+            "_local_dual_fresh",
+            return_value=(False, None, None, Path("/tmp/robinhood_latest.json")),
+        ), mock.patch.object(
+            rss, "write_producer_status"
+        ), mock.patch.object(
+            rss, "notify_rh_producer_failure", wraps=rss.notify_rh_producer_failure
+        ), mock.patch(
+            "treasury.fund_manager.notify_if_needed",
+            return_value={"ok": True, "notified": False, "reason": "mocked"},
+        ):
+            out = self._sync(allow_local_mcp=True, notify=True)
+        self.assertFalse(out["ok"])
+        self.assertEqual(out["error"], "local_snapshot_stale")
+        self.assertEqual(out["error_class"], "stale")
+        pull.assert_not_called()
 
 
 class RhSnapshotGrokDenyListTests(unittest.TestCase):

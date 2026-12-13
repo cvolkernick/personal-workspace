@@ -1,6 +1,6 @@
 /* FCC offline shell — caches static UI only, never API or treasury JSON. */
 const CACHE_PREFIX = "fcc-shell-";
-const CACHE = CACHE_PREFIX + "v9";
+const CACHE = CACHE_PREFIX + "v10";
 const PRECACHE = [
   "/",
   "/financial-command/",

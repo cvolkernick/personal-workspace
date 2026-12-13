@@ -1152,6 +1152,21 @@ def push_snapshots_to_pi(
     return out
 
 
+def _pi_target_is_self() -> bool:
+    """True when ``pull_from_pi`` would SSH to this machine.
+
+    Host part of the Pi SSH target (``_pi_settings()["ssh"]``, the same value
+    ``pull_from_pi`` uses when ``ssh_host`` is omitted): strip ``user@``, take
+    the first dot label, lowercase. Compare to ``_this_host()`` normalized
+    the same way. FCC on ``prism-gateway`` is role consumer, so without this
+    it tries ``prism-agent@prism-gateway`` and fails as unreachable.
+    """
+    raw = str(_pi_settings().get("ssh") or "")
+    host = raw.rsplit("@", 1)[-1].strip().split(".")[0].lower()
+    this = _this_host().strip().split(".")[0].lower()
+    return bool(host) and host == this
+
+
 def reevaluate_offline() -> None:
     try:
         subprocess.run(
@@ -1198,10 +1213,16 @@ def sync_rh_snapshot(
         "this_host": host,
     }
 
-    if role == "producer":
-        # Pi must not SSH to itself or echo RH back over SCP.
+    # Producer never pulls (timer: local MCP, no SSH, no RH push). FCC on
+    # prism-gateway is consumer, but the SSH target is this host — same
+    # skip, or Refresh self-SSHs and fails. The note is only for that
+    # consumer path so the producer timer's result stays unchanged.
+    self_target = bool(prefer_pi and _pi_target_is_self())
+    if role == "producer" or self_target:
         prefer_pi = False
         push_to_pi = False
+        if self_target and role != "producer":
+            result["note"] = "pi_target_is_self"
     elif role == "consumer" and os.environ.get("TREASURY_RH_BACKUP") != "1":
         # Scheduled Mac path pulls Pi. Local MCP is laptop-only backup.
         pass
@@ -1252,7 +1273,27 @@ def sync_rh_snapshot(
                 result["note"] = "rejected_pi_primary_only_downgrade"
                 return _finish(result)
 
-    if allow_local_mcp and os.environ.get("TREASURY_SKIP_LOCAL_MCP") != "1":
+    run_local_mcp = bool(allow_local_mcp) and os.environ.get("TREASURY_SKIP_LOCAL_MCP") != "1"
+    # Pi pull skipped (producer, or this host is the SSH target) and MCP will
+    # not run: the 3h timer already wrote robinhood_latest.json locally.
+    if not run_local_mcp and (role == "producer" or self_target):
+        fresh, as_of, age, path = _local_dual_fresh()
+        if fresh:
+            result["ok"] = True
+            result["source"] = "local_existing"
+            result["as_of"] = as_of.isoformat() if as_of else None
+            result["age_hours"] = round(age, 2) if age is not None else None
+            result["path"] = str(path)
+            result["error"] = None
+            if reevaluate:
+                reevaluate_offline()
+            return _finish(result)
+        result["error"] = "local_snapshot_stale"
+        result["error_class"] = classify_rh_error("local_snapshot_stale")
+        _attach_existing_as_of(result, SNAPSHOTS_DIR / RH_SNAP)
+        return _finish(result)
+
+    if run_local_mcp:
         local = refresh_via_local_mcp()
         result["local_mcp"] = local
         if local.get("ok"):
