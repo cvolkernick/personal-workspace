@@ -430,6 +430,9 @@ class RhProducerRoleTests(unittest.TestCase):
         self.assertNotIn("coinbase_latest.json", rss.DEFAULT_PUSH_FILES)
         self.assertNotIn("solana_latest.json", rss.DEFAULT_PUSH_FILES)
 
+    @unittest.skipUnless(
+        (rss.ROOT / "treasury" / "config.json").is_file(), "treasury/config.json is untracked local runtime state (FE-100)"
+    )
     def test_config_push_files_omit_solana(self) -> None:
         cfg = json.loads((rss.ROOT / "treasury" / "config.json").read_text(encoding="utf-8"))
         ps = cfg["pi_sync"]
@@ -810,6 +813,9 @@ class PiSshTargetTests(unittest.TestCase):
             rss._pi_settings()
         self.assertNotIn("placeholder", err.getvalue())
 
+    @unittest.skipUnless(
+        (Path(rss.__file__).resolve().parent / "config.json").is_file(), "treasury/config.json is untracked local runtime state (FE-100)"
+    )
     def test_committed_config_uses_magicdns_not_an_ip(self) -> None:
         cfg_path = Path(rss.__file__).resolve().parent / "config.json"
         ssh = json.loads(cfg_path.read_text(encoding="utf-8"))["pi_sync"]["ssh"]
@@ -1018,6 +1024,9 @@ class RhRefreshTimeoutAndAuthTests(unittest.TestCase):
 
     # ---- (2) timeout default ---------------------------------------------
 
+    @unittest.skipUnless(
+        (Path(rss.__file__).resolve().parent / "config.json").is_file(), "treasury/config.json is untracked local runtime state (FE-100)"
+    )
     def test_default_timeout_is_420_and_consistent_with_timer_and_max_age(self) -> None:
         self.assertEqual(rss.DEFAULT_MCP_TIMEOUT_S, 420.0)
         cfg_path = Path(rss.__file__).resolve().parent / "config.json"

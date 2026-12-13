@@ -51,6 +51,9 @@ class TestPayoutOutlook(unittest.TestCase):
         self.assertLess(live["days_to_threshold_est"], stale["days_to_threshold_est"])
         self.assertGreater(live["progress_pct"], stale["progress_pct"])
 
+    @unittest.skipUnless(
+        (ROOT / "treasury" / "config.json").is_file(), "treasury/config.json is untracked local runtime state (FE-100)"
+    )
     def test_repo_config_is_0_005(self):
         cfg = json.loads((ROOT / "treasury" / "config.json").read_text(encoding="utf-8"))
         self.assertEqual(cfg["braiins"]["payout_threshold_btc"], 0.005)
