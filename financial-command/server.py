@@ -192,7 +192,7 @@ def _is_snapshot_consumer() -> bool:
     token *and* no Coinbase CLI. Probe/import failures fail closed (no creds).
 
     A host with YNAB but no Coinbase CLI is *not* a full consumer (Pi): Refresh
-    still live-fetches YNAB/Sheet/Solana; Coinbase stays on the Mac snapshot.
+    still live-fetches YNAB/Sheet; Coinbase stays on the Mac snapshot.
     """
     from treasury.adapters import should_force_offline_consumer
 
@@ -1138,12 +1138,6 @@ class FCCHandler(SimpleHTTPRequestHandler):
             data = dict(data)
             data.setdefault("ok", True)
             try:
-                from treasury.solana_sync import overlay_solana_snapshot
-
-                overlay_solana_snapshot(data)
-            except Exception:
-                pass
-            try:
                 data["braiins"] = _braiins_live()
             except Exception as be:
                 data["braiins"] = {
@@ -1630,9 +1624,9 @@ class FCCHandler(SimpleHTTPRequestHandler):
             rh_mcp = bool(body.get("rh_mcp")) or os.environ.get(
                 "FCC_REFRESH_RH_MCP", ""
             ).strip() in ("1", "true", "yes")
-            # Prefer live YNAB + Solana + Braiins unless offline.
+            # Prefer live YNAB + Braiins unless offline.
             # Coinbase CLI is Mac-only; skip live CB on Pi instead of failing
-            # the whole producer path (that used to drop snapshot.solana).
+            # the whole producer path.
             args = ["--offline"] if offline else []
             skip_cb = (not offline) and (not _coinbase_cli_available())
             if skip_cb:
@@ -1645,7 +1639,6 @@ class FCCHandler(SimpleHTTPRequestHandler):
                 "braiins": "skipped" if offline else "pending",
                 "btc_network": "pending",
                 "robinhood": "skipped" if offline else "pending",
-                "solana": "skipped" if offline else "pending",
             }
             code: int | None = 0
             try:
@@ -1707,10 +1700,8 @@ class FCCHandler(SimpleHTTPRequestHandler):
                     )
                 elif code in (0, None):
                     report["coinbase_treasury"] = "skipped"
-                # Surface CB / Solana ages. Overlay sidecar if assemble omitted SOL.
+                # Surface Coinbase ages.
                 try:
-                    from treasury.solana_sync import overlay_solana_snapshot
-
                     p_cb = ROOT / "treasury" / "snapshots" / "coinbase_latest.json"
                     cb_snap = (
                         json.loads(p_cb.read_text(encoding="utf-8"))
@@ -1724,16 +1715,10 @@ class FCCHandler(SimpleHTTPRequestHandler):
                         else {}
                     )
                     if isinstance(t_data, dict):
-                        overlay_solana_snapshot(t_data)
-                        if p_t.is_file():
-                            from treasury.adapters import save_json
-
-                            save_json(p_t, t_data)
                         snap = t_data.get("snapshot") or {}
                         cb_block = snap.get("coinbase") or {}
-                        sol_block = snap.get("solana") or {}
                     else:
-                        cb_block, sol_block = {}, {}
+                        cb_block = {}
                     if cb_block.get("live_error"):
                         report["coinbase_live_error"] = cb_block["live_error"]
                     if cb_block.get("as_of"):
@@ -1743,15 +1728,6 @@ class FCCHandler(SimpleHTTPRequestHandler):
                     elif cb_snap.get("as_of"):
                         report["coinbase_as_of"] = cb_snap.get("as_of")
                         report["coinbase_source"] = cb_snap.get("source")
-                    if sol_block.get("live_error"):
-                        report["solana_live_error"] = sol_block["live_error"]
-                        report["solana"] = f"error: {sol_block['live_error']}"
-                    elif sol_block.get("as_of"):
-                        report["solana"] = "ok"
-                        report["solana_as_of"] = sol_block.get("as_of")
-                        report["solana_source"] = sol_block.get("source")
-                    elif not offline:
-                        report["solana"] = "missing"
                 except Exception:
                     pass
                 if not offline:
@@ -1828,12 +1804,6 @@ class FCCHandler(SimpleHTTPRequestHandler):
             p = ROOT / "financial-command" / "treasury_latest.json"
             data = json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
             if isinstance(data, dict):
-                try:
-                    from treasury.solana_sync import overlay_solana_snapshot
-
-                    overlay_solana_snapshot(data)
-                except Exception:
-                    pass
                 try:
                     data["braiins"] = _braiins_live()
                 except Exception as be:

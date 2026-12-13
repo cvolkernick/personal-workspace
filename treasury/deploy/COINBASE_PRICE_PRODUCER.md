@@ -21,7 +21,7 @@ existing keys.
 | **2** | Pi | `coinbase-price-refresh.timer` enabled, interval **2h** (under FCC 6h stale) | Timer missing |
 | **3** | Mac | Omit `coinbase_latest.json` from Mac→Pi `push_files` (`_strip_rh_push`) | Dual-writer still pushing the file |
 
-Mac CB/Solana launchd stays up for Solana + local Mac balances. Do not boot it
+Mac CB launchd (`cb-solana` label kept) stays up for local Mac balances. Do not boot it
 out for this issue.
 
 ## Install (Pi)

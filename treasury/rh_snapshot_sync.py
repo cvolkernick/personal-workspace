@@ -18,7 +18,6 @@ Env (optional):
   TREASURY_RH_PUSH=1           allow Mac→Pi robinhood_latest.json (off by default)
   TREASURY_BRAIINS_PUSH=1      allow Mac→Pi braiins_latest.json (off by default; #689)
   TREASURY_COINBASE_PUSH=1     allow Mac→Pi coinbase_latest.json (off by default; #695)
-  TREASURY_SOLANA_PUSH=1       allow Mac→Pi solana_latest.json (off by default; Pi SoT)
   TREASURY_PI_SSH     optional override for the prism SSH target, e.g.
                       prism-agent@192.0.2.10. Default is prism-agent@prism-gateway
                       (tailnet MagicDNS short name), which resolves on any host
@@ -86,9 +85,11 @@ RH_PRODUCER_STATUS = "rh_producer_status.json"
 DEFAULT_SOT_HOST = "prism"
 BRAIINS_SNAP = "braiins_latest.json"
 COINBASE_SNAP = "coinbase_latest.json"
-SOLANA_SNAP = "solana_latest.json"
+# Retired feeds (FCC Solana integration removed 2026-12-12). A stale Mac copy
+# or an old local pi_sync.push_files list must never push these to the Pi.
+RETIRED_SNAPS = frozenset({"solana_latest.json"})
 # Mac may still push YNAB/Sheet. RH (#518), Braiins (#689), Coinbase price
-# (#695) and Solana (solana-refresh.timer) are Pi SoT.
+# (#695) are Pi SoT.
 DEFAULT_PUSH_FILES = (
     "fund_manager_latest.json",
     "treasury_latest.json",
@@ -224,7 +225,7 @@ def _strip_rh_push(files: List[str]) -> List[str]:
     RH: omit unless TREASURY_RH_PUSH=1 (#518).
     Braiins: omit unless TREASURY_BRAIINS_PUSH=1 (#689).
     Coinbase: omit unless TREASURY_COINBASE_PUSH=1 (#695).
-    Solana: omit unless TREASURY_SOLANA_PUSH=1 (Pi solana-refresh.timer).
+    Retired feeds (RETIRED_SNAPS): always omitted, no override.
     """
     out = list(files)
     if os.environ.get("TREASURY_RH_PUSH") != "1":
@@ -233,8 +234,7 @@ def _strip_rh_push(files: List[str]) -> List[str]:
         out = [f for f in out if str(f) != BRAIINS_SNAP]
     if os.environ.get("TREASURY_COINBASE_PUSH") != "1":
         out = [f for f in out if str(f) != COINBASE_SNAP]
-    if os.environ.get("TREASURY_SOLANA_PUSH") != "1":
-        out = [f for f in out if str(f) != SOLANA_SNAP]
+    out = [f for f in out if str(f) not in RETIRED_SNAPS]
     return out
 
 

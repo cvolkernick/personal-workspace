@@ -203,7 +203,6 @@ class TestInterestSpectrumBuilder(unittest.TestCase):
             treasury={},
             config={},
             x_money={},
-            solana={},
             stub={"coach_threshold_pct": 5},
         )
         self.assertTrue(payload["ok"])
@@ -356,7 +355,6 @@ class TestInterestSpectrumBuilder(unittest.TestCase):
             treasury={"evaluation": {"inputs": {}}},
             config={"robinhood": {}},
             x_money={},
-            solana={},
         )
         usdg = {c["id"]: c for c in payload["chips"]}["usdg_earn"]
         self.assertAlmostEqual(usdg["rate_pct"], 7.0)
@@ -372,7 +370,6 @@ class TestInterestSpectrumBuilder(unittest.TestCase):
             treasury={"evaluation": {"inputs": {}}},
             config={"robinhood": {"usdg_earn_apy_est": 0.041}},
             x_money={},
-            solana={},
         )
         chip = {c["id"]: c for c in payload["chips"]}["usdg_earn"]
         self.assertAlmostEqual(chip["rate_pct"], 4.1)
@@ -388,7 +385,6 @@ class TestInterestSpectrumBuilder(unittest.TestCase):
             treasury={"evaluation": {"inputs": {"rh_usdg_earn_apy_est": 0.0328}}},
             config={},
             x_money={},
-            solana={},
         )
         chip = {c["id"]: c for c in payload["chips"]}["usdg_earn"]
         self.assertAlmostEqual(chip["rate_pct"], 3.28)
@@ -410,7 +406,6 @@ class TestInterestSpectrumBuilder(unittest.TestCase):
             },
             config={"robinhood": {"usdg_earn_apy_est": 0.055}},
             x_money={},
-            solana={},
         )
         chip = {c["id"]: c for c in payload["chips"]}["usdg_earn"]
         self.assertAlmostEqual(chip["rate_pct"], 3.28)
@@ -426,7 +421,6 @@ class TestInterestSpectrumBuilder(unittest.TestCase):
             treasury={"evaluation": {"inputs": {"rh_usdg_earn_apy_est": 0.033}}},
             config={"robinhood": {"usdg_hy_apy_est": 0.048}},
             x_money={},
-            solana={},
         )
         chip = {c["id"]: c for c in payload["chips"]}["usdg_earn"]
         self.assertAlmostEqual(chip["rate_pct"], 3.3)
@@ -439,7 +433,6 @@ class TestInterestSpectrumBuilder(unittest.TestCase):
             treasury={"evaluation": {"inputs": {"rh_usdg_earn_apy_est": 0.0328}}},
             config={"robinhood": {"usdg_earn_apy_est": None, "usdg_hy_apy_est": ""}},
             x_money={},
-            solana={},
         )
         chip = {c["id"]: c for c in payload["chips"]}["usdg_earn"]
         self.assertAlmostEqual(chip["rate_pct"], 3.28)
@@ -461,7 +454,6 @@ class TestInterestSpectrumBuilder(unittest.TestCase):
             },
             config={"robinhood": {"gold": False}},
             x_money={},
-            solana={},
         )
         chip = {c["id"]: c for c in payload["chips"]}["usdg_earn"]
         self.assertEqual(chip["source"], "locked_seed")
@@ -476,7 +468,6 @@ class TestInterestSpectrumBuilder(unittest.TestCase):
             treasury={"evaluation": {"inputs": {}}},
             config={"coinbase_manual": {"variable_apr": 0.062}},
             x_money={},
-            solana={},
         )
         chip = {c["id"]: c for c in payload["chips"]}["morpho_borrow"]
         self.assertAlmostEqual(chip["rate_pct"], 6.2)
@@ -491,7 +482,6 @@ class TestInterestSpectrumBuilder(unittest.TestCase):
             treasury={"evaluation": {"inputs": {"variable_apr": 0.0468}}},
             config={},
             x_money={},
-            solana={},
         )
         chip = {c["id"]: c for c in payload["chips"]}["morpho_borrow"]
         self.assertAlmostEqual(chip["rate_pct"], 4.68)
@@ -512,7 +502,6 @@ class TestInterestSpectrumBuilder(unittest.TestCase):
             },
             config={"coinbase_manual": {"variable_apr": 0.071}},
             x_money={},
-            solana={},
         )
         chip = {c["id"]: c for c in payload["chips"]}["morpho_borrow"]
         self.assertAlmostEqual(chip["rate_pct"], 4.68)
@@ -527,7 +516,6 @@ class TestInterestSpectrumBuilder(unittest.TestCase):
             treasury={"evaluation": {"inputs": {"variable_apr": 0.0468}}},
             config={"coinbase_manual": {"morpho_borrow_apr": 0.058}},
             x_money={},
-            solana={},
         )
         chip = {c["id"]: c for c in payload["chips"]}["morpho_borrow"]
         self.assertAlmostEqual(chip["rate_pct"], 4.68)
@@ -539,7 +527,6 @@ class TestInterestSpectrumBuilder(unittest.TestCase):
             treasury={"evaluation": {"inputs": {"variable_apr": 0.0468}}},
             config={"coinbase_manual": {"variable_apr": None, "morpho_borrow_apr": ""}},
             x_money={},
-            solana={},
         )
         chip = {c["id"]: c for c in payload["chips"]}["morpho_borrow"]
         self.assertAlmostEqual(chip["rate_pct"], 4.68)
@@ -551,7 +538,6 @@ class TestInterestSpectrumBuilder(unittest.TestCase):
             treasury={"evaluation": {"inputs": {"variable_apr": 0.0468}}},
             config={"coinbase_manual": {"variable_apr": 0, "morpho_borrow_apr": 0.0}},
             x_money={},
-            solana={},
         )
         chip = {c["id"]: c for c in payload["chips"]}["morpho_borrow"]
         self.assertAlmostEqual(chip["rate_pct"], 4.68)
@@ -568,7 +554,6 @@ class TestInterestSpectrumBuilder(unittest.TestCase):
             },
             config={"coinbase_manual": {"variable_apr": 0, "morpho_borrow_apr": "0"}},
             x_money={},
-            solana={},
         )
         chip = {c["id"]: c for c in payload["chips"]}["morpho_borrow"]
         self.assertAlmostEqual(chip["rate_pct"], 5.0)
@@ -582,7 +567,6 @@ class TestInterestSpectrumBuilder(unittest.TestCase):
             treasury={},
             config={},
             x_money={},
-            solana={},
         )
         chip = {c["id"]: c for c in payload["chips"]}["morpho_borrow"]
         self.assertAlmostEqual(chip["rate_pct"], 5.0)
@@ -597,7 +581,6 @@ class TestInterestSpectrumBuilder(unittest.TestCase):
             treasury={"evaluation": {"inputs": {}}},
             config={"robinhood": {"rh_margin_apr": 0.062}},
             x_money={},
-            solana={},
         )
         chip = {c["id"]: c for c in payload["chips"]}[RH_MARGIN_ID]
         self.assertAlmostEqual(chip["rate_pct"], 6.2)
@@ -615,7 +598,6 @@ class TestInterestSpectrumBuilder(unittest.TestCase):
             treasury={"evaluation": {"inputs": {"rh_margin_apr": 0.055}}},
             config={},
             x_money={},
-            solana={},
         )
         chip = {c["id"]: c for c in payload["chips"]}[RH_MARGIN_ID]
         self.assertAlmostEqual(chip["rate_pct"], 5.5)
@@ -634,7 +616,6 @@ class TestInterestSpectrumBuilder(unittest.TestCase):
             },
             config={"robinhood": {"rh_margin_apr": 0.071}},
             x_money={},
-            solana={},
         )
         chip = {c["id"]: c for c in payload["chips"]}[RH_MARGIN_ID]
         self.assertAlmostEqual(chip["rate_pct"], 5.5)
@@ -649,7 +630,6 @@ class TestInterestSpectrumBuilder(unittest.TestCase):
             treasury={"evaluation": {"inputs": {"rh_margin_apr": 0.055}}},
             config={"robinhood": {"margin_apr": 0.058}},
             x_money={},
-            solana={},
         )
         chip = {c["id"]: c for c in payload["chips"]}[RH_MARGIN_ID]
         self.assertAlmostEqual(chip["rate_pct"], 5.5)
@@ -661,7 +641,6 @@ class TestInterestSpectrumBuilder(unittest.TestCase):
             treasury={"evaluation": {"inputs": {"rh_margin_apr": 0.055}}},
             config={"robinhood": {"rh_margin_apr": None, "margin_apr": ""}},
             x_money={},
-            solana={},
         )
         chip = {c["id"]: c for c in payload["chips"]}[RH_MARGIN_ID]
         self.assertAlmostEqual(chip["rate_pct"], 5.5)
@@ -672,7 +651,6 @@ class TestInterestSpectrumBuilder(unittest.TestCase):
             treasury={"evaluation": {"inputs": {"rh_margin_apr": 0.055}}},
             config={"robinhood": {"rh_margin_apr": 0, "margin_apr": 0.0}},
             x_money={},
-            solana={},
         )
         chip = {c["id"]: c for c in payload["chips"]}[RH_MARGIN_ID]
         self.assertAlmostEqual(chip["rate_pct"], 5.5)
@@ -685,7 +663,6 @@ class TestInterestSpectrumBuilder(unittest.TestCase):
             treasury={},
             config={},
             x_money={},
-            solana={},
         )
         chip = {c["id"]: c for c in payload["chips"]}[RH_MARGIN_ID]
         self.assertAlmostEqual(chip["rate_pct"], 5.0)
@@ -719,7 +696,6 @@ class TestInterestSpectrumBuilder(unittest.TestCase):
             },
             config={"policy": {"rh_margin_use_max": 0.4}, "robinhood": {}},
             x_money={},
-            solana={},
         )
         chip = {c["id"]: c for c in payload["chips"]}[RH_MARGIN_ID]
         self.assertEqual(chip["source"], "locked_seed")
@@ -739,7 +715,6 @@ class TestInterestSpectrumBuilder(unittest.TestCase):
             treasury={"evaluation": {"inputs": {}}},
             config={"coinbase_manual": {"vault_apy": 0.055}},
             x_money={},
-            solana={},
         )
         chip = {c["id"]: c for c in payload["chips"]}["morpho_hy"]
         self.assertAlmostEqual(chip["rate_pct"], 5.5)
@@ -755,7 +730,6 @@ class TestInterestSpectrumBuilder(unittest.TestCase):
             treasury={"evaluation": {"inputs": {"vault_apy": 0.0291}}},
             config={"coinbase_manual": {"product_apy": 0.072}},
             x_money={},
-            solana={},
         )
         chip = {c["id"]: c for c in payload["chips"]}["morpho_hy"]
         self.assertAlmostEqual(chip["rate_pct"], 7.2)
@@ -783,7 +757,6 @@ class TestInterestSpectrumBuilder(unittest.TestCase):
             },
             config={},
             x_money={},
-            solana={},
         )
         chip = {c["id"]: c for c in payload["chips"]}["morpho_hy"]
         self.assertAlmostEqual(chip["rate_pct"], 7.0)
@@ -800,7 +773,6 @@ class TestInterestSpectrumBuilder(unittest.TestCase):
             treasury={"evaluation": {"inputs": {"product_apy": 0.064, "vault_apy": 0.0291}}},
             config={},
             x_money={},
-            solana={},
         )
         chip = {c["id"]: c for c in payload["chips"]}["morpho_hy"]
         self.assertAlmostEqual(chip["rate_pct"], 6.4)
@@ -830,7 +802,6 @@ class TestInterestSpectrumBuilder(unittest.TestCase):
             },
             config={"coinbase_manual": {"vault_apy": 0.08}},
             x_money={},
-            solana={},
         )
         chip = {c["id"]: c for c in payload["chips"]}["morpho_hy"]
         self.assertAlmostEqual(chip["rate_pct"], 6.4)
@@ -849,7 +820,6 @@ class TestInterestSpectrumBuilder(unittest.TestCase):
             treasury={"evaluation": {"inputs": {"vault_apy": 0.029, "product_apy": 0.05}}},
             config={"coinbase_manual": {"morpho_hy_apy_est": 0.061}},
             x_money={},
-            solana={},
         )
         chip = {c["id"]: c for c in payload["chips"]}["morpho_hy"]
         self.assertAlmostEqual(chip["rate_pct"], 5.0)
@@ -868,7 +838,6 @@ class TestInterestSpectrumBuilder(unittest.TestCase):
                 }
             },
             x_money={},
-            solana={},
         )
         chip = {c["id"]: c for c in payload["chips"]}["morpho_hy"]
         self.assertAlmostEqual(chip["rate_pct"], 6.3)
@@ -882,7 +851,6 @@ class TestInterestSpectrumBuilder(unittest.TestCase):
             treasury={"evaluation": {"inputs": {"vault_apy": 0.0291}}},
             config={"coinbase_manual": {"vault_apy": None, "morpho_hy_apy_est": ""}},
             x_money={},
-            solana={},
         )
         chip = {c["id"]: c for c in payload["chips"]}["morpho_hy"]
         self.assertAlmostEqual(chip["rate_pct"], 7.0)
@@ -907,7 +875,6 @@ class TestInterestSpectrumBuilder(unittest.TestCase):
             },
             config={"coinbase_manual": {"product_apy": 0.08, "vault_apy": 0.08}},
             x_money={},
-            solana={},
         )
         chip = {c["id"]: c for c in payload["chips"]}["morpho_hy"]
         self.assertAlmostEqual(chip["rate_pct"], 8.0)
@@ -941,7 +908,6 @@ class TestInterestSpectrumBuilder(unittest.TestCase):
             },
             config={},
             x_money={"apy_est": 0},
-            solana={},
         )
         by_id = {c["id"]: c for c in payload["chips"]}
         self.assertAlmostEqual(by_id["morpho_borrow"]["rate_pct"], 5.0)
@@ -963,7 +929,6 @@ class TestInterestSpectrumBuilder(unittest.TestCase):
             treasury={},
             config={},
             x_money={},
-            solana={},
         )
         chip = {c["id"]: c for c in payload["chips"]}["morpho_hy"]
         self.assertAlmostEqual(chip["rate_pct"], 7.0)
@@ -979,7 +944,6 @@ class TestInterestSpectrumBuilder(unittest.TestCase):
             treasury={},
             config={},
             x_money={},
-            solana={},
         )
         chip = {c["id"]: c for c in payload["chips"]}[BITCOIN_ID]
         self.assertAlmostEqual(chip["rate_pct"], 30.0)
@@ -999,7 +963,6 @@ class TestInterestSpectrumBuilder(unittest.TestCase):
             treasury={},
             config={},
             x_money={},
-            solana={},
         )
         chip = {c["id"]: c for c in payload["chips"]}[AGENTIC_FUND_ID]
         self.assertAlmostEqual(chip["rate_pct"], 15.0)
@@ -1018,7 +981,6 @@ class TestInterestSpectrumBuilder(unittest.TestCase):
             treasury={"evaluation": {"inputs": {}}},
             config={"coinbase_manual": {"bitcoin_cagr_est": 0.22}},
             x_money={},
-            solana={},
         )
         chip = {c["id"]: c for c in payload["chips"]}[BITCOIN_ID]
         self.assertAlmostEqual(chip["rate_pct"], 22.0)
@@ -1037,7 +999,6 @@ class TestInterestSpectrumBuilder(unittest.TestCase):
             treasury={"evaluation": {"inputs": {}}},
             config={"robinhood": {"agentic_fund_cagr_est": 0.18}},
             x_money={},
-            solana={},
         )
         chip = {c["id"]: c for c in payload["chips"]}[AGENTIC_FUND_ID]
         self.assertAlmostEqual(chip["rate_pct"], 18.0)
@@ -1059,7 +1020,6 @@ class TestInterestSpectrumBuilder(unittest.TestCase):
             },
             config={},
             x_money={},
-            solana={},
         )
         chip = {c["id"]: c for c in payload["chips"]}[BITCOIN_ID]
         self.assertAlmostEqual(chip["rate_pct"], 30.0)
@@ -1078,7 +1038,6 @@ class TestInterestSpectrumBuilder(unittest.TestCase):
             },
             config={},
             x_money={},
-            solana={},
         )
         chip = {c["id"]: c for c in payload["chips"]}[AGENTIC_FUND_ID]
         self.assertAlmostEqual(chip["rate_pct"], 15.0)
@@ -1092,7 +1051,6 @@ class TestInterestSpectrumBuilder(unittest.TestCase):
             treasury={"evaluation": {"inputs": {"bitcoin_cagr_apy_est": 0.275}}},
             config={"coinbase_manual": {"bitcoin_cagr_apy_est": 0.31}},
             x_money={},
-            solana={},
         )
         chip = {c["id"]: c for c in payload["chips"]}[BITCOIN_ID]
         self.assertAlmostEqual(chip["rate_pct"], 31.0)
@@ -1108,7 +1066,6 @@ class TestInterestSpectrumBuilder(unittest.TestCase):
             treasury={"evaluation": {"inputs": {"agentic_fund_cagr_apy_est": 0.165}}},
             config={"robinhood": {"agentic_fund_cagr_apy_est": 0.12}},
             x_money={},
-            solana={},
         )
         chip = {c["id"]: c for c in payload["chips"]}[AGENTIC_FUND_ID]
         self.assertAlmostEqual(chip["rate_pct"], 12.0)
@@ -1124,7 +1081,6 @@ class TestInterestSpectrumBuilder(unittest.TestCase):
             treasury={"evaluation": {"inputs": {"bitcoin_cagr_apy_est": 0.275}}},
             config={"coinbase_manual": {"bitcoin_cagr_est": None, "btc_cagr_est": ""}},
             x_money={},
-            solana={},
         )
         chip = {c["id"]: c for c in payload["chips"]}[BITCOIN_ID]
         self.assertAlmostEqual(chip["rate_pct"], 30.0)
@@ -1137,7 +1093,6 @@ class TestInterestSpectrumBuilder(unittest.TestCase):
             treasury={"evaluation": {"inputs": {"agentic_fund_cagr_apy_est": 0.165}}},
             config={"robinhood": {"agentic_fund_cagr_est": None, "agentic_cagr_est": ""}},
             x_money={},
-            solana={},
         )
         chip = {c["id"]: c for c in payload["chips"]}[AGENTIC_FUND_ID]
         self.assertAlmostEqual(chip["rate_pct"], 15.0)
@@ -1146,7 +1101,7 @@ class TestInterestSpectrumBuilder(unittest.TestCase):
         self.assertIn(EST_CAGR_NOTE, chip["notes"])
 
     def test_honesty_rejects_est_cagr_chip_presented_as_cash_apy(self) -> None:
-        payload = build_interest_spectrum(treasury={}, config={}, x_money={}, solana={})
+        payload = build_interest_spectrum(treasury={}, config={}, x_money={})
         by_id = {c["id"]: c for c in payload["chips"]}
         by_id[BITCOIN_ID]["rate_kind"] = "APY"
         self.assertFalse(rates_are_honest(payload))
@@ -1173,7 +1128,6 @@ class TestInterestSpectrumBuilder(unittest.TestCase):
             },
             config={},
             x_money={},
-            solana={},
         )
         by_id = {c["id"]: c for c in payload["chips"]}
         self.assertEqual(by_id[BITCOIN_ID]["source"], "locked_seed")
@@ -1254,7 +1208,6 @@ class TestSpectrumFcfCoach(unittest.TestCase):
             ),
             config={},
             x_money={},
-            solana={},
         )
         self.assertTrue(payload["ok"])
         self.assertGreaterEqual(len(payload["chips"]), 8)
@@ -1282,7 +1235,6 @@ class TestSpectrumFcfCoach(unittest.TestCase):
             ),
             config={},
             x_money={},
-            solana={},
         )
         self.assertTrue(payload["ok"])
         self.assertGreaterEqual(len(payload["placed"]), 8)
@@ -1299,7 +1251,6 @@ class TestSpectrumFcfCoach(unittest.TestCase):
             treasury=_current_treasury(free_dollar=120, ltv=0.40),
             config={},
             x_money={},
-            solana={},
         )
         self.assertTrue(payload["coach_wired"])
         self.assertTrue(payload["policy"]["coach_wired"])
@@ -1337,7 +1288,6 @@ class TestSpectrumFcfCoach(unittest.TestCase):
             treasury=_current_treasury(free_dollar=80, ltv=0.45),
             config={},
             x_money={},
-            solana={},
         )
         self.assertTrue(payload["coach"]["essentials_current"])
         self.assertTrue(payload["coach_wired"])
@@ -1351,7 +1301,6 @@ class TestSpectrumFcfCoach(unittest.TestCase):
             treasury=_current_treasury(free_dollar=80, ltv=0.50),
             config={},
             x_money={},
-            solana={},
         )
         self.assertFalse(payload["coach"]["essentials_current"])
         self.assertFalse(payload["coach_wired"])
@@ -1372,7 +1321,6 @@ class TestSpectrumFcfCoach(unittest.TestCase):
             ),
             config={},
             x_money={},
-            solana={},
         )
         self.assertEqual(payload["coach"]["household_overdue_count"], 0)
         self.assertTrue(payload["coach_wired"])
@@ -1392,7 +1340,6 @@ class TestSpectrumFcfCoach(unittest.TestCase):
             ),
             config={},
             x_money={},
-            solana={},
         )
         self.assertGreater(payload["coach"]["household_overdue_count"], 0)
         self.assertFalse(payload["coach_wired"])
@@ -1413,7 +1360,6 @@ class TestSpectrumFcfCoach(unittest.TestCase):
             ),
             config={},
             x_money={},
-            solana={},
         )
         by_id = {c["id"]: c for c in payload["chips"]}
         self.assertAlmostEqual(by_id["morpho_hy"]["rate_pct"], 7.2)
@@ -1439,7 +1385,6 @@ class TestSpectrumFcfCoach(unittest.TestCase):
             ),
             config={"coinbase_manual": {"product_apy": 0.08}},
             x_money={},
-            solana={},
         )
         by_id = {c["id"]: c for c in payload["chips"]}
         self.assertAlmostEqual(by_id["morpho_hy"]["rate_pct"], 6.4)
@@ -1462,7 +1407,6 @@ class TestSpectrumFcfCoach(unittest.TestCase):
             ),
             config={},
             x_money={},
-            solana={},
         )
         ids = {c["id"] for c in payload["chips"]}
         self.assertIn("usdg_earn", ids)
@@ -1564,7 +1508,6 @@ class TestInterestSpectrumPage(unittest.TestCase):
         self.assertIn('id="x-money"', html)
         self.assertIn('id="bitcoin"', html)
         self.assertIn('id="agentic-fund"', html)
-        self.assertIn('id="panel-solana"', html)
         self.assertIn('id="m-btc-cagr"', html)
         self.assertIn('id="m-agentic-cagr"', html)
         self.assertIn('id="rh-margin"', html)

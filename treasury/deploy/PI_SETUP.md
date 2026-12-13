@@ -69,8 +69,15 @@ sudo systemctl enable --now fund-manager-bp-poll.timer
 systemctl list-timers | grep -E 'fund|rh-refresh|ynab-refresh|expenses-refresh|braiins|coinbase-price'
 ```
 
-Solana (`solana-refresh.timer`, every 15min) is a systemd **user** unit, not
-/etc/systemd/system. Install steps: `SOLANA_PRODUCER.md`.
+The FCC Solana feed was removed 2026-12-12. On a Pi that still has the old
+user units, retire them once (ops step, not part of a code deploy):
+
+```bash
+systemctl --user disable --now solana-refresh.timer solana-refresh.service
+rm -f ~/.config/systemd/user/solana-refresh.{service,timer}
+rm -rf ~/.config/systemd/user/solana-refresh.service.d
+systemctl --user daemon-reload
+```
 
 `braiins-refresh.service` / `coinbase-price-refresh.service` carry
 `TimeoutStartSec=5min`. Re-copy them to /etc/systemd/system and

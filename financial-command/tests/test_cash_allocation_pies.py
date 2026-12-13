@@ -34,6 +34,8 @@ REMOVED_METRIC_LABELS = (
     "Liq. price (BTC)",
     "Bank cash (RH+X)",
     "Solana book",
+    "SOL",
+    "On-chain USDC",
 )
 
 EXCLUDED_SLICE_LABELS = (
@@ -62,7 +64,7 @@ def _short_xm(name: str) -> str:
     return cleaned or str(name or "space")
 
 
-def cash_allocation_pools(inp: dict, xm: dict, rhc: dict, sol: dict) -> dict:
+def cash_allocation_pools(inp: dict, xm: dict, rhc: dict) -> dict:
     """Oracle matching cashAllocationPools() in financial-command/index.html."""
 
     def pool(symbol: str, value) -> dict:
@@ -99,8 +101,6 @@ def cash_allocation_pools(inp: dict, xm: dict, rhc: dict, sol: dict) -> dict:
     crypto = pos(
         [
             pool("Liquid BTC", inp.get("liquid_btc_usd")),
-            pool("SOL", sol.get("sol_usd")),
-            pool("On-chain USDC", inp.get("solana_usdc", sol.get("usdc"))),
             pool("HY LTV Buffer", inp.get("vault_usdc")),
             pool("USDC security deposit", inp.get("card_security_deposit_usdc")),
         ]
@@ -211,8 +211,6 @@ class TestCashAllocationPiesMarkup(unittest.TestCase):
             "RH Checking",
             "Idle spot USDC",
             "Liquid BTC",
-            "SOL",
-            "On-chain USDC",
                     "HY LTV Buffer",
             "USDC security deposit",
         ):
@@ -255,11 +253,9 @@ class TestCashAllocationMeceOracle(unittest.TestCase):
             "liquid_btc_usd": 820.0,
             "vault_usdc": 100.0,
             "card_security_deposit_usdc": 500.0,
-            "solana_usdc": 0.0,
             "working_usdc": 206.0,
             "bank_cash": 721.14,
             "bill_pay_cash": 40.0,
-            "solana_book_usd": 14.20,
             "card_available_credit": 1.25,
             "card_balance": 498.75,
             "x_money_cash": 681.14,
@@ -274,7 +270,7 @@ class TestCashAllocationMeceOracle(unittest.TestCase):
                 {"account_name": "Utilities – 4867", "cash": 130.35},
             ],
         }
-        pools = cash_allocation_pools(inp, xm, {"cash": 40.0}, {"sol_usd": 1.12})
+        pools = cash_allocation_pools(inp, xm, {"cash": 40.0})
         labels = [p["symbol"] for p in pools["allPools"]]
         self.assertNotIn("X Money · Main", labels)
         self.assertIn("X Money · Auto Fleet", labels)
@@ -289,7 +285,7 @@ class TestCashAllocationMeceOracle(unittest.TestCase):
         self.assertAlmostEqual(
             cash_total, 40.0 + 106.0 + 1375.61 + 483.78 + 130.35
         )
-        self.assertAlmostEqual(crypto_total, 820.0 + 1.12 + 100.0 + 500.0)
+        self.assertAlmostEqual(crypto_total, 820.0 + 100.0 + 500.0)
         # Derived / capacity metrics are not in the pie total.
         self.assertNotAlmostEqual(all_total, inp["working_usdc"])
         self.assertGreater(all_total, inp["bank_cash"])
@@ -303,7 +299,6 @@ class TestCashAllocationMeceOracle(unittest.TestCase):
                 "spaces": [{"account_name": "Auto Fleet – 0895", "cash": 5}],
             },
             {},
-            {},
         )
         labels = {p["symbol"]: p["market_value"] for p in pools["cashPools"]}
         self.assertAlmostEqual(labels["X Money · Main"], 25.5)
@@ -314,7 +309,6 @@ class TestCashAllocationMeceOracle(unittest.TestCase):
         pools = cash_allocation_pools(
             {"x_money_cash": 12.0},
             {"cash": 12.0, "spaces": []},
-            {},
             {},
         )
         self.assertEqual([p["symbol"] for p in pools["cashPools"]], ["X Money"])

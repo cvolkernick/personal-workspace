@@ -239,5 +239,32 @@ class TestFccStaticLockdownHttp(unittest.TestCase):
             self.assertNotIn(b"Directory listing", body)
 
 
+class TestFccHasNoSolana(unittest.TestCase):
+    """FCC Solana overlay/integration removed (Chris 2026-12-12)."""
+
+    def test_ui_and_server_have_no_solana(self) -> None:
+        import re
+
+        pat = re.compile(r"solana|solscan|\bSOL\b|sol_usd|solSnap", re.IGNORECASE)
+        for name in (
+            "server.py",
+            "index.html",
+            "watchlist.html",
+            "capital-flows.html",
+            "cash-streams.html",
+            "runway.html",
+            "interest-spectrum.html",
+            "bias-spectrum.html",
+            "position.html",
+            "nav-fleet.js",
+            "nav-horizon.js",
+            "pwa.js",
+            "sw.js",
+        ):
+            text = (FCC / name).read_text(encoding="utf-8")
+            self.assertIsNone(pat.search(text), name)
+        self.assertFalse((ROOT / "treasury" / "solana_sync.py").exists())
+
+
 if __name__ == "__main__":
     unittest.main()
