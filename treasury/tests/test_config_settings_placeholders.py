@@ -32,6 +32,7 @@ PLACEHOLDERS = (
 )
 
 
+@unittest.skipUnless(CONFIG.is_file(), "treasury/config.json is untracked local runtime state (FE-100)")
 class TestConfigSettingsPlaceholders(unittest.TestCase):
     def setUp(self) -> None:
         self.cfg = json.loads(CONFIG.read_text(encoding="utf-8"))

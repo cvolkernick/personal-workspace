@@ -57,6 +57,12 @@ auto-fleet/data/runtime/
 /financial-command/treasury_latest.json
 /treasury/snapshots/treasury_latest.json
 
+# FE-100: live treasury config and runtime snapshots are Pi/Mac local state
+# (balances, account ids). Never track them. Keep the files on disk; the Pi
+# workspace-sync durable tar preserves them across hard resets.
+/treasury/config.json
+/treasury/snapshots/
+
 # #1093 order-gate intents handed from the fund-manager LLM run to the gate (transient)
 treasury/snapshots/fund_manager_intents.json
 treasury/snapshots/fund_manager_intents.consumed.json
