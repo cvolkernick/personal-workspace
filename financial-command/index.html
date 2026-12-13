@@ -2673,8 +2673,8 @@
     <a href="interest-spectrum.html">Interest Spectrum</a> ·
     <a href="bias-spectrum.html">Bias Spectrum</a> ·
     <a href="/fleet/" id="link-fleet-footer" data-nav-fleet>Fleet</a> ·
-    <a href="../investment/treasury-action-items.md">action items</a> ·
-    <a href="../research/coinbase-automation-feasibility.md">API feasibility</a>
+    <a href="https://github.com/cvolkernick/personal-workspace/blob/work/treasury/investment/treasury-action-items.md" target="_blank" rel="noopener">action items</a> ·
+    <a href="https://github.com/cvolkernick/personal-workspace/blob/work/treasury/research/coinbase-automation-feasibility.md" target="_blank" rel="noopener">API feasibility</a>
   </footer>
 
   <script>
@@ -6081,11 +6081,8 @@
           const res = await fetch("/api/treasury?ts=" + Date.now());
           if (res.ok) data = await res.json();
         } catch (_) {}
-        if (!data || !data.evaluation) {
-          const res = await fetch("treasury_latest.json?ts=" + Date.now());
-          if (!res.ok) throw new Error("HTTP " + res.status);
-          data = await res.json();
-        }
+        // Static lockdown: treasury_latest.json is never served as a file.
+        if (!data || !data.evaluation) throw new Error("/api/treasury unavailable");
         if (!data.evaluation || !data.snapshot) throw new Error("malformed treasury payload");
         if (!data.braiins) {
           try {
