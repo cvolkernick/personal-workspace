@@ -195,6 +195,43 @@ class TestAutoFleetStatic(unittest.TestCase):
         self.assertIn('id="link-auto-fleet-full"', html)
         self.assertIn('id="link-auto-fleet-footer"', html)
 
+    def test_index_inline_auto_fleet_tab(self) -> None:
+        html = (FCC / "index.html").read_text(encoding="utf-8")
+        bar = html.split('id="mobile-tabbar"', 1)[1].split("</nav>", 1)[0]
+        self.assertIn('data-m-tab="auto-fleet"', bar)
+        self.assertIn(">Auto Fleet</span>", bar)
+        self.assertLess(bar.find('data-m-tab="coach"'), bar.find('data-m-tab="auto-fleet"'))
+        self.assertLess(bar.find('data-m-tab="auto-fleet"'), bar.find('data-m-tab="more"'))
+        self.assertIn('id="nav-money"', bar)
+        self.assertNotIn('data-m-tab="money"', bar)
+        self.assertIn('id="auto-fleet-panel"', html)
+        self.assertIn('data-m-panel="auto-fleet"', html)
+        self.assertIn('body.m-shell[data-m-active="auto-fleet"]', html)
+        self.assertIn('fetch("/api/auto-fleet"', html)
+        tabs = re.search(r"const FCC_TABS = (\[.*?\]);", html)
+        self.assertIsNotNone(tabs)
+        assert tabs is not None
+        self.assertIn('"auto-fleet"', tabs.group(1))
+        self.assertNotIn("money", tabs.group(1))
+        for key in (
+            "managementFees",
+            "managerPay",
+            "retainedExtras",
+            "renterReimbursements",
+            "manualRevenueCents",
+            "grossRevenueCents",
+            "operatingExpensesCents",
+            "netProfitCents",
+        ):
+            self.assertIn(key, html)
+        panel = html.split('id="auto-fleet-panel"', 1)[1].split("</section>", 1)[0]
+        for banned in ("ownerBalance", "balanceCents", "treasury/snapshots", "bearer"):
+            self.assertNotIn(banned, panel)
+        self.assertIn("Current Month", panel)
+        self.assertIn('data-af-view="ytd"', panel)
+        self.assertIn('data-af-view="all"', panel)
+        self.assertIn('href="auto-fleet.html"', panel)
+
     def test_page_contract(self) -> None:
         html = (FCC / "auto-fleet.html").read_text(encoding="utf-8")
         self.assertIn('fetch("/api/auto-fleet"', html)

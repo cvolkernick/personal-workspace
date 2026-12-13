@@ -436,7 +436,10 @@ class TestFccNavMoney(unittest.TestCase):
         self.assertGreater(bar_at, 0)
         bar = html[bar_at:].split("</nav>", 1)[0]
         labels = re.findall(r'class="tab-lbl">(.*?)</span>', bar)
-        self.assertEqual(labels, ["Glance", "Cash", "Bitcoin", "Coach", "More", "Money"])
+        self.assertEqual(
+            labels,
+            ["Glance", "Cash", "Bitcoin", "Coach", "Auto Fleet", "More", "Money"],
+        )
 
         money = _by_id(_parse_anchors(bar), "nav-money")
         self.assertEqual(money["text"], "¤ Money")
