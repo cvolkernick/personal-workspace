@@ -2660,7 +2660,7 @@
           <div id="fund-manager-metrics" style="margin-top:0.45rem"></div>
         </div>
         <div>
-          <div class="hint">Agentic holdings</div>
+          <div class="hint">Agentic holdings<span class="hint" id="fm-rh-asof"></span></div>
           <div id="fm-holdings"></div>
         </div>
       </div>
@@ -3106,6 +3106,22 @@
         el.hidden = true;
         el.textContent = "";
       }
+    }
+    function rhAsOfLabel(iso) {
+      if (!iso) return "";
+      const d = new Date(iso);
+      if (!Number.isFinite(d.getTime())) return "";
+      const hh = String(d.getHours()).padStart(2, "0");
+      const mm = String(d.getMinutes()).padStart(2, "0");
+      const clock = hh + ":" + mm;
+      const now = new Date();
+      const sameDay =
+        d.getFullYear() === now.getFullYear() &&
+        d.getMonth() === now.getMonth() &&
+        d.getDate() === now.getDate();
+      if (sameDay) return "RH as of " + clock;
+      const date = d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+      return "RH as of " + date + " " + clock;
     }
     function ageLabel(iso) {
       if (!iso) return null;
@@ -4988,6 +5004,12 @@
         : `<p class="hint">No allocation yet</p>`;
 
       // Holdings from agentic positions (analysis or snapshot)
+      const rhAsOfEl = document.getElementById("fm-rh-asof");
+      if (rhAsOfEl) {
+        const rhAsOfIso = (rhSnap && rhSnap.as_of) || (fma && fma.as_of) || "";
+        const rhAsOfText = rhAsOfLabel(rhAsOfIso);
+        rhAsOfEl.textContent = rhAsOfText ? " · " + rhAsOfText : "";
+      }
       const apos =
         (fma.positions && fma.positions.length
           ? fma.positions
@@ -6412,6 +6434,21 @@
       if (document.hidden) return;
       loadTreasury();
     }, 5 * 60 * 1000);
+    // PWA / phone resume: re-read treasury JSON when the page is shown again.
+    // Throttled so visibilitychange + bfcache pageshow do not double-fetch.
+    let treasuryResumeAt = 0;
+    function loadTreasuryOnResume() {
+      const now = Date.now();
+      if (now - treasuryResumeAt < 15000) return;
+      treasuryResumeAt = now;
+      loadTreasury();
+    }
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") loadTreasuryOnResume();
+    });
+    window.addEventListener("pageshow", (event) => {
+      if (event.persisted) loadTreasuryOnResume();
+    });
     document.getElementById("btn-copy-brief").addEventListener("click", async () => {
       try {
         await navigator.clipboard.writeText(document.getElementById("agent-brief").textContent);

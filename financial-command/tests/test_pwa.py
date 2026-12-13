@@ -131,8 +131,8 @@ class TestFccPwaFiles(unittest.TestCase):
         precache = src.split("const PRECACHE = [", 1)[1].split("];", 1)[0]
         self.assertNotIn(".json", precache)
         self.assertNotIn("/api/", precache)
-        self.assertIn('const CACHE = CACHE_PREFIX + "v9";', src)
-        self.assertNotIn('CACHE_PREFIX + "v8"', src)
+        self.assertIn('const CACHE = CACHE_PREFIX + "v10";', src)
+        self.assertNotIn('CACHE_PREFIX + "v9"', src)
         self.assertIn('"/auto-fleet.html"', precache)
 
     def test_sw_activate_only_prunes_fcc_shell_caches(self) -> None:
