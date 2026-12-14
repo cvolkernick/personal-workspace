@@ -93,11 +93,11 @@ class ClubPassJs(unittest.TestCase):
 class ClubPassCacheAndHobby(unittest.TestCase):
     def test_cache_bumped(self):
         self.assertNotIn("/app.js?v=hsa-834-1", SW)
-        self.assertIn("/app.js?v=sameday-guard-1", HTML)
-        self.assertIn("/app.js?v=sameday-guard-1", SW)
+        self.assertIn("/app.js?v=bf-layering-1", HTML)
+        self.assertIn("/app.js?v=bf-layering-1", SW)
         self.assertIn("/styles.css?v=td-lean-palette-1", HTML)
         self.assertIn("/styles.css?v=td-lean-palette-1", SW)
-        self.assertIn('const CACHE = "fitdash-shell-v189"', SW)
+        self.assertIn('const CACHE = "fitdash-shell-v190"', SW)
         self.assertNotIn("/app.js?v=pf-applink-582-1", HTML)
         self.assertNotIn("/app.js?v=pf-applink-582-1", SW)
         self.assertNotIn("/app.js?v=log-date-771-1", HTML)

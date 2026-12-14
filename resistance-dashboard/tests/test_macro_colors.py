@@ -124,7 +124,7 @@ class MacroColorSwapTests(unittest.TestCase):
         weight = APP[APP.find('label: "Weight (lb)"') : APP.find('label: "Weight (lb)"') + 700]
         self.assertIn('borderColor: "#3d9cf0"', weight)
         body_fat = dataset("Body fat (%)")
-        self.assertIn('borderColor: "#f0b429"', body_fat)
+        self.assertIn('borderColor: "rgba(240,180,41,0.28)"', body_fat)
 
         sleep = APP[APP.find('label: "Sleep (h)"') : APP.find('label: "Sleep (h)"') + 900]
         self.assertIn('"rgba(240,180,41,0.45)"', sleep)
