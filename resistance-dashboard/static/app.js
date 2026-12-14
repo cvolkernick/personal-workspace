@@ -1935,28 +1935,28 @@
         yAxisID: "y1",
         borderColor: "#ffe08a",
         backgroundColor: "transparent",
-        borderWidth: 2.5,
+        borderWidth: 3,
         pointRadius: 0,
         pointHoverRadius: 3,
         tension: 0.15,
         fill: false,
         spanGaps: false,
-        order: 1,
+        order: -1,
       });
       weightDatasets.push({
         label: "Body fat (%)",
         data: rawPoints.map((p) => ({ x: p.date, y: p.percentage })),
         yAxisID: "y1",
-        borderColor: "#f0b429",
-        backgroundColor: "#f0b429",
-        pointBackgroundColor: "#f0b429",
-        pointBorderColor: "#1a1206",
-        pointBorderWidth: 1.5,
-        pointRadius: 4,
+        borderColor: "rgba(240,180,41,0.28)",
+        backgroundColor: "rgba(240,180,41,0.28)",
+        pointBackgroundColor: "rgba(240,180,41,0.28)",
+        pointBorderColor: "rgba(240,180,41,0)",
+        pointBorderWidth: 0,
+        pointRadius: 3,
         pointHoverRadius: 6,
         showLine: false,
         fill: false,
-        order: 0,
+        order: 3,
       });
     }
     // Include goal in Y domain so a far target still draws inside the plot
@@ -2004,6 +2004,34 @@
     }
     weightOpts.plugins = {
       ...weightOpts.plugins,
+      legend: {
+        ...(weightOpts.plugins && weightOpts.plugins.legend),
+        labels: {
+          ...((weightOpts.plugins && weightOpts.plugins.legend && weightOpts.plugins.legend.labels) || {}),
+          // Pin the legend to today's order (Goal, Body fat (%), Trend, Body fat 14-day avg, Weight (lb)).
+          sort(a, b, data) {
+            const rank = { "Body fat 14-day avg": 3, "Weight (lb)": 4 };
+            const r = (i) => {
+              const l = data.datasets[i].label || "";
+              if (l.indexOf("Goal") === 0) return 0;
+              if (l === "Body fat (%)") return 1;
+              if (l === "Trend") return 2;
+              return rank[l] ?? 5;
+            };
+            return r(a.datasetIndex) - r(b.datasetIndex) || a.datasetIndex - b.datasetIndex;
+          },
+          // Keep the Body fat (%) swatch solid gold even though the dots are translucent.
+          generateLabels(chart) {
+            return Chart.defaults.plugins.legend.labels.generateLabels(chart).map((it) => {
+              if ((chart.data.datasets[it.datasetIndex] || {}).label === "Body fat (%)") {
+                it.fillStyle = "#f0b429";
+                it.strokeStyle = "#f0b429";
+              }
+              return it;
+            });
+          },
+        },
+      },
       tooltip: {
         callbacks: {
           label(ctx) {
