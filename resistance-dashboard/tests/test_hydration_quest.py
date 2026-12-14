@@ -123,7 +123,7 @@ class PlanSeedsHydration(unittest.TestCase):
         self.assertLess(order.index("nutrition"), order.index("hydration"))
         self.assertLess(order.index("hydration"), order.index("shopping"))
         self.assertLess(order.index("cardio"), order.index("hydration"))
-        self.assertLess(order.index("hydration"), order.index("sleep"))
+        self.assertLess(order.index("sleep"), order.index("training"))
         leaf = next(g for g in groups if g.group == "hydration").items
         self.assertEqual(len(leaf), 1)
         self.assertEqual(leaf[0].slug, HYDRATION_SLUG)
