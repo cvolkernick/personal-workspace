@@ -159,8 +159,8 @@ GROUP_META = {
     "nutrition": {"title": "Nutrition", "order": 3, "emoji": "🍽"},
     "hydration": {"title": "Hydration", "order": 3.5, "emoji": "💧"},
     "shopping": {"title": "Shopping", "order": 4, "emoji": "🛒"},
-    "sleep": {"title": "Sleep & recovery", "order": 5, "emoji": "😴"},
-    "recovery": {"title": "Sleep & recovery", "order": 5, "emoji": "😴"},
+    "sleep": {"title": "Sleep & recovery", "order": 0, "emoji": "😴"},
+    "recovery": {"title": "Sleep & recovery", "order": 0, "emoji": "😴"},
     "other": {"title": "Other", "order": 9, "emoji": "✓"},
 }
 # FitDash-owned daily quests. Grocery/shopping never seeds GT (#554).
