@@ -140,7 +140,7 @@ for (const catalogPath of catalogs) {
   });
   assert(
     multi.map((ex) => ex.id).sort().join(",") ===
-      "ab-crunch-machine,back-extension,back-extension-45,cable-crunch,roman-chair-raise",
+      "ab-crunch-machine,back-extension,back-extension-45,roman-chair-raise",
     catalogPath + " unexpected multi-tag lifts: " + multi.map((ex) => ex.id).join(",")
   );
 

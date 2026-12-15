@@ -110,6 +110,8 @@ class AiLegsPostshape(unittest.TestCase):
             if abs_rows:
                 abs_days.append(letter)
                 self.assertEqual(len(abs_rows), 1)
+                self.assertEqual(abs_rows[0]["id"], "ab-crunch-machine")
+                self.assertNotEqual(abs_rows[0]["id"], "cable-crunch")
                 self.assertEqual(_sets(abs_rows[0]), 2)
             history.append(
                 Session(
@@ -194,7 +196,8 @@ class AbsCapTrim(unittest.TestCase):
         )
         by_id = {row["id"]: row for row in shaped}
         abs_ids = [eid for eid in by_id if eid in {"ab-crunch-machine", "cable-crunch", "roman-chair-raise"}]
-        self.assertEqual(len(abs_ids), 1, list(by_id))
+        self.assertEqual(abs_ids, ["ab-crunch-machine"], list(by_id))
+        self.assertNotIn("cable-crunch", by_id)
         self.assertEqual(_sets(by_id[abs_ids[0]]), 2)
         if "lateral-raises" in by_id:
             self.assertLess(_sets(by_id["lateral-raises"]), 10)

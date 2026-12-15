@@ -73,6 +73,11 @@ def apply_library_overlay(catalog: Optional[dict], overlay: Optional[dict]) -> d
         eid = str(ex.get("id") or "").strip()
         if not eid:
             continue
+        retired = ex.get("retired") is True or ex.get("selectable") is False
+        if retired:
+            ex["available"] = False
+            ex["selectable"] = False
+            continue
         if eid in enabled:
             ex["available"] = True
         elif eid in disabled:

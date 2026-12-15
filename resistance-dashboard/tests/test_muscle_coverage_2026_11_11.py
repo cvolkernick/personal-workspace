@@ -492,10 +492,8 @@ class ScoreboardTests(unittest.TestCase):
             "Seated Leg Curls" in names or "Lying Leg Curl" in names,
             names,
         )
-        self.assertTrue(
-            any(name in names for name in ("Ab Crunch Machine", "Cable Crunch", "Roman Chair Knee Raise")),
-            names,
-        )
+        self.assertIn("Ab Crunch Machine", names)
+        self.assertNotIn("Cable Crunch", names)
         self.assertLessEqual(_hard_sets(plan), 14)
         quads = _credit(plan, "quads")
         hamstrings = _credit(plan, "hamstrings")
@@ -522,10 +520,7 @@ class ScoreboardTests(unittest.TestCase):
         self.assertLess(without_curl, bands["hamstrings"]["min"])
         press = next(row for row in plan["exercises"] if row["name"] == "Hack Squat")
         self.assertEqual(press["movement"], "compound")
-        crunch = next(
-            row for row in plan["exercises"]
-            if row["name"] in ("Ab Crunch Machine", "Cable Crunch", "Roman Chair Knee Raise")
-        )
+        crunch = next(row for row in plan["exercises"] if row["name"] == "Ab Crunch Machine")
         self.assertEqual(crunch["movement"], "isolation")
 
     def test_pinned_back_extension_survives_a_full_legs_day(self):

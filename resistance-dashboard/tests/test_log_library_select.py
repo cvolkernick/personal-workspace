@@ -17,7 +17,10 @@ class LogLibrarySelect(unittest.TestCase):
         self.assertIn('<select class="ex-name" required aria-label="Exercise">', JS)
         self.assertNotIn('<input type="text" class="ex-name"', JS)
         self.assertIn("function libraryLogExercises", JS)
-        self.assertIn("if (!ex || !ex.available) continue", JS)
+        self.assertIn(
+            "if (!ex || !ex.available || ex.retired === true || ex.selectable === false) continue",
+            JS,
+        )
         self.assertIn("function fillExerciseNameSelect", JS)
         self.assertIn("function refreshExerciseNameSelects", JS)
         self.assertIn('#exercise-rows select.ex-name', JS)

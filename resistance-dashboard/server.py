@@ -700,6 +700,22 @@ def drain_payload_rebuilds(timeout: float = 2.0) -> None:
         time.sleep(0.01)
 
 
+def _refresh_dashboard_quests(data: dict) -> None:
+    """Point daily-quest leaves at the workout the dashboard is serving.
+
+    ``build_dashboard_data`` previews quests from the local planner. The
+    dashboard then overlays the saved or shown plan. Without this refresh
+    the quest can name a lift the session plan does not.
+    """
+    from rt_dashboard.daily_plan_tasks import plan_preview, quest_gt_sync_enabled
+
+    today_board = ((data.get("coach") or {}).get("today")) or {}
+    day = today_board.get("date") or ((data.get("meta") or {}).get("local_today"))
+    daily = plan_preview(today_board, day=str(day or "")[:10] or None)
+    daily["needs_sync"] = quest_gt_sync_enabled()
+    _apply_daily_tasks(data, daily)
+
+
 def _overlay_agent_workout(
     data, uid, *, headers=None, query="", read_only=False, pin=None
 ):
@@ -2979,6 +2995,13 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                     )
                 except Exception as e:  # noqa: BLE001
                     _log.warning("dashboard plan overlay failed: %s", e)
+                # Quests were previewed from the local planner before this
+                # overlay. Rebuild them from the plan Today is about to show
+                # so a rotation pick (Cable Crunch) cannot disagree with it.
+                try:
+                    _refresh_dashboard_quests(data)
+                except Exception as e:  # noqa: BLE001
+                    _log.warning("dashboard quest refresh failed: %s", e)
                 self._send_json(data)
             except Exception as e:
                 self._send_json({"error": str(e)}, status=500)
@@ -4471,6 +4494,10 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                         break
                 if not match:
                     raise ValueError("exercise not found")
+                if want and (
+                    match.get("retired") is True or match.get("selectable") is False
+                ):
+                    raise ValueError("exercise is retired and cannot be selected")
                 if want:
                     from rt_dashboard.workout_planner import (
                         movement_feasible,

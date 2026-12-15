@@ -312,7 +312,7 @@ def find_substitute(
     Same pattern is required. Then prefer the same equipment, a lift with
     history, the most recent log, and catalog priority.
     """
-    from .workout_planner import available_exercises, movement_feasible
+    from .workout_planner import available_exercises, exercise_is_retired, movement_feasible
 
     fam = _guess_family(row)
     if not fam:
@@ -330,9 +330,11 @@ def find_substitute(
     scored = []
     for ex in available_exercises(catalog):
         eid = str(ex.get("id"))
-        if eid in excl:
+        if eid in excl or exercise_is_retired(ex):
             continue
         full = by_id.get(eid, ex)
+        if exercise_is_retired(full):
+            continue
         if _family(full) != fam:
             continue
         if isinstance(equipment, dict) and not movement_feasible(ex, equipment):
@@ -555,6 +557,8 @@ def guard_plan(
     by_id = _index(cat)
     if not by_id:
         return plan
+    from .workout_planner import exercise_is_retired
+
     logged = logged_names_for_day(sessions, as_of)
     removed_tmpl = str(cfg.get("removed_note") or DEFAULT_REMOVED)
     out_rows: List[dict] = []
@@ -613,6 +617,35 @@ def guard_plan(
             substituted.append({"from": name, "to": sub["name"]})
             cid = sub["id"]
         cat_ex = by_id[cid]
+        if exercise_is_retired(cat_ex):
+            succ_id = str(cat_ex.get("replaced_by") or "").strip()
+            succ = by_id.get(succ_id)
+            incoming_ids = {
+                str(item.get("id") or "")
+                for item in exercises
+                if isinstance(item, dict)
+            }
+            if (
+                not succ
+                or exercise_is_retired(succ)
+                or succ_id in used
+                or succ_id in incoming_ids
+            ):
+                note = removed_tmpl.format(name=name or cat_ex.get("name") or "?")
+                removed.append({"name": name, "note": note})
+                continue
+            substituted.append({"from": name or cat_ex.get("name"), "to": succ.get("name")})
+            row = dict(row)
+            row["id"] = succ["id"]
+            row["name"] = succ["name"]
+            row["primary_muscles"] = list(succ.get("primary_muscles") or [])
+            row["secondary_muscles"] = list(succ.get("secondary_muscles") or [])
+            row["movement"] = succ.get("movement")
+            row["substituted"] = True
+            row["original_name"] = name
+            row["replaced_retired"] = cat_ex.get("id")
+            cid = succ["id"]
+            cat_ex = succ
         row["catalog_id"] = cid
         if not row.get("id"):
             row["id"] = cid

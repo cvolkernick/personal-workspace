@@ -173,11 +173,12 @@ class LegsDayCoverage(unittest.TestCase):
         self.assertEqual([item[1] for item in abs_days], ["push", "legs"])
         for _day, _letter, rows in abs_days:
             self.assertEqual(len(rows), 1)
-            self.assertIn(rows[0]["name"], ABS_NAMES)
+            self.assertEqual(rows[0]["name"], "Ab Crunch Machine")
+            self.assertNotEqual(rows[0]["name"], "Cable Crunch")
             self.assertEqual(int(rows[0]["prescription"]["sets"]), 2)
-        self.assertNotEqual(abs_days[0][2][0]["name"], abs_days[1][2][0]["name"])
+        self.assertEqual(abs_days[0][2][0]["name"], abs_days[1][2][0]["name"])
 
-    def test_abs_falls_back_to_cable_then_roman_chair(self):
+    def test_abs_falls_back_to_roman_chair_not_cable_crunch(self):
         def with_unavailable(*ids):
             catalog = copy.deepcopy(self.catalog)
             for row in catalog["exercises"]:
@@ -185,28 +186,36 @@ class LegsDayCoverage(unittest.TestCase):
                     row["available"] = False
             return catalog
 
-        cable = self._legs(with_unavailable("ab-crunch-machine"))
-        cable_abs = [row for row in cable["exercises"] if row["name"] in ABS_NAMES]
-        self.assertEqual(len(cable_abs), 1)
-        self.assertIn(cable_abs[0]["name"], {"Cable Crunch", "Roman Chair Knee Raise"})
-        self.assertNotIn("Ab Crunch Machine", [row["name"] for row in cable["exercises"]])
-        self.assertEqual(int(cable_abs[0]["prescription"]["sets"]), 2)
+        chair = self._legs(with_unavailable("ab-crunch-machine"))
+        chair_abs = [row for row in chair["exercises"] if row["name"] in ABS_NAMES]
+        self.assertEqual(len(chair_abs), 1)
+        self.assertEqual(chair_abs[0]["name"], "Roman Chair Knee Raise")
+        self.assertNotIn("Ab Crunch Machine", [row["name"] for row in chair["exercises"]])
+        self.assertNotIn("Cable Crunch", [row["name"] for row in chair["exercises"]])
+        self.assertEqual(int(chair_abs[0]["prescription"]["sets"]), 2)
 
-        chair = self._legs(with_unavailable("ab-crunch-machine", "cable-crunch"))
-        names = [row["name"] for row in chair["exercises"]]
+        still_chair = self._legs(with_unavailable("ab-crunch-machine", "cable-crunch"))
+        names = [row["name"] for row in still_chair["exercises"]]
         self.assertIn("Roman Chair Knee Raise", names)
         self.assertNotIn("Ab Crunch Machine", names)
         self.assertNotIn("Cable Crunch", names)
-        roman = next(row for row in chair["exercises"] if row["name"] == "Roman Chair Knee Raise")
+        roman = next(row for row in still_chair["exercises"] if row["name"] == "Roman Chair Knee Raise")
         self.assertEqual(int(roman["prescription"]["sets"]), 2)
 
     def test_new_rows_have_no_starting_load_and_lock_10_15(self):
         by_id = {row["id"]: row for row in self.catalog["exercises"]}
+        cable = by_id["cable-crunch"]
+        self.assertTrue(cable["retired"])
+        self.assertFalse(cable["selectable"])
+        self.assertFalse(cable["available"])
+        self.assertEqual(cable["replaced_by"], "ab-crunch-machine")
         for eid in NEW_IDS:
             row = by_id[eid]
             self.assertIs(row["starting_load"], False, eid)
             self.assertEqual(row["rep_range"], [10, 15], eid)
             self.assertEqual(row["movement"], "isolation", eid)
+            if eid == "cable-crunch":
+                continue
             self.assertTrue(row["available"], eid)
             self.assertEqual(progression_band(row), (10, 15), eid)
             guarded = guard_plan(
@@ -239,7 +248,8 @@ class LegsDayCoverage(unittest.TestCase):
         self.assertEqual(by_id["back-extension-45"]["equipment_any"], ["dumbbells", "barbell"])
         self.assertEqual(by_id["back-extension-45"]["load_step_lbs"], 5)
         plan = self._legs()
-        for name in ("Leg Extension Machine", "Ab Crunch Machine", "Cable Crunch", "Roman Chair Knee Raise"):
+        self.assertNotIn("Cable Crunch", [item["name"] for item in plan["exercises"]])
+        for name in ("Leg Extension Machine", "Ab Crunch Machine", "Roman Chair Knee Raise"):
             matches = [item for item in plan["exercises"] if item["name"] == name]
             for row in matches:
                 self.assertIsNone(row["prescription"]["weight_lbs"], name)

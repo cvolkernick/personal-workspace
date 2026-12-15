@@ -336,8 +336,8 @@ class AccessoryRotation(unittest.TestCase):
         # Pull has no abs exercise in the catalog, so the two weekly
         # slots land on the first push and the first legs day.
         self.assertEqual(letters, ["push", "legs"])
-        self.assertEqual(abs_seen[0][1], "ab-crunch-machine")
-        self.assertNotEqual(abs_seen[0][1], abs_seen[1][1])
+        self.assertEqual([eid for _letter, eid in abs_seen], ["ab-crunch-machine", "ab-crunch-machine"])
+        self.assertNotIn("cable-crunch", [eid for _letter, eid in abs_seen])
 
     def _total(self, plan):
         return sum(_sets(row) for row in plan["exercises"])
@@ -430,7 +430,6 @@ class AccessoryRotation(unittest.TestCase):
                 ("2026-11-19", "push"),
             ],
         ]
-        alternates = []
         for week in weeks:
             abs_names = []
             for day, letter in week:
@@ -460,13 +459,8 @@ class AccessoryRotation(unittest.TestCase):
                         ],
                     )
                 )
-            self.assertEqual(len(abs_names), 2, abs_names)
-            self.assertIn("Ab Crunch Machine", abs_names)
-            other = [name for name in abs_names if name != "Ab Crunch Machine"]
-            self.assertEqual(len(other), 1, abs_names)
-            self.assertIn(other[0], {"Cable Crunch", "Roman Chair Knee Raise"})
-            alternates.append(other[0])
-        self.assertEqual(len(set(alternates)), 2, alternates)
+            self.assertEqual(abs_names, ["Ab Crunch Machine", "Ab Crunch Machine"], abs_names)
+            self.assertNotIn("Cable Crunch", abs_names)
 
     def test_accessory_caps_at_three_and_only_the_main_compound_at_four(self):
         from rt_dashboard.workout_planner import (
@@ -643,7 +637,6 @@ class AccessoryRotation(unittest.TestCase):
                 ("2026-11-21", "legs"),
             ],
         }
-        alternates = []
         for monday, days in weeks.items():
             abs_days = []
             for day, letter in days:
@@ -683,13 +676,8 @@ class AccessoryRotation(unittest.TestCase):
                         ],
                     )
                 )
-            self.assertEqual(len(abs_days), 2, (monday, abs_days))
-            self.assertEqual(abs_days.count("Ab Crunch Machine"), 1, abs_days)
-            other = [name for name in abs_days if name != "Ab Crunch Machine"]
-            self.assertEqual(other, [other[0]])
-            self.assertIn(other[0], {"Cable Crunch", "Roman Chair Knee Raise"})
-            alternates.append(other[0])
-        self.assertEqual(len(set(alternates)), 2, alternates)
+            self.assertEqual(abs_days, ["Ab Crunch Machine", "Ab Crunch Machine"], (monday, abs_days))
+            self.assertNotIn("Cable Crunch", abs_days)
 
     def test_abs_cap_is_two_dates_not_one_per_letter(self):
         history = [
@@ -728,8 +716,7 @@ class AccessoryRotation(unittest.TestCase):
                 )
             )
         self.assertEqual([letter for letter, _name in hosted], ["push", "push"])
-        self.assertEqual(hosted[0][1], "Ab Crunch Machine")
-        self.assertIn(hosted[1][1], {"Cable Crunch", "Roman Chair Knee Raise"})
+        self.assertEqual([name for _letter, name in hosted], ["Ab Crunch Machine", "Ab Crunch Machine"])
 
     def test_no_exercise_is_programmed_for_one_set(self):
         plan = generate_workout_plan(

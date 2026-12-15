@@ -1977,11 +1977,14 @@
       "available": true,
       "starting_load": false,
       "rep_band_locked": true,
-      "notes": "Primary abs pick. Selectorized crunch. Double progression 10-15. No starting load until the first log. Backups are Cable Crunch and Roman Chair Knee Raise."
+      "notes": "The only programmed abs exercise. Planet Fitness selectorized crunch. Double progression 10-15. No starting load until the first log. Cable Crunch is retired and is not a backup."
     },
     {
       "id": "cable-crunch",
       "name": "Cable Crunch",
+      "aliases": [
+        "Cable Crunches"
+      ],
       "session_types": [
         "legs",
         "push"
@@ -2006,10 +2009,13 @@
         15
       ],
       "priority": 5,
-      "available": true,
+      "available": false,
+      "retired": true,
+      "selectable": false,
+      "replaced_by": "ab-crunch-machine",
       "starting_load": false,
       "rep_band_locked": true,
-      "notes": "Abs backup when the crunch machine is unavailable. Kneeling cable crunch. Double progression 10-15. No starting load until the first log."
+      "notes": "Retired. Not selectable for plans, daily quests, swaps, or substitutions. History logs still resolve here and credit abs. New work uses Ab Crunch Machine."
     },
     {
       "id": "back-extension-45",
