@@ -91,6 +91,21 @@ def _rate(week: dict) -> Optional[float]:
         return None
 
 
+def _negate_rates(weeks: Sequence[Any]) -> List[Any]:
+    """Copy weeks with ``rate_pct`` flipped. Gain mode compares -loss."""
+    out: List[Any] = []
+    for raw in weeks or []:
+        if not isinstance(raw, dict):
+            out.append(raw)
+            continue
+        row = dict(raw)
+        rate = _rate(row)
+        if rate is not None:
+            row["rate_pct"] = -rate
+        out.append(row)
+    return out
+
+
 def _two(weeks: Sequence[Any]) -> List[dict]:
     return _counted(weeks)[-2:]
 
@@ -246,6 +261,7 @@ def kcal_indicator_for(
     phase: Optional[dict] = None,
     booking_date: Any = None,
     labs: Any = None,
+    live_phase: Any = None,
 ) -> dict:
     tol = kcal_tolerance(rules)
     kcal_on = track_active(kcal_track(rules))
@@ -261,10 +277,19 @@ def kcal_indicator_for(
     elif phase and phase.get("phase_id"):
         source = f"calendar {phase['phase_id']}"
     else:
-        source = "cut"
+        from .phase_barometer import coach_rate_mode
+
+        live = live_phase if live_phase not in (None, "") else (phase or {}).get("phase") or "cut"
+        source = coach_rate_mode(live, rules)["kcal_label"]
     low = int(mean) - tol
     high = int(mean) + tol
     label = "cut" if source == "cut" else source
+    if source == "cut":
+        shown = "cut"
+    elif phase and phase.get("phase") and phase.get("phase_id"):
+        shown = str(phase.get("phase") or "")
+    else:
+        shown = label
     return {
         "target": int(mean),
         "daily_target": int(phase["kcal"]) if phase and phase.get("kcal") is not None else int(live_kcal),
@@ -273,7 +298,7 @@ def kcal_indicator_for(
         "high": high,
         "weekly_mean": int(mean),
         "source": source,
-        "phase_label": "cut" if source == "cut" else str((phase or {}).get("phase") or ""),
+        "phase_label": shown,
         "text": (
             f"Target {int(mean):,} ± {tol} ({low:,}–{high:,}) · {label}"
         ),
@@ -281,10 +306,10 @@ def kcal_indicator_for(
 
 
 def _live_band(state: dict, rules: dict) -> tuple:
-    phase = str(state.get("phase") or "cut")
-    if phase in ("maintain", "maintenance", "recomp"):
-        return maintenance_band(rules)
-    return cut_band(rules)
+    """Scale-tile band for the live phase. Cut is a loss band; bulk is a gain band."""
+    from .phase_barometer import coach_rate_mode
+
+    return coach_rate_mode(state.get("phase") or "cut", rules)["band"]
 
 
 def decide(
@@ -339,20 +364,41 @@ def decide(
     scheduled = steps_info.get("step_target")
     past_end = bool(steps_info.get("past_end"))
 
+    from .phase_barometer import coach_rate_mode
+
+    mode = coach_rate_mode(incoming.get("phase") or "cut", rules)
     if active:
         kcal = int(phase["kcal"]) if phase.get("kcal") is not None else live_kcal
         base_steps = int(phase["step_target"]) if phase.get("step_target") is not None else live_steps
         band = tuple(phase["rate_band"]) if phase.get("rate_band") else _live_band(incoming, rules)
-        target_band = tuple(phase["rate_target"]) if phase.get("rate_target") else cut_target_band(rules)
+        if phase.get("rate_target"):
+            target_band = tuple(phase["rate_target"])
+        elif mode["direction"] == "loss":
+            target_band = cut_target_band(rules)
+        else:
+            target_band = mode["band"]
         floor = _floor_kcal(incoming, rules, phase.get("floor"))
         auto_steps = False
+        if phase.get("rate_band"):
+            # A calendar row names its own band, in the loss-percent units
+            # the calendar has always used. Do not flip those weeks.
+            direction = "loss"
+            rate_word = "loss" if float(band[0]) >= 0 and float(band[1]) > 0 else "change"
+            metric_weeks = weeks
+        else:
+            direction = mode["direction"]
+            rate_word = mode["rate_word"]
+            metric_weeks = _negate_rates(weeks) if direction == "gain" else weeks
     else:
         kcal = live_kcal
         base_steps = live_steps
-        band = _live_band(incoming, rules)
-        target_band = cut_target_band(rules) if str(incoming.get("phase") or "cut") == "cut" else band
+        band = mode["band"]
+        target_band = cut_target_band(rules) if mode["direction"] == "loss" else mode["band"]
         floor = _floor_kcal(incoming, rules, None)
         auto_steps = True
+        direction = mode["direction"]
+        rate_word = mode["rate_word"]
+        metric_weeks = _negate_rates(weeks) if direction == "gain" else weeks
     if steps_applied and scheduled is not None:
         base_steps = int(scheduled)
         if base_steps != live_steps and not _has_event(events, day_s, "calendar"):
@@ -379,10 +425,13 @@ def decide(
         auto_steps = True
 
     lo, hi = float(band[0]), float(band[1])
-    this_week, two_week = _week_rates(weeks)
+    # Stored rates stay loss-positive so the phase-check chip can say
+    # "losing" vs "gaining" from the sign. Comparisons use the phase metric.
+    stored_this, stored_two = _week_rates(weeks)
+    this_week, two_week = _week_rates(metric_weeks)
     position = _position(this_week, lo, hi)
     trip = strength_trip_pct(rules)
-    latest = _counted(weeks)[-1] if _counted(weeks) else {}
+    latest = _counted(metric_weeks)[-1] if _counted(metric_weeks) else {}
     strength_yellow = fast_yellow(
         _rate(latest) if latest else None,
         hi,
@@ -411,16 +460,24 @@ def decide(
         (this_week is not None and this_week > hi)
         or (two_week is not None and two_week > hi)
     )
+    if direction == "gain":
+        fast_note = f"gaining faster than {_fmt_pct(hi)}%/wk, flagged to coach"
+    else:
+        fast_note = FAST_LOSS_NOTE
     if mini_cut and active and phase and phase.get("flags", {}).get("mini_cut_allowed") is False:
         action = "mini_cut_blocked"
         detail = "Mini-cut blocked while the phase calendar is on."
     elif fast_loss or strength_yellow or strength_trip:
-        # Fast loss is a flag only. It does not change kcal advice.
+        # Past the fast edge is a flag only. It does not change kcal advice.
         if fast_loss or (this_week is not None and this_week > hi):
-            labels.append(FAST_LOSS_NOTE)
-            notes.append(FAST_LOSS_NOTE)
-        detail = FAST_LOSS_NOTE if fast_loss else ""
-    elif lo > 0 and _too_slow(weeks, lo):
+            labels.append(fast_note)
+            notes.append(fast_note)
+        detail = fast_note if fast_loss else ""
+    elif direction == "gain" and lo > 0 and _too_slow(metric_weeks, lo):
+        # A slow (or negative) gain is not a cut. Do not drop kcal or add steps.
+        action = "flag_to_grok"
+        detail = "Below the gain band: flag to Grok. No change."
+    elif lo > 0 and _too_slow(metric_weeks, lo):
         slow_lo = lo
         if p1_hold:
             if _near_zero(weeks):
@@ -494,7 +551,7 @@ def decide(
         )
 
     pill = _pill(incoming, phase)
-    chip = _chip(band, this_week, two_week, position, phase)
+    chip = _chip(band, this_week, two_week, position, rate_word)
     indicator = kcal_indicator_for(
         day_s,
         live_kcal if not active else int(phase["kcal"]) if phase and phase.get("kcal") is not None else live_kcal,
@@ -502,6 +559,7 @@ def decide(
         phase=phase,
         booking_date=booking_date,
         labs=labs,
+        live_phase=incoming.get("phase") or "cut",
     )
     # Indicator uses the weekly mean of the targets in effect, not a
     # one-day bump from a too-fast recommendation.
@@ -515,8 +573,9 @@ def decide(
         "rate": {
             "band_pct": [lo, hi],
             "target_pct": [float(target_band[0]), float(target_band[1])],
-            "this_week": None if this_week is None else round(this_week, 3),
-            "two_week": None if two_week is None else round(two_week, 3),
+            "direction": direction,
+            "this_week": None if stored_this is None else round(stored_this, 3),
+            "two_week": None if stored_two is None else round(stored_two, 3),
             "position": position,
         },
         "rate_chip": chip,
@@ -610,14 +669,22 @@ def _pill(state: dict, phase: Optional[dict]) -> str:
         return (
             f"{phase['phase_id']} {name} · {_md(phase.get('start'))}–{_md(phase.get('end'))} (calendar)"
         )
-    raw = str(state.get("phase") or "cut")
-    label = "Cut" if raw == "cut" else "Maintenance" if raw in ("maintain", "maintenance") else raw.replace("_", " ").title()
-    return f"{label} (live)"
+    from .phase_barometer import phase_label
+
+    return f"{phase_label(state.get('phase') or 'cut')} (live)"
 
 
-def _chip(band: tuple, this_week: Optional[float], two_week: Optional[float], position: str, phase: Optional[dict]) -> str:
+def _chip(
+    band: tuple,
+    this_week: Optional[float],
+    two_week: Optional[float],
+    position: str,
+    rate_word: str = "loss",
+) -> str:
     lo, hi = float(band[0]), float(band[1])
-    kind = "loss" if hi > 0 and lo >= 0 else "change"
+    kind = rate_word if rate_word in ("loss", "gain", "change") else (
+        "loss" if hi > 0 and lo >= 0 else "change"
+    )
     this_s = f"{this_week:.2f}" if this_week is not None else "—"
     two_s = f"{two_week:.2f}" if two_week is not None else "—"
     return (
@@ -674,13 +741,17 @@ def coach_card_for_payload(payload: Optional[dict], *, as_of: Any = None) -> dic
         kcal_i = int(round(float(kcal))) if kcal not in (None, "") else None
     except (TypeError, ValueError):
         kcal_i = None
-    phase = str(applied.get("phase") or targets.get("phase") or "cut")
+    from .guardrails import resolve_phase
+
+    # Same phase the guardrail scale tile uses (barometer, then nutrition
+    # targets, else cut). Do not read a second copy off the applied macros.
+    phase = resolve_phase(data)
     rules = load_rules()
     cfg = steps_cfg(rules)
     state = {
         "kcal_target": kcal_i if kcal_i is not None else 2000,
         "step_target": cfg["default_target"],
-        "phase": "cut" if phase == "cut" else phase,
+        "phase": phase,
         "step_events": [],
     }
     if kcal_i is None:
@@ -791,11 +862,16 @@ def apply_weekly(
     recommendation never names a kcal or macro change.
     """
     from . import coach_weekly as cw
+    from .phase_barometer import coach_rate_mode
 
-    band = (card.get("rate") or {}).get("band_pct") or list(cut_band(rules))
+    rate = card.get("rate") if isinstance(card.get("rate"), dict) else {}
+    mode = coach_rate_mode(card.get("phase") or "cut", rules)
+    band = rate.get("band_pct") or list(mode["band"])
+    direction = rate.get("direction") or mode["direction"]
     step = today_targets(card).get("step_target") or steps_cfg(rules)["default_target"]
     weekly = cw.weekly_section(
-        weeks, as_of=card.get("as_of") or "", band=band, step_target=int(step), rules=rules, store=store
+        weeks, as_of=card.get("as_of") or "", band=band, step_target=int(step),
+        rules=rules, store=store, direction=direction,
     )
     card["weekly"] = weekly
     kcal_on = track_active(kcal_track(rules))
