@@ -34,6 +34,8 @@ NINE_K = 9000  # calendar step target from 2026-11-03; never suggest pulling thi
 MANUAL_TAGS = ("travel", "illness")
 BUILDING_TEXT = "Weekly data building"
 FAST_TEXT = "Losing faster than the band: flag to Grok. No change."
+GAIN_FAST_TEXT = "Gaining faster than the band: flag to Grok. No change."
+GAIN_SLOW_TEXT = "Below the gain band: flag to Grok. No change."
 
 STORE_DEFAULT: Dict[str, Any] = {
     "schema_version": 1,
@@ -146,7 +148,11 @@ def daily_bodyweight(health: Any) -> Dict[str, Dict[str, Any]]:
         lbs = _f(raw.get("weight_lbs") if raw.get("weight_lbs") is not None else raw.get("lbs"))
         if len(day) != 10 or lbs is None or lbs <= 0 or day in out:
             continue
-        out[day] = {"date": day, "weight_lbs": round(lbs, 2)}
+        row = {"date": day, "weight_lbs": round(lbs, 2)}
+        src = raw.get("source")
+        if src not in (None, ""):
+            row["source"] = str(src)
+        out[day] = row
     return out
 
 
@@ -338,17 +344,27 @@ def _md(iso: str) -> str:
 
 def steps_first_advisory(
     *, decision_rate: Optional[float], band: Sequence[float], counted: int, step_target: int,
-    as_of: str, rules: Optional[dict] = None,
+    as_of: str, rules: Optional[dict] = None, direction: str = "loss",
 ) -> Dict[str, Any]:
-    """One lever, steps first. Never names kcal or macros. Never auto-applied."""
+    """One lever, steps first. Never names kcal or macros. Never auto-applied.
+
+    ``direction`` is the scale-tile phase mode (``coach_rate_mode``):
+    ``loss`` compares a loss percent and may raise steps when the loss is
+    too slow. ``gain`` compares a gain percent: faster than the band, or
+    below it, is a flag with no step change. Raising steps on a slow bulk
+    would widen the deficit.
+    """
     base = {"lever": None, "proposed_steps": int(step_target), "applies_automatically": False}
     if counted < COUNTED_WEEKS_GATE or decision_rate is None:
         return dict(base, action="building", detail=f"{BUILDING_TEXT} ({counted}/{COUNTED_WEEKS_GATE} counted weeks)")
     lo, hi = float(band[0]), float(band[1])
     if decision_rate > hi:
-        return dict(base, action="flag_to_grok", detail=FAST_TEXT)
+        detail = GAIN_FAST_TEXT if direction == "gain" else FAST_TEXT
+        return dict(base, action="flag_to_grok", detail=detail)
     if decision_rate >= lo:
         return dict(base, action="change_nothing", detail="Inside the band: change nothing.")
+    if direction == "gain":
+        return dict(base, action="flag_to_grok", detail=GAIN_SLOW_TEXT)
     in_effect = max(int(step_target), int(current_calendar_step(as_of, rules) or 0))
     nxt = next_calendar_step(as_of, rules)
     # 9,000/day starts 2026-11-03, so suggesting that date be pulled earlier is moot.
@@ -399,6 +415,7 @@ def steps_first_advisory(
 def weekly_section(
     weeks: Sequence[Dict[str, Any]], *, as_of: str, band: Sequence[float], step_target: int,
     rules: Optional[dict] = None, store: Optional[Dict[str, Any]] = None,
+    direction: str = "loss",
 ) -> Dict[str, Any]:
     store = store if store is not None else {}
     cur = weeks[-1] if weeks else {}
@@ -406,11 +423,18 @@ def weekly_section(
     counted = len(eligible)
     ready = counted >= COUNTED_WEEKS_GATE
     last2 = eligible[-2:]
-    dec_rate = round(sum(w["loss_pct"] for w in last2) / 2.0, 3) if ready else None
+    # ``loss_pct`` is positive when weight fell. A bulk compares the gain
+    # (the negation) against the same-shaped scale-tile band.
+    loss_rate = round(sum(w["loss_pct"] for w in last2) / 2.0, 3) if ready else None
+    if direction == "gain" and loss_rate is not None:
+        dec_rate = round(-loss_rate, 3)
+    else:
+        dec_rate = loss_rate
     tdee = estimate_tdee(weeks)
     low = int(cur.get("protein_low_days") or 0)
     advisory = steps_first_advisory(
-        decision_rate=dec_rate, band=band, counted=counted, step_target=step_target, as_of=as_of, rules=rules
+        decision_rate=dec_rate, band=band, counted=counted, step_target=step_target,
+        as_of=as_of, rules=rules, direction=direction,
     )
     return {
         "status": "ready" if ready else "building",
@@ -431,8 +455,9 @@ def weekly_section(
         },
         "rate": {
             "week_loss_pct": cur.get("loss_pct"),
-            "decision_loss_pct_2wk": dec_rate,
+            "decision_loss_pct_2wk": loss_rate,
             "band_pct": [float(band[0]), float(band[1])],
+            "direction": direction,
         },
         "trend_4wk": [
             {"week_start": w["week_start"], "avg_weight": w.get("avg_weight"), "loss_pct": w.get("loss_pct"),

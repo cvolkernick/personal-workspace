@@ -70,6 +70,21 @@ def test_other_http_error_redacts_token():
     assert "500" in str(ei.value) and TOKEN not in str(ei.value)
 
 
+def test_weight_calls_the_agent_route_with_the_bearer():
+    seen = []
+    body = {"ok": True, "section": "weight", "data": {"weights": [{"date": "2026-10-19", "weight_lb": 180.2}]}}
+    got = fm.fetch_weight("2026-10-01", "2026-10-19", transport=_transport(body=body, seen=seen))
+    assert got == body
+    assert seen[0].method == "GET"
+    assert str(seen[0].url).startswith("https://fitdash.test:10001/api/agent/weight")
+    assert seen[0].url.params["from"] == "2026-10-01"
+    assert seen[0].url.params["to"] == "2026-10-19"
+    assert seen[0].headers["authorization"] == f"Bearer {TOKEN}"
+    with pytest.raises(fm.FitDashError):
+        fm.fetch_weight("2026-01-01", "2026-10-19", transport=_transport())
+    assert "fitdash_weight" in [tool["name"] for tool in fm.TOOL_CATALOG]
+
+
 def test_logs_params_and_validation():
     seen = []
     fm.fetch_logs("2026-10-01", "2026-10-19", transport=_transport(seen=seen))

@@ -132,6 +132,56 @@ def scale_thresholds(phase: str, rules: Optional[dict] = None) -> dict:
     return base
 
 
+def coach_rate_mode(phase: Any, rules: Optional[dict] = None) -> dict:
+    """Coach-card rate band from the scale tile's ``scale_thresholds``.
+
+    The tile stores a signed week-over-week percent (negative = loss).
+    The coach compares a positive rate against ``band``:
+
+    * cut — loss percent, slow edge then fast edge
+    * slow bulk — gain percent, slow edge then fast edge
+    * maintain / recomp — signed change, same edges as the tile
+
+    ``kcal_label`` is the kcal chip (cut stays ``cut``; bulk is ``surplus``).
+    ``rate_word`` is the rate chip (loss / gain / change).
+    """
+    kind = canonical_phase(phase)
+    if kind not in ("cut", "slow_bulk", "maintain", "recomp"):
+        kind = "cut"
+    bands = scale_thresholds(kind, rules)
+    if kind == "slow_bulk":
+        lo = abs(float(bands["target_low_pct"]))
+        hi = abs(float(bands["target_high_pct"]))
+        if hi < lo:
+            lo, hi = hi, lo
+        return {
+            "phase": kind,
+            "direction": "gain",
+            "kcal_label": "surplus",
+            "rate_word": "gain",
+            "band": (lo, hi),
+        }
+    if kind in ("maintain", "recomp"):
+        return {
+            "phase": kind,
+            "direction": "change",
+            "kcal_label": "maintain" if kind == "maintain" else "recomp",
+            "rate_word": "change",
+            "band": (float(bands["target_low_pct"]), float(bands["target_high_pct"])),
+        }
+    lo = abs(float(bands.get("yellow_loss_under_pct", bands["target_high_pct"])))
+    hi = abs(float(bands.get("yellow_loss_over_pct", bands["target_low_pct"])))
+    if hi < lo:
+        lo, hi = hi, lo
+    return {
+        "phase": "cut",
+        "direction": "loss",
+        "kcal_label": "cut",
+        "rate_word": "loss",
+        "band": (lo, hi),
+    }
+
+
 PHASE_LABELS = {
     "cut": "Cut",
     "slow_bulk": "Bulk",

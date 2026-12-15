@@ -23,7 +23,10 @@ def _days(start: str, n: int):
     return [(d0 + timedelta(days=i)).strftime("%Y-%m-%d") for i in range(n)]
 
 
-def _payload(weeks, *, start="2026-10-05", per_day=7, kcal=2000, protein=180, steps=7500, today="2026-11-02"):
+def _payload(
+    weeks, *, start="2026-10-05", per_day=7, kcal=2000, protein=180, steps=7500, today="2026-11-02",
+    phase=None, barometer_phase=None, nutrition_phase=None,
+):
     """``weeks``: avg weight per Mon-Sun week, oldest first."""
     weight, nutrition, step_rows = [], [], []
     for i, lbs in enumerate(weeks):
@@ -33,11 +36,18 @@ def _payload(weeks, *, start="2026-10-05", per_day=7, kcal=2000, protein=180, st
                 weight.append({"date": d, "weight_lbs": lbs})
             nutrition.append({"date": d, "calories": kcal, "protein_g": protein})
             step_rows.append({"date": d, "steps": steps})
-    return {
+    body = {
         "meta": {"local_today": today},
         "health": {"weight": weight, "nutrition": nutrition, "steps": step_rows},
         "nutrition_store": {"targets": {"calories": 2000}},
     }
+    if phase:
+        body["nutrition_store"]["targets"]["phase"] = phase
+    if nutrition_phase:
+        body["coach"] = {"nutrition_targets": {"phase": nutrition_phase}}
+    if barometer_phase:
+        body["phase_barometer"] = {"phase": barometer_phase}
+    return body
 
 
 class _Env(unittest.TestCase):
@@ -158,7 +168,29 @@ class Advisory(_Env):
         a = cw.steps_first_advisory(decision_rate=0.8, band=(0.25, 0.5), counted=2, step_target=7000, as_of="2026-11-02")
         self.assertEqual(a["action"], "flag_to_grok")
         self.assertEqual(a["proposed_steps"], 7000)
+        self.assertIn("Losing faster than the band", a["detail"])
         self.assertIn("flag to Grok", a["detail"])
+
+    def test_gain_faster_than_band_flags_without_calling_it_a_cut(self):
+        a = cw.steps_first_advisory(
+            decision_rate=0.8, band=(0.25, 0.5), counted=2, step_target=9000,
+            as_of="2026-11-02", direction="gain",
+        )
+        self.assertEqual(a["action"], "flag_to_grok")
+        self.assertEqual(a["proposed_steps"], 9000)
+        self.assertIn("Gaining faster than the band", a["detail"])
+        self.assertNotIn("Losing", a["detail"])
+
+    def test_gain_below_band_does_not_add_steps(self):
+        a = cw.steps_first_advisory(
+            decision_rate=-0.6, band=(0.25, 0.5), counted=2, step_target=9000,
+            as_of="2026-11-02", direction="gain",
+        )
+        self.assertEqual(a["action"], "flag_to_grok")
+        self.assertEqual(a["proposed_steps"], 9000)
+        self.assertIn("Below the gain band", a["detail"])
+        self.assertNotIn("steps are the lever", a["detail"].lower())
+        self.assertNotIn("Losing", a["detail"])
 
     def test_inside_band_change_nothing(self):
         a = cw.steps_first_advisory(decision_rate=0.3, band=(0.25, 0.5), counted=2, step_target=7000, as_of="2026-11-02")
@@ -221,6 +253,9 @@ class Card(_Env):
         card = coach_card_for_payload(_payload([200, 198.5, 197], start="2026-10-12"), as_of="2026-11-02")
         self.assertEqual(card["recommendation"]["action"], "flag_to_grok")
         self.assertEqual(card["recommendation"]["proposed_steps"], card["targets"]["step_target"])
+        self.assertIn("Losing faster than the band", card["recommendation"]["detail"])
+        self.assertIn("loss", card["rate_chip"])
+        self.assertIn("· cut", card["kcal_indicator"]["text"])
 
     def test_noise_week_does_not_count(self):
         store = {"week_tags": {"2026-10-26": ["travel"]}}
@@ -251,6 +286,120 @@ class Card(_Env):
         s["last_adjustment"] = {"week_start": "2026-10-26", "lever": "steps"}
         cw.save_store(s)
         self.assertEqual(cw.load_store()["last_adjustment"]["lever"], "steps")
+
+
+class PhaseBands(_Env):
+    """Coach chips and the weekly flag follow the scale tile's phase."""
+
+    def _scale_source(self, payload):
+        """Phase and thresholds the scale tile uses for this payload."""
+        from rt_dashboard.guardrails import build_guardrails
+        from rt_dashboard.phase_barometer import scale_thresholds
+
+        guard = build_guardrails(payload, as_of="2026-11-02")
+        phase = guard["phase"]
+        bands = scale_thresholds(phase)
+        tile = next(row for row in guard["tiles"] if row["id"] == "scale")
+        if isinstance(tile.get("band"), dict) and tile["band"].get("low") is not None:
+            self.assertAlmostEqual(tile["band"]["low"], bands["target_low_pct"])
+            self.assertAlmostEqual(tile["band"]["high"], bands["target_high_pct"])
+        return phase, bands
+
+    def test_bulk_phase_uses_surplus_and_gain_not_cut(self):
+        # ~0.8%/wk gain. Cut rules would not say "losing faster"; a fast gain must.
+        payload = _payload([200, 201.6, 203.2], start="2026-10-12", phase="bulk")
+        card = coach_card_for_payload(payload, as_of="2026-11-02")
+        phase, bands = self._scale_source(payload)
+        self.assertEqual(card["phase"], phase)
+        self.assertEqual(card["phase"], "slow_bulk")
+        self.assertEqual(card["phase_pill"], "Bulk (live)")
+        self.assertEqual(card["kcal_indicator"]["source"], "surplus")
+        self.assertIn("· surplus", card["kcal_indicator"]["text"])
+        self.assertNotIn("cut", card["kcal_indicator"]["text"].lower())
+        self.assertIn("%/wk gain", card["rate_chip"])
+        self.assertNotIn("loss", card["rate_chip"])
+        self.assertAlmostEqual(card["rate"]["band_pct"][0], bands["target_low_pct"])
+        self.assertAlmostEqual(card["rate"]["band_pct"][1], bands["target_high_pct"])
+        self.assertAlmostEqual(card["rate"]["target_pct"][0], bands["target_low_pct"])
+        self.assertAlmostEqual(card["rate"]["target_pct"][1], bands["target_high_pct"])
+        self.assertEqual(card["rate"]["direction"], "gain")
+        self.assertEqual(card["recommendation"]["action"], "flag_to_grok")
+        self.assertIn("Gaining faster than the band", card["recommendation"]["detail"])
+        self.assertEqual(card["weekly"]["advisory"]["detail"], card["recommendation"]["detail"])
+        self.assertNotIn("Losing", card["recommendation"]["detail"])
+        self.assertNotIn("kcal", card["recommendation"]["detail"].lower())
+        self.assertEqual(card["recommendation"]["proposed_steps"], card["targets"]["step_target"])
+
+    def test_bulk_loss_is_below_the_gain_band(self):
+        # Same drop the cut card flags as "losing faster". On a bulk that is too slow.
+        payload = _payload([200, 198.5, 197], start="2026-10-12", phase="slow_bulk")
+        card = coach_card_for_payload(payload, as_of="2026-11-02")
+        self.assertIn("%/wk gain", card["rate_chip"])
+        self.assertNotIn("loss", card["rate_chip"])
+        self.assertIn("· surplus", card["kcal_indicator"]["text"])
+        self.assertEqual(card["recommendation"]["action"], "flag_to_grok")
+        self.assertIn("Below the gain band", card["recommendation"]["detail"])
+        self.assertNotIn("Losing faster", card["recommendation"]["detail"])
+        self.assertNotIn("steps are the lever", card["recommendation"]["detail"].lower())
+        self.assertNotIn("losing faster", json.dumps(card["notes"]).lower())
+        self.assertEqual(card["recommendation"]["proposed_steps"], card["targets"]["step_target"])
+
+    def test_bulk_inside_the_gain_band_changes_nothing(self):
+        payload = _payload([200, 200.7, 201.4], start="2026-10-12", nutrition_phase="bulk")
+        card = coach_card_for_payload(payload, as_of="2026-11-02")
+        self.assertEqual(card["phase"], "slow_bulk")
+        self.assertIn("Inside the band", card["recommendation"]["detail"])
+        self.assertIn("%/wk gain", card["rate_chip"])
+        self.assertIn("· surplus", card["kcal_indicator"]["text"])
+
+    def test_barometer_bulk_beats_a_stale_cut_target(self):
+        payload = _payload(
+            [200, 201.6, 203.2], start="2026-10-12", phase="cut", barometer_phase="bulk",
+        )
+        card = coach_card_for_payload(payload, as_of="2026-11-02")
+        phase, bands = self._scale_source(payload)
+        self.assertEqual(card["phase"], phase)
+        self.assertEqual(card["phase"], "slow_bulk")
+        self.assertAlmostEqual(card["rate"]["band_pct"][0], bands["target_low_pct"])
+        self.assertIn("Gaining faster than the band", card["recommendation"]["detail"])
+        self.assertNotIn("cut", card["kcal_indicator"]["text"].lower())
+        self.assertNotIn("loss", card["rate_chip"])
+
+    def test_cut_phase_still_uses_the_loss_band(self):
+        from rt_dashboard.phase_barometer import scale_thresholds
+
+        payload = _payload([200, 198.5, 197], start="2026-10-12", phase="cut")
+        card = coach_card_for_payload(payload, as_of="2026-11-02")
+        phase, live = self._scale_source(payload)
+        self.assertEqual(phase, "cut")
+        self.assertEqual(scale_thresholds("cut"), live)
+        self.assertEqual(card["phase"], "cut")
+        self.assertEqual(card["phase_pill"], "Cut (live)")
+        self.assertEqual(card["kcal_indicator"]["source"], "cut")
+        self.assertIn("· cut", card["kcal_indicator"]["text"])
+        self.assertIn("%/wk loss", card["rate_chip"])
+        self.assertAlmostEqual(card["rate"]["band_pct"][0], abs(live["target_high_pct"]))
+        self.assertAlmostEqual(card["rate"]["band_pct"][1], abs(live["target_low_pct"]))
+        self.assertIn("Losing faster than the band", card["recommendation"]["detail"])
+        self.assertNotIn("Gaining", card["recommendation"]["detail"])
+        self.assertNotIn("surplus", card["kcal_indicator"]["text"])
+
+    def test_maintain_uses_the_hold_band(self):
+        payload = _payload([200, 200, 200], start="2026-10-12", phase="maintain")
+        card = coach_card_for_payload(payload, as_of="2026-11-02")
+        phase, bands = self._scale_source(payload)
+        self.assertEqual(card["phase"], phase)
+        self.assertEqual(card["phase"], "maintain")
+        self.assertEqual(card["phase_pill"], "Maintenance (live)")
+        self.assertEqual(card["kcal_indicator"]["source"], "maintain")
+        self.assertIn("· maintain", card["kcal_indicator"]["text"])
+        self.assertNotIn("cut", card["kcal_indicator"]["text"].lower())
+        self.assertIn("%/wk change", card["rate_chip"])
+        self.assertNotIn("loss", card["rate_chip"])
+        self.assertEqual(card["rate"]["band_pct"], [bands["target_low_pct"], bands["target_high_pct"]])
+        self.assertEqual(card["rate"]["band_pct"], [-0.25, 0.25])
+        self.assertIn("Inside the band", card["recommendation"]["detail"])
+        self.assertNotIn("Losing faster", card["recommendation"]["detail"])
 
 
 class Ui(unittest.TestCase):
