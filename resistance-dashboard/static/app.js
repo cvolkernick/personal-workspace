@@ -722,8 +722,8 @@
     "ab crunch": "ab-crunch-machine",
     "ab crunch machine": "ab-crunch-machine",
     "machine crunch": "ab-crunch-machine",
-    "cable crunch": "cable-crunch",
-    "cable crunches": "cable-crunch",
+    "cable crunch": "ab-crunch-machine",
+    "cable crunches": "ab-crunch-machine",
     "roman chair leg raise": "roman-chair-raise",
     "captain's chair leg raise": "roman-chair-raise",
     "captains chair leg raise": "roman-chair-raise",
@@ -782,24 +782,30 @@
    * Catalog id from exact name or alias. Never substring
    * (Calf Raises is not inside DB Calf Raises).
    */
+  function exerciseRetired(ex) {
+    return !!(ex && (ex.retired === true || ex.selectable === false));
+  }
+
   function canonicalExerciseId(exerciseName, catalog) {
     const key = normExerciseName(exerciseName);
     if (!key) return null;
     const byId = catalog ? catalogById(catalog) : null;
-    const alias = LOG_NAME_ALIASES[key];
-    if (alias && (!byId || byId[alias])) return alias;
+    // Exact name and the row's own aliases win over LOG_NAME_ALIASES so a
+    // retired lift (Cable Crunch) still resolves after its selection alias
+    // points at the replacement.
     if (byId) {
-      const slug = slugExerciseName(exerciseName);
-      if (byId[slug]) return slug;
       for (const eid of Object.keys(byId)) {
         if (normExerciseName(byId[eid].name) === key) return eid;
       }
-      // Declared catalog_guard.json aliases (e.g. "Smith flat bench press").
       for (const eid of Object.keys(byId)) {
         const aliases = Array.isArray(byId[eid].aliases) ? byId[eid].aliases : [];
         if (aliases.some((a) => normExerciseName(a) === key)) return eid;
       }
+      const slug = slugExerciseName(exerciseName);
+      if (byId[slug]) return slug;
     }
+    const alias = LOG_NAME_ALIASES[key];
+    if (alias && (!byId || byId[alias])) return alias;
     return null;
   }
 
@@ -1124,12 +1130,15 @@
       catalogLogSessions(ex.session_types).forEach((session) => addItem(name, session));
     };
     for (const ex of catalog.exercises || []) {
-      if (!ex || !ex.available) continue;
+      // Retired rows stay out of the picker even if a library overlay flips available.
+      if (!ex || !ex.available || ex.retired === true || ex.selectable === false) continue;
       addRow(ex);
     }
     for (const lift of historyLogLifts(state)) {
       const row = catalogRowForLogName(lift.name, catalog);
       if (row) {
+        // Retired rows stay in history charts. They are not selectable again.
+        if (row.retired === true || row.selectable === false) continue;
         if (!named.has(String(row.name).trim().toLowerCase())) addRow(row);
         continue;
       }
@@ -6841,9 +6850,10 @@
         (!req.length || req.every((t) => owned.has(String(t).toLowerCase()))) &&
         (!any.length || any.some((t) => owned.has(String(t).toLowerCase())));
       const gear = tags.length ? tags.join(", ") : "no gear tags";
-      const inLib = !!ex.available;
+      const retired = exerciseRetired(ex);
+      const inLib = !!ex.available && !retired;
       const eid = String(ex.id || "").replace(/"/g, "&quot;");
-      const badge = inLib ? "in library" : "not in library";
+      const badge = retired ? "retired" : inLib ? "in library" : "not in library";
       const action = inLib ? "remove" : "add";
       const label = inLib ? "Remove" : "Add";
       const editBtn =
@@ -6857,11 +6867,11 @@
         <div class="meta">${sessions || "?"} · ${ex.movement || "compound"} · ${muscles}
           · ${gear}</div>
         <div class="actions inv-card-actions compact">
-          ${editBtn}
-          <button type="button" class="${inLib ? "btn-suggest-remove" : "primary btn-suggest-apply"}"
+          ${retired ? "" : editBtn}
+          ${retired ? "" : `<button type="button" class="${inLib ? "btn-suggest-remove" : "primary btn-suggest-apply"}"
             data-library-action="${action}" data-id="${eid}" ${!inLib && !feasible ? "disabled" : ""}>
             ${label}
-          </button>
+          </button>`}
         </div>
       `;
       list.appendChild(li);

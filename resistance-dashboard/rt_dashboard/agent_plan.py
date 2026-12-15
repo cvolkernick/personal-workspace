@@ -322,6 +322,13 @@ def overlay_workout_on_payload(payload: dict, plan: dict) -> dict:
         recovery=payload.get("recovery") if isinstance(payload.get("recovery"), dict) else None,
     ) or plan
     exercises = flatten_plan_exercises(plan.get("exercises"))
+    catalog = store_in.get("catalog") if isinstance(store_in.get("catalog"), dict) else None
+    if catalog is None and isinstance(payload.get("catalog"), dict):
+        catalog = payload.get("catalog")
+    if isinstance(catalog, dict):
+        from .workout_planner import redirect_retired_exercises
+
+        exercises = redirect_retired_exercises(exercises, catalog)
     slot = dict(payload.get("workout") or {})
     slot["session_type"] = plan.get("session_type") or slot.get("session_type")
     slot["is_rest_day"] = bool(plan.get("is_rest_day"))

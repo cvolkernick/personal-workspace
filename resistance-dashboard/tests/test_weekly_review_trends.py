@@ -46,9 +46,9 @@ class WeeklyReviewCardRemoved(unittest.TestCase):
 
 class WeeklyReviewCache(unittest.TestCase):
     def test_cache_bumped(self):
-        self.assertIn("/app.js?v=bf-layering-1", HTML)
-        self.assertIn("/app.js?v=bf-layering-1", SW)
-        self.assertIn('const CACHE = "fitdash-shell-v190"', SW)
+        self.assertIn("/app.js?v=retire-cable-crunch-1", HTML)
+        self.assertIn("/app.js?v=retire-cable-crunch-1", SW)
+        self.assertIn('const CACHE = "fitdash-shell-v191"', SW)
         self.assertNotIn("/app.js?v=phase-check-1", SW)
         self.assertNotIn("fitdash-shell-v177", SW)
 

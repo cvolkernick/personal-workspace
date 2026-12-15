@@ -17,7 +17,10 @@ class LogLibrarySelect(unittest.TestCase):
         self.assertIn('<select class="ex-name" required aria-label="Exercise">', JS)
         self.assertNotIn('<input type="text" class="ex-name"', JS)
         self.assertIn("function libraryLogExercises", JS)
-        self.assertIn("if (!ex || !ex.available) continue", JS)
+        self.assertIn(
+            "if (!ex || !ex.available || ex.retired === true || ex.selectable === false) continue",
+            JS,
+        )
         self.assertIn("function fillExerciseNameSelect", JS)
         self.assertIn("function refreshExerciseNameSelects", JS)
         self.assertIn('#exercise-rows select.ex-name', JS)
@@ -129,7 +132,7 @@ class LogLibrarySelect(unittest.TestCase):
         self.assertNotIn("e.g. DB Flat Press", log)
 
     def test_cache_bumped(self):
-        self.assertIn('const CACHE = "fitdash-shell-v190"', SW)
+        self.assertIn('const CACHE = "fitdash-shell-v191"', SW)
         self.assertNotIn("fitdash-shell-v113", SW)
         self.assertNotIn("fitdash-shell-v100", SW)
         self.assertNotIn("fitdash-shell-v98", SW)
@@ -139,8 +142,8 @@ class LogLibrarySelect(unittest.TestCase):
         self.assertNotIn("fitdash-shell-v88", SW)
         self.assertNotIn("fitdash-shell-v87", SW)
         self.assertNotIn("/app.js?v=hsa-834-1", SW)
-        self.assertIn("/app.js?v=bf-layering-1", HTML)
-        self.assertIn("/app.js?v=bf-layering-1", SW)
+        self.assertIn("/app.js?v=retire-cable-crunch-1", HTML)
+        self.assertIn("/app.js?v=retire-cable-crunch-1", SW)
         self.assertNotIn("/app.js?v=rhr-trend-906-1", HTML)
         self.assertNotIn("/app.js?v=rhr-trend-906-1", SW)
         self.assertNotIn("/app.js?v=recipes-dish-1", HTML)

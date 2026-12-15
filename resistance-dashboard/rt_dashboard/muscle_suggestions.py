@@ -349,7 +349,9 @@ def _suggest_for_group(
     for ex in exercises:
         if _hit(ex, group) != "primary":
             continue
-        if not movement_feasible(ex, equipment):
+        from .workout_planner import exercise_is_retired
+
+        if exercise_is_retired(ex) or not movement_feasible(ex, equipment):
             continue
         if ex["id"] in plan_ids:
             continue
@@ -703,7 +705,9 @@ def apply_pins(
         if any(isinstance(ex, dict) and ex.get("id") == eid for ex in out):
             continue
         ex = by_id.get(eid)
-        if not ex or not movement_feasible(ex, equipment):
+        from .workout_planner import exercise_is_retired
+
+        if not ex or exercise_is_retired(ex) or not movement_feasible(ex, equipment):
             continue
         idx = pick_swap_index(out, ex)
         victim = out[idx] if isinstance(out[idx], dict) else {}

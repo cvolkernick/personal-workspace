@@ -62,7 +62,8 @@ class BundledCatalogBeatsStaleCheckout(unittest.TestCase):
         self.assertEqual(src["kind"], "bundled")
         self.assertEqual(src["source"], "bundled")
         self.assertGreaterEqual(src["rows"], 67)
-        self.assertGreaterEqual(src["available"], 38)
+        # Cable Crunch is retired, so the programmed library is one smaller.
+        self.assertGreaterEqual(src["available"], 37)
         ids = {e["id"] for e in out["catalog"]["exercises"]}
         self.assertNotIn("stale-0", ids)
         for need in REQUIRED_AVAILABLE:

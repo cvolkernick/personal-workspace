@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional, Sequence
 
 from .workout_planner import (
+    exercise_is_retired,
     movement_feasible,
     normalize_exercise,
 )
@@ -80,7 +81,7 @@ def suggest_library_additions(
     primary_counts = _library_primary_counts(library)
     suggestions: List[dict] = []
     for ex in rows:
-        if not movement_feasible(ex, equipment):
+        if exercise_is_retired(ex) or not movement_feasible(ex, equipment):
             continue
         logs = log_counts.get(ex["name"].lower(), 0)
         home = _is_home_only(ex)

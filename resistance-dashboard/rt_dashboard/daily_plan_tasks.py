@@ -1131,6 +1131,55 @@ def _done_lift_slugs(
     return out
 
 
+def _leaves_include_retired(leaves: Sequence[dict]) -> bool:
+    """True when a frozen quest leaf resolves to a retired catalog row."""
+    from .workout_planner import (
+        catalog_exercises,
+        default_catalog,
+        exercise_is_retired,
+        match_catalog_id,
+    )
+
+    by_id = {
+        ex["id"]: ex
+        for ex in catalog_exercises(default_catalog(), available_only=False)
+    }
+    for raw in leaves or []:
+        if not isinstance(raw, dict):
+            continue
+        name = lift_name_from_title(str(raw.get("title") or ""))
+        if not name:
+            continue
+        cid = match_catalog_id(name, by_id)
+        row = by_id.get(cid) if cid else None
+        if row is not None and exercise_is_retired(row):
+            return True
+    return False
+
+
+def _quest_exercise_name(name: str) -> str:
+    """Show the successor when a plan row still names a retired lift."""
+    from .workout_planner import (
+        catalog_exercises,
+        default_catalog,
+        exercise_is_retired,
+        match_catalog_id,
+    )
+
+    by_id = {
+        ex["id"]: ex
+        for ex in catalog_exercises(default_catalog(), available_only=False)
+    }
+    cid = match_catalog_id(name, by_id)
+    row = by_id.get(cid) if cid else None
+    if row is None or not exercise_is_retired(row):
+        return name
+    succ = by_id.get(str(row.get("replaced_by") or ""))
+    if succ and not exercise_is_retired(succ) and succ.get("name"):
+        return str(succ["name"])
+    return name
+
+
 def apply_training_objective(
     planned: Sequence[PlannedGroup],
     saved: Optional[dict],
@@ -1161,6 +1210,14 @@ def apply_training_objective(
         if isinstance(x, dict) and str(x.get("slug") or "").startswith("ex-")
     ]
     saved_by_slug = {str(x.get("slug")): x for x in saved_leaves}
+    # A frozen quest that still names a retired lift (Cable Crunch) was chosen
+    # by rotation, not by today's plan. Drop it and rebuild from the plan.
+    if saved_leaves and _leaves_include_retired(saved_leaves):
+        saved = {}
+        saved_leaves = []
+        saved_by_slug = {}
+        saved_letter = ""
+        progressed = False
     current: List[PlannedItem] = []
     for group in planned or []:
         if group.group != "training":
@@ -2122,7 +2179,7 @@ def plan_from_today_board(today: dict, *, day: Optional[str] = None) -> List[Pla
         for ex in workout.get("exercises") or []:
             if not isinstance(ex, dict):
                 continue
-            name = str(ex.get("name") or "").strip()
+            name = _quest_exercise_name(str(ex.get("name") or "").strip())
             if not name:
                 continue
             bits = []

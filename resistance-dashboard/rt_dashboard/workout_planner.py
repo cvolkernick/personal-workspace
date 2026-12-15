@@ -328,8 +328,8 @@ NAME_ALIASES = {
     "ab crunch": "ab-crunch-machine",
     "ab crunch machine": "ab-crunch-machine",
     "machine crunch": "ab-crunch-machine",
-    "cable crunch": "cable-crunch",
-    "cable crunches": "cable-crunch",
+    "cable crunch": "ab-crunch-machine",
+    "cable crunches": "ab-crunch-machine",
     "roman chair leg raise": "roman-chair-raise",
     "captain's chair leg raise": "roman-chair-raise",
     "captains chair leg raise": "roman-chair-raise",
@@ -1243,7 +1243,9 @@ HAMSTRING_CURL_PREFERENCE = ("seated-leg-curls", "lying-leg-curls")
 CALF_PREFERENCE = ("calf-raises", "db-calf-raises")
 ADDUCTOR_PREFERENCE = ("machine-adduction", "cable-hip-adduction")
 ABDUCTOR_PREFERENCE = ("machine-abduction", "cable-hip-abduction")
-ABS_PREFERENCE = ("ab-crunch-machine", "cable-crunch", "roman-chair-raise")
+# Cable Crunch is retired. The machine is the only programmed crunch.
+# Roman chair is the fallback only when the machine is not selectable.
+ABS_PREFERENCE = ("ab-crunch-machine", "roman-chair-raise")
 BACK_EXTENSION_PREFERENCE = ("back-extension", "back-extension-45")
 # Two letters, once each per Mon–Sun week. Legs plus push.
 ABS_LETTERS = ("legs", "push")
@@ -1406,6 +1408,14 @@ def normalize_exercise(raw: dict) -> dict:
         "available": bool(raw.get("available", True)),
         "notes": str(raw.get("notes") or ""),
     }
+    if raw.get("retired") is True or raw.get("selectable") is False:
+        out["retired"] = True
+        out["selectable"] = False
+        out["available"] = False
+    elif raw.get("selectable") is True:
+        out["selectable"] = True
+    if raw.get("replaced_by"):
+        out["replaced_by"] = str(raw.get("replaced_by")).strip()
     if isinstance(raw.get("volume_primary"), list):
         out["volume_primary"] = [str(m).lower() for m in raw["volume_primary"]]
     if isinstance(raw.get("volume_secondary"), list):
@@ -1417,8 +1427,25 @@ def normalize_exercise(raw: dict) -> dict:
     return out
 
 
+def exercise_is_retired(ex: Optional[dict]) -> bool:
+    """True when a row must not be planned, quested, swapped, or substituted.
+
+    History and volume still see the row. ``retired`` or ``selectable`` false
+    wins even if a library overlay set ``available`` back to true.
+    """
+    if not isinstance(ex, dict):
+        return False
+    if ex.get("retired") is True or ex.get("selectable") is False:
+        return True
+    return False
+
+
 def catalog_exercises(catalog: dict, *, available_only: bool = True) -> List[dict]:
-    """Normalized catalog rows. Credit passes ``available_only=False``."""
+    """Normalized catalog rows. Credit passes ``available_only=False``.
+
+    Selection (``available_only=True``) drops unavailable and retired rows.
+    Credit keeps retired rows so a logged Cable Crunch still resolves.
+    """
     out = []
     for raw in (catalog or {}).get("exercises") or []:
         if not isinstance(raw, dict):
@@ -1427,7 +1454,7 @@ def catalog_exercises(catalog: dict, *, available_only: bool = True) -> List[dic
             ex = normalize_exercise(raw)
         except ValueError:
             continue
-        if available_only and not ex["available"]:
+        if available_only and (not ex["available"] or exercise_is_retired(ex)):
             continue
         out.append(ex)
     return out
@@ -1524,7 +1551,7 @@ def filter_catalog_by_equipment(catalog: dict, equipment: Optional[dict]) -> dic
             ex = normalize_exercise(raw)
         except ValueError:
             continue
-        if ex["available"] and movement_feasible(ex, equipment):
+        if ex["available"] and not exercise_is_retired(ex) and movement_feasible(ex, equipment):
             kept.append(raw)
     out["exercises"] = kept
     return out
@@ -1658,7 +1685,7 @@ def required_pinned_lifts(
     want = str(letter or "").strip().lower()
     ok = set()
     for ex in feasible.get("exercises") or []:
-        if not isinstance(ex, dict) or ex.get("available") is False:
+        if not isinstance(ex, dict) or ex.get("available") is False or exercise_is_retired(ex):
             continue
         types = ex.get("session_types") or []
         if isinstance(types, str):
@@ -1690,25 +1717,29 @@ def _canonical_exercise_id(
     exercise_name: str,
     catalog_by_id: Optional[Dict[str, dict]] = None,
 ) -> Optional[str]:
-    """Catalog id from exact name or alias. Never substring (Calf Raises ⊄ DB Calf Raises)."""
+    """Catalog id from exact name, row alias, slug, then NAME_ALIASES.
+
+    Exact name wins over NAME_ALIASES so a retired row (Cable Crunch) still
+    resolves for history after its selection alias points at the replacement.
+    Never substring (Calf Raises ⊄ DB Calf Raises).
+    """
     key = _norm_name(exercise_name)
     if not key:
         return None
-    alias = NAME_ALIASES.get(key)
-    if alias and (not catalog_by_id or alias in catalog_by_id):
-        return alias
     if catalog_by_id:
-        slug = _slug(exercise_name)
-        if slug in catalog_by_id:
-            return slug
         for eid, ex in catalog_by_id.items():
             if _norm_name(ex.get("name") or "") == key:
                 return eid
-        # Declared aliases on the catalog row (catalog_guard.json).
         for eid, ex in catalog_by_id.items():
             for alias_name in ex.get("aliases") or []:
                 if _norm_name(str(alias_name)) == key:
                     return eid
+        slug = _slug(exercise_name)
+        if slug in catalog_by_id:
+            return slug
+    alias = NAME_ALIASES.get(key)
+    if alias and (not catalog_by_id or alias in catalog_by_id):
+        return alias
     return None
 
 
@@ -3408,19 +3439,22 @@ def _choose_abs_exercise(
     seen: Dict[str, str],
     day: str,
 ) -> Optional[dict]:
-    """Ab Crunch Machine is the default primary and takes one weekly slot.
+    """Ab Crunch Machine is the only programmed abs exercise when it is selectable.
 
-    Cable Crunch and the captain's chair rotate through the other slot.
+    A prior crunch this week does not rotate to another crunch. Cable Crunch
+    is retired and is never a slot. Roman chair is only the fallback when the
+    machine is not in the selectable pool. ``week_ids`` stays in the signature
+    so callers that tracked the old weekly split keep working.
     """
-    by_id = {str(ex.get("id") or ""): ex for ex in options}
+    _ = (week_ids, seen, day)
+    live = [ex for ex in options if not exercise_is_retired(ex)]
+    by_id = {str(ex.get("id") or ""): ex for ex in live}
     primary = by_id.get("ab-crunch-machine")
-    alternates = [ex for ex in options if str(ex.get("id") or "") != "ab-crunch-machine"]
-    if primary is not None and "ab-crunch-machine" not in week_ids:
+    if primary is not None:
         return primary
+    alternates = [ex for ex in live if str(ex.get("id") or "") != "ab-crunch-machine"]
     if alternates:
         return pick_rotated_accessories(alternates, seen, day, 1)[0]
-    if options:
-        return pick_rotated_accessories(list(options), seen, day, 1)[0]
     return None
 
 
@@ -3513,10 +3547,17 @@ def rotation_candidates_for(
 
 
 def _abs_rotation_candidates(pool_by_id: Dict[str, dict]) -> List[dict]:
-    chosen = [pool_by_id[eid] for eid in ABS_PREFERENCE if eid in pool_by_id]
+    chosen = [
+        pool_by_id[eid]
+        for eid in ABS_PREFERENCE
+        if eid in pool_by_id and not exercise_is_retired(pool_by_id[eid])
+    ]
     if chosen:
         return chosen
-    rest = [ex for ex in pool_by_id.values() if _is_abs_row(ex)]
+    rest = [
+        ex for ex in pool_by_id.values()
+        if _is_abs_row(ex) and not exercise_is_retired(ex)
+    ]
     rest.sort(key=lambda ex: str(ex.get("id") or ""))
     return rest
 
@@ -3728,18 +3769,34 @@ def shape_session_coverage(
 
     Compounds the planner or the model already chose stay. One hinge is
     allowed: Deadlift, RDL, or a back extension, never more than one.
-    Hack Squat is ordered before Leg Press when both are present. Abs is
-    2 sets on the days ``abs_session_due`` picks, rotating the crunch
-    options. The 14-set cap still wins: other accessories shrink first.
+    Hack Squat is ordered before Leg Press when both are present.     Abs is
+    2 sets of Ab Crunch Machine on the days ``abs_session_due`` picks.
+    Cable Crunch is retired and is never rotated in. The 14-set cap still
+    wins: other accessories shrink first.
 
     ``drop_extras`` and ``force_counts`` used to stamp the legs template.
     They are accepted so older callers keep working, and they no longer
     force a slot list.
     """
     _ = (drop_extras, force_counts)
+    retired_index = {
+        ex["id"]: ex
+        for ex in catalog_exercises(catalog or {}, available_only=False)
+    } if isinstance(catalog, dict) else {}
+
+    def _row_retired(row: dict) -> bool:
+        if exercise_is_retired(row):
+            return True
+        eid = str(row.get("id") or "")
+        cat = retired_index.get(eid) if eid else None
+        if cat is None:
+            cid = _canonical_exercise_id(str(row.get("name") or ""), retired_index)
+            cat = retired_index.get(cid) if cid else None
+        return bool(cat and exercise_is_retired(cat))
+
     rows: List[dict] = []
     for src in plan_ex or []:
-        if _blocked_on_push(st, src):
+        if _blocked_on_push(st, src) or _row_retired(src):
             continue
         row = dict(src)
         if isinstance(row.get("prescription"), dict):
@@ -3824,16 +3881,19 @@ def shape_session_coverage(
         if not abs_due:
             rows[:] = [
                 row for row in rows
-                if not _is_abs_row(row) or str(row.get("id") or "") in pin_set
+                if not _is_abs_row(row)
+                or (str(row.get("id") or "") in pin_set and not _row_retired(row))
             ]
             return
         choice = abs_choice
+        if choice is not None and _row_retired(choice):
+            choice = None
         if choice is not None:
             rows[:] = [
                 row for row in rows
                 if not _is_abs_row(row)
                 or str(row.get("id") or "") == str(choice.get("id") or "")
-                or str(row.get("id") or "") in pin_set
+                or (str(row.get("id") or "") in pin_set and not _row_retired(row))
             ]
         existing = next((row for row in rows if _is_abs_row(row)), None)
         have = _row_sets(existing) if existing is not None else 0
@@ -4121,8 +4181,8 @@ def shape_session_coverage(
     abs_options = _abs_rotation_candidates(pool_by_id)
     abs_choice = None
     if abs_due and abs_options:
-        # Ab Crunch Machine is the default primary and takes one weekly
-        # slot. The other slot rotates cable crunch and the captain's chair.
+        # Ab Crunch Machine is the only abs pick. Cable Crunch is retired
+        # and must not replace the plan's crunch.
         abs_seen = accessory_last_seen("", day, sessions, plans, pool_by_id)
         week_abs = _week_abs_exercise_ids(sessions, plans, pool_by_id, day)
         abs_choice = _choose_abs_exercise(abs_options, week_abs, abs_seen, day)
@@ -6497,6 +6557,64 @@ def set_exercise_available(catalog: dict, exercise_id: str, available: bool) -> 
     cat = deepcopy(catalog) if catalog else {"exercises": []}
     for ex in cat.get("exercises") or []:
         if isinstance(ex, dict) and str(ex.get("id")) == exercise_id:
+            if available and exercise_is_retired(ex):
+                ex["available"] = False
+                ex["selectable"] = False
+                continue
             ex["available"] = bool(available)
     cat["updated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     return cat
+
+
+def redirect_retired_exercises(exercises: Sequence[Any], catalog: Optional[dict]) -> List[dict]:
+    """Swap a retired prescription for its successor. Drop it if that lift is already planned.
+
+    History rows are not passed through here. This is the plan, quest, and
+    swap emission path.
+    """
+    library = catalog_exercises(catalog or {}, available_only=False) if catalog else []
+    by_id = {ex["id"]: ex for ex in library}
+    incoming_ids = set()
+    for raw in exercises or []:
+        if not isinstance(raw, dict):
+            continue
+        eid = str(raw.get("id") or "").strip()
+        if eid:
+            incoming_ids.add(eid)
+        else:
+            cid = _canonical_exercise_id(str(raw.get("name") or ""), by_id)
+            if cid:
+                incoming_ids.add(cid)
+    out: List[dict] = []
+    used: Set[str] = set()
+    for raw in exercises or []:
+        if not isinstance(raw, dict):
+            continue
+        row = dict(raw)
+        eid = str(row.get("id") or "").strip()
+        cat = by_id.get(eid) if eid else None
+        if cat is None:
+            cid = _canonical_exercise_id(str(row.get("name") or ""), by_id)
+            cat = by_id.get(cid) if cid else None
+            eid = str((cat or {}).get("id") or eid)
+        if cat is not None and exercise_is_retired(cat):
+            succ_id = str(cat.get("replaced_by") or "").strip()
+            succ = by_id.get(succ_id)
+            if (
+                not succ
+                or exercise_is_retired(succ)
+                or succ_id in used
+                or (succ_id in incoming_ids and succ_id != eid)
+            ):
+                continue
+            row["id"] = succ["id"]
+            row["name"] = succ["name"]
+            row["primary_muscles"] = list(succ.get("primary_muscles") or row.get("primary_muscles") or [])
+            row["replaced_retired"] = cat["id"]
+            eid = succ["id"]
+        if eid and eid in used:
+            continue
+        if eid:
+            used.add(eid)
+        out.append(row)
+    return out
