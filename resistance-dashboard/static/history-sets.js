@@ -1,6 +1,6 @@
 /**
- * FitDash workout history: weight × sets × reps next to tonnage.
- * Matches GitHub log triples: ``225 lbs x 3 x 8``.
+ * FitDash workout history. Name on line 1, explicit reps × sets on a muted line 2.
+ * sets_label stays the stored log triple and is not shown here.
  */
 (function (root) {
   "use strict";
@@ -12,16 +12,31 @@
     return String(n);
   }
 
+  function escHist(value) {
+    return String(value == null ? "" : value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function countWord(n, one, many) {
+    var v = Number(n);
+    if (!isFinite(v)) return "";
+    return v + " " + (v === 1 ? one : many);
+  }
+
   function formatSet(st) {
-    if (!st) return "";
+    if (!st || st.sets == null || st.reps == null) return "";
+    var core = countWord(st.reps, "rep", "reps") + " \u00d7 " + countWord(st.sets, "set", "sets");
     var w = fmtWeightLbs(st.weight_lbs);
-    if (!w || st.sets == null || st.reps == null) return "";
-    return w + " lbs x " + st.sets + " x " + st.reps;
+    if (!w || Number(st.weight_lbs) <= 0) return core;
+    return w + " lb \u00d7 " + core;
   }
 
   function formatSets(ex) {
-    if (ex && typeof ex.sets_label === "string" && ex.sets_label.trim()) {
-      return ex.sets_label.trim();
+    if (ex && typeof ex.sets_display === "string" && ex.sets_display.trim()) {
+      return ex.sets_display.trim();
     }
     var sets = (ex && ex.sets) || [];
     var parts = [];
@@ -46,8 +61,11 @@
     var pr = ex && ex.is_pr ? " (PR)" : "";
     var vol = formatVolume(ex && ex.volume);
     var setsLabel = formatSets(ex);
-    if (setsLabel) return name + pr + " (" + setsLabel + " · " + vol + " lb tonnage)";
-    return name + pr + " (" + vol + " lb tonnage)";
+    var sub = setsLabel ? setsLabel + " \u00b7 " + vol + " lb tonnage" : vol + " lb tonnage";
+    return (
+      '<span class="quest-card-name">' + escHist(name + pr) + "</span>" +
+      '<span class="quest-card-sub">' + escHist(sub) + "</span>"
+    );
   }
 
   var api = {

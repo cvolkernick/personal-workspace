@@ -97,7 +97,7 @@ class TestCoach(unittest.TestCase):
         self.assertEqual(board["workout"]["session_type"], "legs")
         train = [a for a in board["actions"] if a.get("id") == "train-session"]
         self.assertEqual(len(train), 1)
-        self.assertEqual(train[0]["text"], "Legs session complete (0 of 0 lifts as prescribed)")
+        self.assertEqual(train[0]["text"], "Legs session complete — 0 of 0 lifts as prescribed")
         self.assertNotIn("PUSH", train[0]["text"])
         self.assertNotIn("Easy", train[0]["text"])
         self.assertNotIn("SESSION", train[0]["text"])

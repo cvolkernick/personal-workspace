@@ -578,6 +578,67 @@ async function click(btn) {
   assert(global.logDayISO(new Date("2026-11-25T08:30:00Z")) === "2026-11-24", "03:30 ET is the prior training day");
   assert(global.logDayISO(new Date("2026-11-25T09:00:00Z")) === "2026-11-25", "04:00 ET starts the new training day");
 
+  global.parseRxDetail = loadFn("parseRxDetail");
+  global.splitLiftTitle = loadFn("splitLiftTitle");
+  global.splitSessionTitle = loadFn("splitSessionTitle");
+  global.escQuest = loadFn("escQuest");
+  const questCardParts = loadFn("questCardParts");
+
+  fetches.length = 0;
+  const explicit = makeBtn({
+    taskId: "t-rx",
+    listId: "L1",
+    parentId: "p1",
+    group: "training",
+    title: "Smith Flat Bench — 75 lb \u00d7 5 reps \u00d7 3 sets",
+    slug: "ex-smith-flat-bench",
+  });
+  await click(explicit);
+  const rxBody = JSON.parse(fetches[fetches.length - 1].body);
+  assert(
+    rxBody.title === "Smith Flat Bench — 75 lb \u00d7 5 reps \u00d7 3 sets",
+    "tick posts the explicit title unchanged"
+  );
+
+  const structured = questCardParts(
+    {
+      slug: "ex-smith-flat-bench",
+      title: "Smith Flat Bench — 75 lb \u00d7 5 reps \u00d7 3 sets",
+      name: "Smith Flat Bench",
+      rx_text: "75 lb \u00d7 5 reps \u00d7 3 sets",
+    },
+    "Smith Flat Bench — 75 lb \u00d7 5 reps \u00d7 3 sets"
+  );
+  assert(structured.html.indexOf('class="quest-card-name"') !== -1, "rx_text renders a name span");
+  assert(structured.html.indexOf("75 lb \u00d7 5 reps \u00d7 3 sets") !== -1, "rx_text renders the subline");
+
+  const legacy = questCardParts(
+    { slug: "ex-db", title: "DB Flat Press (50 lb 3\u00d710)" },
+    "DB Flat Press (50 lb 3\u00d710)"
+  );
+  assert(legacy.html.indexOf("DB Flat Press") !== -1, "old title name");
+  assert(legacy.html.indexOf("50 lb 3\u00d710") !== -1, "old title splits via splitLiftTitle");
+  assert(legacy.html.indexOf("quest-card-sub") !== -1, "old title is two lines");
+
+  const sleep = questCardParts(
+    { slug: "sleep-recovery", title: "Sleep — 7.8h / 8.0h last night" },
+    "Sleep — 7.8h / 8.0h last night"
+  );
+  assert(sleep.html.indexOf("quest-card-sub") === -1, "Sleep — 7.8h stays one line");
+  assert(sleep.html.indexOf("Sleep — 7.8h / 8.0h last night") !== -1, "sleep title intact");
+
+  const session = questCardParts(
+    {
+      slug: "train-session",
+      name: "Complete today's Push session",
+      title: "Complete today's Push session — 0 of 5 lifts as prescribed",
+    },
+    "Complete today's Push session — 0 of 5 lifts as prescribed"
+  );
+  assert(session.html.indexOf("Complete today's Push session") !== -1, "session name line");
+  assert(session.html.indexOf("0 of 5 lifts as prescribed") !== -1, "session subline");
+  assert(session.html.indexOf("(") === -1, "session row has no parentheses");
+
   console.log("ok");
 })().catch((err) => {
   console.error(err);

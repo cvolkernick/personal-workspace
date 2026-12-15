@@ -14,9 +14,6 @@ from datetime import datetime, time, timedelta, timezone
 from typing import Any, Optional, Sequence
 
 _LIFT_SLUG_RE = re.compile(r"[^a-z0-9]+")
-_TITLE_DETAIL_RE = re.compile(r"^(?P<name>.+?)\s+\((?P<detail>[^)]*)\)\s*$")
-_WEIGHT_RE = re.compile(r"(\d+(?:\.\d+)?)\s*lb", re.I)
-_SETS_REPS_RE = re.compile(r"(\d+)\s*[×xX]\s*(\d+)")
 
 
 def parse_dt(value: Any) -> Optional[datetime]:
@@ -480,18 +477,18 @@ def leaf_target(raw: Any) -> Optional[dict]:
     """Planned sets and tonnage for one frozen leaf.
 
     Explicit ``sets`` / ``reps`` / ``weight_lbs`` / ``volume`` win. Otherwise
-    the quest title ``Name (100 lb 3×8)`` is the prescription. A leaf with
-    neither sets nor volume is not a target.
+    the quest title is the prescription, either
+    ``Name — 75 lb × 5 reps × 3 sets`` or the legacy ``Name (100 lb 3×8)``.
+    A leaf with neither sets nor volume is not a target.
     """
+    from .rx_format import parse_rx, split_lift_title
+
     if not isinstance(raw, dict):
         return None
     title = str(raw.get("title") or "").strip()
-    name = title.split(" (", 1)[0].strip()
-    detail = ""
-    match = _TITLE_DETAIL_RE.match(title)
-    if match:
-        name = match.group("name").strip()
-        detail = match.group("detail")
+    name, detail = split_lift_title(title)
+    if not detail:
+        name = title
     slug = str(raw.get("slug") or "").strip().lower()
     if not slug.startswith("ex-"):
         if not name:
@@ -500,15 +497,13 @@ def leaf_target(raw: Any) -> Optional[dict]:
     sets = _optional_number(raw.get("sets"), int)
     reps = _optional_number(raw.get("reps"), int)
     weight = _optional_number(raw.get("weight_lbs"), float)
-    if sets is None or reps is None:
-        found = _SETS_REPS_RE.search(detail or title)
-        if found:
-            sets = int(found.group(1))
-            reps = int(found.group(2))
-    if weight is None:
-        found = _WEIGHT_RE.search(detail or title)
-        if found:
-            weight = float(found.group(1))
+    parsed_w, parsed_reps, parsed_sets = parse_rx(detail or title)
+    if sets is None:
+        sets = parsed_sets
+    if reps is None:
+        reps = parsed_reps
+    if weight is None and parsed_w is not None:
+        weight = parsed_w
     sets_n = max(0, int(sets or 0))
     reps_n = max(0, int(reps or 0))
     weight_n = float(weight or 0)

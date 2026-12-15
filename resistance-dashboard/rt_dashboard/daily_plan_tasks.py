@@ -150,9 +150,6 @@ SHOP_LEAF_TITLE_RE = re.compile(
     r"^(Restock|Get|Add):",
     re.I,
 )
-LIFT_TITLE_RE = re.compile(
-    r"^(?P<name>.+?)\s+\((?P<detail>[^)]*)\)\s*$"
-)
 GROUP_META = {
     "training": {"title": "Training", "order": 1, "emoji": "🏋️"},
     "cardio": {"title": "Cardio", "order": 2, "emoji": "🏃"},
@@ -643,9 +640,11 @@ def lift_name_from_title(title: str) -> str:
         return ""
     if looks_like_meal_plan_title(text):
         return ""
-    match = LIFT_TITLE_RE.match(text)
-    if match:
-        return (match.group("name") or "").strip()
+    from .rx_format import split_lift_title
+
+    name, detail = split_lift_title(text)
+    if detail:
+        return name
     return ""
 
 
@@ -1014,6 +1013,14 @@ def _leaf_record(item: PlannedItem) -> dict:
         "title": str(item.title or "")[:200],
         "notes_extra": str(item.notes_extra or "")[:400],
     }
+    # Structured numbers win over the display title, so a reps-first
+    # string cannot flip the frozen sets/reps/volume.
+    if getattr(item, "sets", None) is not None:
+        record["sets"] = int(item.sets)
+    if getattr(item, "reps", None) is not None:
+        record["reps"] = int(item.reps)
+    if getattr(item, "weight_lbs", None) is not None:
+        record["weight_lbs"] = float(item.weight_lbs)
     record.update(frozen_prescription_fields(record))
     return record
 
@@ -1046,12 +1053,28 @@ def cached_training_objective(day: Optional[str]) -> Optional[dict]:
 
 
 def _item_from_leaf(raw: dict) -> PlannedItem:
-    return PlannedItem(
+    from .rx_format import split_lift_title
+
+    title = str(raw.get("title") or "")[:200]
+    item = PlannedItem(
         group="training",
         slug=str(raw.get("slug") or ""),
-        title=str(raw.get("title") or "")[:200],
+        title=title,
         notes_extra=str(raw.get("notes_extra") or "")[:400],
     )
+    name, detail = split_lift_title(title)
+    if detail:
+        item.name = name
+        if " \u00b7 " in detail:
+            item.cue = detail.split(" \u00b7 ", 1)[1].strip()
+    for key, cast in (("sets", int), ("reps", int), ("weight_lbs", float)):
+        if raw.get(key) is None or raw.get(key) == "":
+            continue
+        try:
+            setattr(item, key, cast(raw[key]))
+        except (TypeError, ValueError):
+            continue
+    return item
 
 
 def _objective_session_type(workout: Optional[dict]) -> str:
@@ -1901,6 +1924,11 @@ class PlannedItem:
     cal_label: str = ""  # bucket label without clock (Calendar title)
     item_name: str = ""
     portion_g: Optional[float] = None
+    name: str = ""
+    sets: Optional[int] = None
+    reps: Optional[int] = None
+    weight_lbs: Optional[float] = None
+    cue: str = ""
 
 
 @dataclass
@@ -1945,15 +1973,15 @@ def format_session_quest(letter: str, matched: int, planned: int, *, done: bool)
     if planned_n < matched_n:
         planned_n = matched_n
     noun = "lift" if planned_n == 1 else "lifts"
-    core = f"({matched_n} of {planned_n} {noun} as prescribed)"
+    progress = f"{matched_n} of {planned_n} {noun} as prescribed"
     name = session_display_name(letter)
     if done:
-        if name:
-            return f"{name} session complete {core}"
-        return f"Session complete {core}"
-    if name:
-        return f"Complete today's {name} session {core}"
-    return f"Complete today's session {core}"
+        head = f"{name} session complete" if name else "Session complete"
+    elif name:
+        head = f"Complete today's {name} session"
+    else:
+        head = "Complete today's session"
+    return f"{head} \u2014 {progress}"
 
 
 def session_quest_counts(workout: Optional[dict], open_lifts: int) -> Tuple[int, int]:
@@ -2120,6 +2148,64 @@ def _retitle_train_session_header(group, workout: dict) -> None:
         matched, planned = session_quest_counts(workout, len(lifts))
         done = bool((workout or {}).get("already_trained_today")) and not lifts
         it.title = format_session_quest(letter, matched, planned, done=done)[:200]
+        it.name = it.title.split(" \u2014 ", 1)[0]
+
+
+def _optional_count(value: Any) -> Optional[int]:
+    if value is None or value == "":
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _quest_item_fields(it: PlannedItem) -> dict:
+    """Structured lift fields for the quest card. Title stays the Tasks string."""
+    from .rx_format import format_rx, parse_rx, split_lift_title
+
+    name = str(getattr(it, "name", "") or "").strip()
+    cue = str(getattr(it, "cue", "") or "").strip()
+    sets = getattr(it, "sets", None)
+    reps = getattr(it, "reps", None)
+    weight = getattr(it, "weight_lbs", None)
+    if str(getattr(it, "slug", "") or "").startswith("ex-"):
+        parsed_name, detail = split_lift_title(str(it.title or ""))
+        if detail:
+            if not name:
+                name = parsed_name
+            if not cue and " \u00b7 " in detail:
+                cue = detail.split(" \u00b7 ", 1)[1].strip()
+            parsed_w, parsed_reps, parsed_sets = parse_rx(detail)
+            if sets is None:
+                sets = parsed_sets
+            if reps is None:
+                reps = parsed_reps
+            if weight is None:
+                weight = parsed_w
+    rx = None
+    rx_text = None
+    if sets is not None and reps is not None:
+        try:
+            sets_i = int(sets)
+            reps_i = int(reps)
+        except (TypeError, ValueError):
+            sets_i = reps_i = None
+        else:
+            weight_f = None
+            if weight is not None and weight != "":
+                try:
+                    weight_f = float(weight)
+                except (TypeError, ValueError):
+                    weight_f = None
+            rx = {"weight_lbs": weight_f, "reps": reps_i, "sets": sets_i}
+            rx_text = format_rx(weight_f, reps_i, sets_i)
+    return {
+        "name": name or None,
+        "rx": rx,
+        "rx_text": rx_text,
+        "cue": cue or None,
+    }
 
 
 def plan_from_today_board(today: dict, *, day: Optional[str] = None) -> List[PlannedGroup]:
@@ -2182,24 +2268,39 @@ def plan_from_today_board(today: dict, *, day: Optional[str] = None) -> List[Pla
             name = _quest_exercise_name(str(ex.get("name") or "").strip())
             if not name:
                 continue
-            bits = []
-            if ex.get("weight_lbs") is not None:
-                bits.append(f"{ex.get('weight_lbs')} lb")
-            if ex.get("sets") is not None and ex.get("reps") is not None:
-                bits.append(f"{ex.get('sets')}×{ex.get('reps')}")
+            from .rx_format import format_rx, lift_task_title
+
+            sets_n = _optional_count(ex.get("sets"))
+            reps_n = _optional_count(ex.get("reps"))
+            weight_raw = ex.get("weight_lbs")
+            weight_f = None
+            if weight_raw is not None and weight_raw != "":
+                try:
+                    weight_f = float(weight_raw)
+                except (TypeError, ValueError):
+                    weight_f = None
             # Catalog guard: no-history lift with no related log shows the cue,
-            # never a sets×reps row with a blank load.
+            # never a reps × sets row with a blank load.
             rx_any = ex.get("prescription") if isinstance(ex.get("prescription"), dict) else {}
             weight_text = ex.get("weight_text") or rx_any.get("weight_text")
-            if ex.get("weight_lbs") is None and weight_text:
-                bits.append(f"· {weight_text}")
-            detail = f"{name} ({' '.join(bits)})" if bits else name
+            cue = str(weight_text) if (weight_raw is None and weight_text) else ""
+            if sets_n is not None and reps_n is not None:
+                rx = format_rx(weight_f, reps_n, sets_n)
+                title = lift_task_title(name, rx, cue)
+            else:
+                title = name
+                cue = ""
             _g("training").items.append(
                 PlannedItem(
                     group="training",
                     slug=f"ex-{_slug(name)}",
-                    title=detail[:200],
+                    title=title[:200],
                     notes_extra=str(ex.get("rationale") or "")[:400],
+                    name=name,
+                    sets=sets_n,
+                    reps=reps_n,
+                    weight_lbs=weight_f,
+                    cue=cue,
                 )
             )
 
@@ -3535,6 +3636,7 @@ def ensure_daily_tasks(
                             "list_id": list_id if tid else None,
                             "group": g.group,
                             "meal_label": it.meal_label or None,
+                            **_quest_item_fields(it),
                         }
                     )
                     continue
@@ -3548,6 +3650,7 @@ def ensure_daily_tasks(
                         "list_id": list_id,
                         "group": g.group,
                         "meal_label": it.meal_label or None,
+                        **_quest_item_fields(it),
                     }
                 )
 
@@ -3740,6 +3843,7 @@ def _local_payload(
                     "group": g.group,
                     "meal_label": it.meal_label or None,
                     "local": True,
+                    **_quest_item_fields(it),
                 }
             )
         done_n = sum(1 for x in items if x["completed"])

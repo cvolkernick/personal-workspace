@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -12,6 +11,7 @@ from unittest import mock
 from rt_dashboard.agent_plan import overlay_workout_on_payload
 from rt_dashboard.agent_today import export_agent_today
 from rt_dashboard.daily_plan_tasks import plan_preview
+from rt_dashboard.rx_format import parse_rx, split_lift_title
 
 DAY = "2026-10-20"
 PLAN = [
@@ -32,9 +32,6 @@ STALE = {
         {"slug": "ex-db-shoulder-press", "title": "DB Shoulder Press (35.0 lb 1×5)", "sets": 1, "reps": 5, "weight_lbs": 35.0},
     ],
 }
-ROW = re.compile(r"^(?P<name>.+) \((?P<w>[\d.]+) lb (?P<s>\d+)×(?P<r>\d+)\)$")
-
-
 def _payload():
     local = {"session_type": "push", "exercises": [
         {"name": "DB Flat Press", "sets": 1, "reps": 5, "weight_lbs": 45},
@@ -62,9 +59,10 @@ def _quest_rows(payload, saved):
     rows = []
     for it in train["items"]:
         if str(it["slug"]).startswith("ex-"):
-            m = ROW.match(it["title"])
-            assert m, it["title"]
-            rows.append((m["name"], int(m["s"]), int(m["r"]), float(m["w"])))
+            name, detail = split_lift_title(it["title"])
+            weight, reps, sets = parse_rx(detail)
+            assert sets is not None and reps is not None and weight is not None, it["title"]
+            rows.append((name, int(sets), int(reps), float(weight)))
     return rows
 
 

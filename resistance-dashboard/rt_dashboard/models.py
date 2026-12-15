@@ -77,6 +77,12 @@ class SetEntry:
         """Log-shaped triple: ``225 lbs x 3 x 8``. This stays the logged pin."""
         return f"{_fmt_weight_lbs(self.weight_lbs)} lbs x {int(self.sets)} x {int(self.reps)}"
 
+    def display_label(self) -> str:
+        """Screen line: ``75 lb × 5 reps × 3 sets``. Not written to the log."""
+        from .rx_format import format_rx
+
+        return format_rx(self.weight_lbs, self.reps, self.sets)
+
     def to_dict(self) -> Dict[str, Any]:
         out: Dict[str, Any] = {
             "weight_lbs": self.weight_lbs,
@@ -134,6 +140,10 @@ class ExerciseEntry:
     def sets_label(self) -> str:
         return ", ".join(s.label() for s in self.sets)
 
+    @property
+    def sets_display(self) -> str:
+        return ", ".join(s.display_label() for s in self.sets)
+
     def to_dict(self) -> Dict[str, Any]:
         out = {
             "name": self.name,
@@ -145,6 +155,7 @@ class ExerciseEntry:
             "best_e1rm": self.best_e1rm,
             "best_working_weight": self.best_working_weight,
             "sets_label": self.sets_label,
+            "sets_display": self.sets_display,
         }
         source = getattr(self, "effective_load_source", None)
         if source:

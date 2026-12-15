@@ -3160,6 +3160,45 @@
     return Math.abs(n - Math.round(n)) < 1e-9 ? String(Math.round(n)) : String(n);
   }
 
+  function formatRx(weight, reps, sets) {
+    const count = (n, one, many) => {
+      const v = Number(n);
+      if (!Number.isFinite(v)) return n == null || n === "" ? "?" : String(n);
+      return `${v} ${v === 1 ? one : many}`;
+    };
+    const core = `${count(reps, "rep", "reps")} \u00d7 ${count(sets, "set", "sets")}`;
+    const w = Number(weight);
+    return Number.isFinite(w) && w > 0 ? `${fmtLoad(w)} lb \u00d7 ${core}` : core;
+  }
+
+  function parseRxDetail(text) {
+    const t = String(text || "");
+    const neu = /(?:(\d+(?:\.\d+)?)\s*lb\s*\u00d7\s*)?(\d+)(?:\s*reps?)?\s+\u00d7\s+(\d+)(?:\s*sets?)?/i.exec(t);
+    if (neu) return { reps: Number(neu[2]) };
+    return null;
+  }
+
+  function splitLiftTitle(title) {
+    const t = String(title || "").trim();
+    const neu = /^(.*?)\s+\u2014\s+(.+)$/.exec(t);
+    if (neu && parseRxDetail(neu[2])) {
+      return { name: neu[1].trim(), rx: neu[2].trim() };
+    }
+    const leg = /^(.*?)\s+\(([^)]*)\)\s*$/.exec(t);
+    if (leg) return { name: leg[1].trim(), rx: leg[2].trim() };
+    return { name: t, rx: "" };
+  }
+
+  function splitSessionTitle(title) {
+    const t = String(title || "").trim().replace(/\.$/, "");
+    const progress = "(\\d+\\s+of\\s+\\d+\\s+lifts?\\s+as\\s+prescribed|\\d+\\s+lifts?\\s+as\\s+prescribed)";
+    let m = t.match(new RegExp("^(.+?)\\s+\\u2014\\s+" + progress + "\\s*$", "i"));
+    if (m) return { name: m[1].trim(), sub: m[2].trim() };
+    m = t.match(new RegExp("^(.+?)\\s+\\(" + progress + "\\)\\s*$", "i"));
+    if (m) return { name: m[1].trim(), sub: m[2].trim() };
+    return { name: t, sub: "" };
+  }
+
   function firstSetPair(point) {
     const fs = point && point.first_set;
     if (!fs || fs.weight_lbs == null || fs.reps == null) return "";
@@ -7282,13 +7321,15 @@
       html += `<ul class="session-list" style="margin-top:0.5rem">`;
       items.forEach((ex) => {
         const rx = ex.prescription || {};
-        const w =
-          rx.weight_lbs != null && rx.weight_lbs !== ""
-            ? `${rx.weight_lbs} lb`
-            : rx.weight_text || ex.weight_text || "BW / choose load";
+        const numericLoad = rx.weight_lbs != null && rx.weight_lbs !== "" && Number(rx.weight_lbs) > 0;
+        const loadToken = numericLoad
+          ? ""
+          : (rx.weight_text || ex.weight_text || "BW / choose load");
+        const rxCore = formatRx(numericLoad ? rx.weight_lbs : null, rx.reps, rx.sets);
+        const rxLabel = loadToken ? `${loadToken} \u00d7 ${rxCore}` : rxCore;
         const muscles = (ex.primary_muscles || []).join(", ");
         const last = ex.last
-          ? `Last ${ex.last.date}: ${ex.last.weight_lbs} lb × ${ex.last.sets}×${ex.last.reps}`
+          ? `Last ${ex.last.date}: ${formatRx(ex.last.weight_lbs, ex.last.reps, ex.last.sets)}`
           : "No prior log";
         const credits = ex.set_credits
           ? Object.entries(ex.set_credits)
@@ -7297,7 +7338,7 @@
           : "";
         html += `<li>
           <div class="title">${ex.name}</div>
-          <div class="meta"><strong>${w} × ${rx.sets || "?"} × ${rx.reps || "?"}</strong>
+          <div class="meta"><strong>${rxLabel}</strong>
             · ${ex.movement || ""} · ${muscles}</div>
           <div class="meta muted" style="font-size:0.85rem">${ex.rationale || last}${
           credits ? ` · credits: ${credits}` : ""
@@ -7896,6 +7937,39 @@
       .replace(/"/g, "&quot;");
   }
 
+  function questCardParts(it, label) {
+    const item = it || {};
+    const text = label == null ? String(item.title || "") : String(label || "");
+    const slug = String(item.slug || "").toLowerCase();
+    let nameLine = text;
+    let subLine = "";
+    let cueLine = "";
+    if (slug === "train-session") {
+      const parts = splitSessionTitle(item.title || text);
+      nameLine = item.name || parts.name || text;
+      subLine = parts.sub || "";
+    } else if (slug.indexOf("ex-") === 0 || item.rx_text) {
+      const split = splitLiftTitle(item.title || text);
+      let rx = item.rx_text || (slug.indexOf("ex-") === 0 ? split.rx : "") || "";
+      cueLine = item.cue || "";
+      if (!cueLine && rx.indexOf(" \u00b7 ") !== -1) {
+        const bits = rx.split(" \u00b7 ");
+        rx = bits.shift() || "";
+        cueLine = bits.join(" \u00b7 ");
+      }
+      nameLine = item.name || (rx ? split.name : text);
+      subLine = rx;
+    }
+    const spoken = subLine ? `${nameLine}, ${subLine}` : text;
+    const html = subLine
+      ? `<span class="quest-card-text"><span class="quest-card-name">${escQuest(nameLine)}</span>` +
+        `<span class="quest-card-sub">${escQuest(subLine)}</span>` +
+        (cueLine ? `<span class="quest-card-sub quest-card-cue">${escQuest(cueLine)}</span>` : "") +
+        `</span>`
+      : `<span class="quest-card-text">${escQuest(nameLine)}</span>`;
+    return { html: html, spoken: spoken };
+  }
+
   function isFitdashOwnedQuestGroup(group) {
     const g = String(group || "").trim().toLowerCase();
     return (
@@ -8047,6 +8121,7 @@
             label = label.slice(it.meal_label.length + 1).trim();
           }
           const verb = liftDone ? "Uncheck" : "Complete";
+          const card = questCardParts(it, label);
           // Leaf with task_id + list_id is a real control (never native disabled —
           // disabled buttons drop clicks so document delegation cannot bind them).
           return `<button type="button" class="quest-card${ready ? "" : " quest-card-pending"}${done ? " is-done" : ""}"
@@ -8054,9 +8129,9 @@
             data-group="${escQuest(g.group || "")}" data-title="${escQuest(it.title || "")}"
             data-slug="${escQuest(it.slug || "")}"
             ${ready ? "" : 'aria-disabled="true"'} aria-pressed="${done ? "true" : "false"}"
-            aria-label="${verb}: ${escQuest(label)}">
+            aria-label="${verb}: ${escQuest(card.spoken)}">
             <span class="quest-card-mark" aria-hidden="true"></span>
-            <span class="quest-card-text">${escQuest(label)}</span>
+            ${card.html}
           </button>`;
         };
         Object.keys(byMeal).forEach((mealLab) => {
@@ -8622,13 +8697,8 @@
     const sets = ex && Array.isArray(ex.sets) ? ex.sets : [];
     const parts = [];
     sets.forEach((st) => {
-      if (!st) return;
-      const w =
-        st.weight_lbs != null && st.weight_lbs !== "" ? `${st.weight_lbs} lb` : "";
-      const sr =
-        st.sets != null && st.reps != null ? `${st.sets}×${st.reps}` : "";
-      const detail = [w, sr].filter(Boolean).join(" · ");
-      if (detail) parts.push(detail);
+      if (!st || st.sets == null || st.reps == null) return;
+      parts.push(formatRx(st.weight_lbs, st.reps, st.sets));
     });
     return parts.join(", ") || "movement logged";
   }
@@ -8648,7 +8718,7 @@
     const rows = lifts
       .map((ex) => {
         const detail = loggedLiftDetail(ex);
-        return `<li><div class="title">${ex.name}</div><div class="meta muted">${detail}</div></li>`;
+        return `<li><div class="title">${escQuest(ex.name)}</div><div class="meta quest-card-sub">${escQuest(detail)}</div></li>`;
       })
       .join("");
     box.innerHTML =

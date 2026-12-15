@@ -97,7 +97,10 @@ class StaleLegsOnPushDay(unittest.TestCase):
         train = [g for g in prev.get("groups") or [] if g.get("group") == "training"][0]
         titles = [it["title"] for it in train["items"] if str(it["slug"]).startswith("ex-")]
         self.assertEqual(len(titles), 3, titles)
-        self.assertTrue(all(t.split(" (")[0] in ("Bench Press", "Overhead Press", "Tricep Pushdown") for t in titles), titles)
+        from rt_dashboard.rx_format import split_lift_title
+
+        names = [split_lift_title(t)[0] for t in titles]
+        self.assertTrue(all(n in ("Bench Press", "Overhead Press", "Tricep Pushdown") for n in names), titles)
         self.assertFalse(any("RDL" in t or "Leg" in t for t in titles), titles)
 
     def test_uncatalogued_legacy_legs_rebuilt_when_disjoint(self):

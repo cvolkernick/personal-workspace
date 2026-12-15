@@ -28,6 +28,7 @@ from .assisted_load import (
     catalog_is_assisted,
 )
 from .models import ExerciseEntry, Session, SetEntry
+from .rx_format import format_rx
 
 CATALOG_PATH = "fitness/exercises/catalog.json"
 GOALS_PATH = "fitness/exercises/goals.json"
@@ -2273,13 +2274,13 @@ def prescribe(
                 rationale = (
                     f"{cont.get('label') or 'Return'} ({days_txt}): "
                     f"{anchor:g} lb assist last on {last['date']} → {weight:g} lb assist "
-                    f"(+{cut}% assistance), {sets}×{reps} to re-establish before progressing."
+                    f"(+{cut}% assistance), {format_rx(None, reps, sets)} to re-establish before progressing."
                 )
             else:
                 rationale = (
                     f"{cont.get('label') or 'Return'} ({days_txt}): "
                     f"{anchor:g} lb last on {last['date']} → {weight:g} lb "
-                    f"(−{cut}%), {sets}×{reps} to re-establish before progressing."
+                    f"(−{cut}%), {format_rx(None, reps, sets)} to re-establish before progressing."
                 )
         elif judged_reps < lo:
             step = load_step_lbs(catalog_ex, anchor, equipment)

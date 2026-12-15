@@ -228,12 +228,12 @@ def _fmt_lb(volume: float) -> str:
 
 
 def format_sets(sets: Sequence[SetEntry]) -> str:
-    """sets x reps x weight, one group at a time."""
+    """Load, reps, then sets. ASCII x because the PDF font is Latin-1."""
+    from .rx_format import format_rx
+
     parts = []
     for st in sets:
-        parts.append(
-            f"{int(st.sets)} x {int(st.reps)} @ {_fmt_weight(float(st.weight_lbs))} lb"
-        )
+        parts.append(format_rx(st.weight_lbs, st.reps, st.sets).replace("\u00d7", "x"))
     return ", ".join(parts)
 
 
