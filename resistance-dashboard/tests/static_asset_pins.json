@@ -1,7 +1,7 @@
 {
   "app.js": {
-    "sha256": "0cad61b9caf03a932641a30373922fbf6823db5d9f9cdde34edaefa9f8f93a42",
-    "v": "retire-cable-crunch-1"
+    "sha256": "49d9cc07971b6057cbbd0c0bebd277f5daf749b12ae2b70060d6f8ce75fda5f3",
+    "v": "lift-rx-1"
   },
   "biomarkers.js": {
     "sha256": "bc0a2bdc40ffc45fab4e8a0716754e67397fa8c0cef1481590b4243fd41a133e",
@@ -24,8 +24,8 @@
     "v": "bottle-charge-7"
   },
   "history-sets.js": {
-    "sha256": "8155696a2ee931df7f595f8f2d74c499c777d9f1786bdcec19435b53018f3128",
-    "v": "tonnage-1025-1"
+    "sha256": "c877d9df2b2a5cb792ebb1723c0812f8e84f9cb32263a844b165810b8962aae7",
+    "v": "lift-rx-1"
   },
   "meal-snapshot.js": {
     "sha256": "7f2baa873af4506ca19f647c74875c646024670fbff74e6f98236c7b59c161e2",
@@ -36,8 +36,8 @@
     "v": "phase-check-1"
   },
   "styles.css": {
-    "sha256": "774533293f5aac5beb744cdac181b2f37da31f657eca43f25ef74c97e16460f1",
-    "v": "td-lean-palette-1"
+    "sha256": "06fbd612026877c15077b1432b291e5928f2b10e85d243252a3d98ec52aee61d",
+    "v": "lift-rx-1"
   },
   "supergrok.js": {
     "sha256": "a8305965e54ca1659362eb7169fe7b0a61cd9579f4ccbf746ae3f0f2f4018139",

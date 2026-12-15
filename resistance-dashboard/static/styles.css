@@ -3200,6 +3200,27 @@ body.m-shell .quest-card {
   font-weight: 550;
 }
 
+.quest-card-text .quest-card-name,
+.ex-row .quest-card-name {
+  display: block;
+}
+
+.quest-card-text .quest-card-sub,
+.ex-row .quest-card-sub,
+.session-list .meta.quest-card-sub {
+  display: block;
+  margin-top: 0.12rem;
+  font-size: 0.76rem;
+  line-height: 1.3;
+  font-weight: 450;
+  color: var(--muted);
+}
+
+.quest-card-text .quest-card-cue {
+  margin-top: 0.08rem;
+  font-style: italic;
+}
+
 /* Collapsible heads in Today hub */
 .collapsible-head {
   appearance: none;

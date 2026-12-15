@@ -955,7 +955,7 @@ class TestCalorieBarCardLayout(unittest.TestCase):
         self.assertIn(".delta-fill.delta-left.band-green", css)
         self.assertIn(".delta-fill.delta-right.band-red", css)
         self.assertIn("band-amber", css)
-        self.assertIn("tonnage-1025-1", html)
+        self.assertIn("/history-sets.js?v=lift-rx-1", html)
         self.assertIn("recipe-planner-1288-2", html)
         legend = js.split("function renderTargetsAndRemaining", 1)[1].split(
             "function renderFoodLogsToday", 1

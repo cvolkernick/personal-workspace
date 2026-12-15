@@ -30,12 +30,7 @@ _SKIP_TITLE = re.compile(
     r"sleep —|sleep -|sleep battery)",
     re.I,
 )
-# Quest title baked by plan_from_today_board: "DB Press (50 lb 3×10)"
-_TITLE_DETAIL = re.compile(
-    r"^(?P<name>.+?)\s+\((?P<detail>[^)]*)\)\s*$"
-)
-_WEIGHT = re.compile(r"(\d+(?:\.\d+)?)\s*lb", re.I)
-_SETS_REPS = re.compile(r"(\d+)\s*[×x]\s*(\d+)")
+# Quest titles: "DB Press — 50 lb × 10 reps × 3 sets" and legacy "DB Press (50 lb 3×10)".
 
 
 def _norm(name: str) -> str:
@@ -176,7 +171,12 @@ def training_log_hit(
 
 
 def parse_quest_title(title: str) -> Dict[str, Any]:
-    """Pull exercise name + optional prescription baked into the quest title."""
+    """Pull exercise name + optional prescription baked into the quest title.
+
+    Accepts ``Name — 75 lb × 5 reps × 3 sets`` and legacy ``Name (75.0 lb 3×5)``.
+    """
+    from .rx_format import parse_rx, split_lift_title
+
     text = (title or "").strip()
     out: Dict[str, Any] = {
         "name": "",
@@ -186,25 +186,15 @@ def parse_quest_title(title: str) -> Dict[str, Any]:
     }
     if not text:
         return out
-    match = _TITLE_DETAIL.match(text)
-    if match:
-        out["name"] = match.group("name").strip()
-        detail = match.group("detail") or ""
-        w = _WEIGHT.search(detail)
-        sr = _SETS_REPS.search(detail)
-        if w:
-            try:
-                out["weight_lbs"] = float(w.group(1))
-            except (TypeError, ValueError):
-                out["weight_lbs"] = None
-        if sr:
-            try:
-                out["sets"] = int(sr.group(1))
-                out["reps"] = int(sr.group(2))
-            except (TypeError, ValueError):
-                out["sets"] = out["reps"] = None
+    name, detail = split_lift_title(text)
+    if not detail:
+        out["name"] = text
         return out
-    out["name"] = text
+    out["name"] = name
+    weight, reps, sets = parse_rx(detail)
+    out["weight_lbs"] = weight
+    out["reps"] = reps
+    out["sets"] = sets
     return out
 
 

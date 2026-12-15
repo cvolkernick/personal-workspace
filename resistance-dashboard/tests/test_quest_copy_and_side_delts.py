@@ -58,7 +58,7 @@ class QuestCopy(unittest.TestCase):
                 ],
             }
         )
-        self.assertEqual(text, "Complete today's Push session (4 of 5 lifts as prescribed)")
+        self.assertEqual(text, "Complete today's Push session — 4 of 5 lifts as prescribed")
         self.assertNotIn("SESSION", text)
         self.assertNotIn("(1 lift", text)
         self.assertNotIn("PUSH", text)
@@ -73,13 +73,13 @@ class QuestCopy(unittest.TestCase):
                 "exercises": [],
             }
         )
-        self.assertEqual(done, "Pull session complete (4 of 4 lifts as prescribed)")
+        self.assertEqual(done, "Pull session complete — 4 of 4 lifts as prescribed")
         one = format_session_quest("legs", 1, 1, done=False)
-        self.assertEqual(one, "Complete today's Legs session (1 of 1 lift as prescribed)")
+        self.assertEqual(one, "Complete today's Legs session — 1 of 1 lift as prescribed")
         self.assertNotIn("1 lifts", one)
         self.assertEqual(
             format_session_quest("session", 0, 2, done=True),
-            "Session complete (0 of 2 lifts as prescribed)",
+            "Session complete — 0 of 2 lifts as prescribed",
         )
         self.assertNotIn("SESSION", format_session_quest("", 2, 2, done=True))
 
@@ -96,7 +96,7 @@ class QuestCopy(unittest.TestCase):
         groups = plan_from_today_board(board, day="2026-11-18")
         training = next(g for g in groups if g.group == "training")
         title = next(it.title for it in training.items if it.slug == "train-session")
-        self.assertEqual(title, "Complete today's Push session (4 of 5 lifts as prescribed)")
+        self.assertEqual(title, "Complete today's Push session — 4 of 5 lifts as prescribed")
 
 
 class PrescribedMatchCount(unittest.TestCase):
@@ -208,7 +208,7 @@ class PrescribedMatchCount(unittest.TestCase):
         text = _train(after)
         self.assertEqual(
             text,
-            f"Complete today's Legs session ({matched} of {planned} lifts as prescribed)",
+            f"Complete today's Legs session — {matched} of {planned} lifts as prescribed",
         )
         self.assertNotIn("SESSION", text)
 

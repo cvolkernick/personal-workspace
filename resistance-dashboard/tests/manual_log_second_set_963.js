@@ -41,6 +41,8 @@ function extractFn(name) {
   throw new Error("unclosed " + name);
 }
 
+const fmtLoad = eval(`(${extractFn("fmtLoad")})`);
+const formatRx = eval(`(${extractFn("formatRx")})`);
 const loggedLiftDetail = eval(`(${extractFn("loggedLiftDetail")})`);
 
 function assert(cond, msg) {
@@ -57,12 +59,12 @@ const both = loggedLiftDetail({
     { weight_lbs: 90, sets: 1, reps: 6 },
   ],
 });
-assert(both === "85 lb · 1×8, 90 lb · 1×6", both);
+assert(both === "85 lb \u00d7 8 reps \u00d7 1 set, 90 lb \u00d7 6 reps \u00d7 1 set", both);
 
 const one = loggedLiftDetail({
   sets: [{ weight_lbs: 85, sets: 1, reps: 8 }],
 });
-assert(one === "85 lb · 1×8", one);
+assert(one === "85 lb \u00d7 8 reps \u00d7 1 set", one);
 
 const empty = loggedLiftDetail({ sets: [] });
 assert(empty === "movement logged", empty);

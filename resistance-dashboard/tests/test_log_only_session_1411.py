@@ -152,7 +152,7 @@ class LogOnlySessionDoesNotRecurse(unittest.TestCase):
         self.assertNotRegex(text, r"today's SESSION session")
         self.assertRegex(
             text,
-            rf"^{letter.title()} session complete \({matched} of \d+ lifts as prescribed\)$",
+            rf"^{letter.title()} session complete — {matched} of \d+ lifts as prescribed$",
         )
         self.assertNotIn("0 lifts", text)
 
@@ -428,7 +428,7 @@ class TodayErrorBannerStays(unittest.TestCase):
         sw = Path(__file__).resolve().parents[1].joinpath("static", "sw.js").read_text(
             encoding="utf-8"
         )
-        self.assertIn('const CACHE = "fitdash-shell-v191"', sw)
+        self.assertIn('const CACHE = "fitdash-shell-v192"', sw)
 
 
 if __name__ == "__main__":

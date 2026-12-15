@@ -340,8 +340,8 @@ class TodayLeafTitle(unittest.TestCase):
         ]}}
         groups = plan_from_today_board(today, day="2026-10-27")
         titles = [i.title for g in groups for i in g.items if i.slug.startswith("ex-")]
-        self.assertIn(f"Smith Flat Bench (2×7 · {FIND})", titles)
-        self.assertIn("DB Shoulder Press (30.0 lb 2×6)", titles)
+        self.assertIn(f"Smith Flat Bench — 7 reps × 2 sets · {FIND}", titles)
+        self.assertIn("DB Shoulder Press — 30 lb × 6 reps × 2 sets", titles)
 
 
 if __name__ == "__main__":
