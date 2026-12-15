@@ -1485,6 +1485,8 @@
             <dd>Pantry rows: id, name, category, qty, in_stock, updated_at, last_used_at, plus count, in_stock_count, and the pantry source.</dd>
             <dt><code>fitdash_logs</code> · read</dt>
             <dd>Food logs and workout sessions between from and to (default last 7 days, max 92): meal date, time, name, meal_type, calories, protein_g, carbs_g, fat_g, serving_label, source, log_id; session date, session_type, closed_at, volume, and exercise name, sets, and volume.</dd>
+            <dt><code>fitdash_weight</code> · read</dt>
+            <dd>Daily weigh-ins between from and to (default last 7 days, max 92): date, weight_lb, and source when the sample has one. One row per day; the first sample listed that day is the morning weigh-in.</dd>
             <dt><code>fitdash_plan</code> · read</dt>
             <dd>Stored plan only: today's date, workout, meal_plan, and nutrition, plus the week start, end, workout_plan, goals, and week nutrition. It does not generate a plan.</dd>
             <dt><code>fitdash_training</code> · read</dt>

@@ -27,7 +27,7 @@ from .service_auth import _token_match, service_token_from_headers
 
 AGENT_TOKEN_ENV = "FITDASH_AGENT_TOKEN"
 AGENT_READ_ALERT = "fitdash_agent_api_auth"
-SECTIONS = ("targets", "inventory", "logs", "plan", "training", "recovery")
+SECTIONS = ("targets", "inventory", "logs", "weight", "plan", "training", "recovery")
 MAX_LOG_DAYS = 92
 DEFAULT_LOG_DAYS = 7
 MACRO_KEYS = ("protein_g", "carbs_g", "fat_g", "fiber_g", "sugar_g", "sodium_mg")
@@ -369,6 +369,35 @@ def build_logs(
     return out, _max_ts(health_as_of, sess_as_of)
 
 
+def build_weight(
+    data: Dict[str, Any], rng: Tuple[str, str], health_as_of: Optional[str]
+) -> Tuple[Dict[str, Any], Optional[str]]:
+    """Daily weigh-ins in ``rng``. First sample of the day, via ``daily_bodyweight``."""
+    from .coach_weekly import daily_bodyweight
+
+    start, end = rng
+    by_day = daily_bodyweight(_d(data.get("health")))
+    rows = []
+    for day in sorted(by_day):
+        if not (start <= day <= end):
+            continue
+        sample = by_day[day]
+        rows.append(
+            {
+                "date": day,
+                "weight_lb": sample["weight_lbs"],
+                "source": sample.get("source"),
+            }
+        )
+    out = {
+        "from": start,
+        "to": end,
+        "weights": rows,
+        "note": "One row per day. The morning weigh-in is the first sample listed that day.",
+    }
+    return out, health_as_of
+
+
 def build_training(agent_today: Dict[str, Any]) -> Tuple[Dict[str, Any], Optional[str]]:
     out = dict(agent_today or {})
     week = _d(out.get("week"))
@@ -546,6 +575,12 @@ def respond_agent_read(
             if err:
                 return 400, {"ok": False, "error": "bad_range", "message": err}
             body, as_of = build_logs(data, _food_logs(data), rng, health_as_of)
+        elif section == "weight":
+            today = str(_d(data.get("meta")).get("local_today") or generated_at[:10])
+            rng, err = parse_range(query, today)
+            if err:
+                return 400, {"ok": False, "error": "bad_range", "message": err}
+            body, as_of = build_weight(data, rng, health_as_of)
         elif section == "recovery":
             body, as_of = build_recovery(data, health_as_of)
         else:

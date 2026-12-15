@@ -205,6 +205,47 @@ class SectionContract(unittest.TestCase):
         for q in ("from=bad", "from=2026-10-19&to=2026-10-01", "from=2026-01-01&to=2026-10-19"):
             self.assertEqual(_call("logs", AUTH, query=q)[0], 400, q)
 
+    def test_weight_series_uses_first_sample_and_the_logs_window(self):
+        dash = json.loads(json.dumps(DASH))
+        dash["health"]["weight"] = [
+            {"date": "2026-10-19", "weight_lbs": 180.24, "source": "google_fit"},
+            {"date": "2026-10-19", "weight_lbs": 181.0, "source": "later"},
+            {"date": "2026-10-18", "weight_lbs": 180.0},
+            {"date": "2026-10-01", "weight_lbs": 182.5, "source": "google_fit"},
+        ]
+        loaders = _Loaders()
+        loaders.dashboard = lambda: dash
+        status, missing = _call("weight", {})
+        self.assertEqual(status, 401)
+        self.assertEqual(missing["reason"], "missing")
+        status, bad = _call("weight", {"Authorization": "Bearer nope"})
+        self.assertEqual(status, 401)
+        self.assertEqual(bad["reason"], "invalid")
+        self.assertNotIn(TOKEN, json.dumps(bad))
+        status, body = _call("weight", AUTH, loaders=loaders)
+        self.assertEqual(status, 200, body)
+        data = body["data"]
+        self.assertEqual((data["from"], data["to"]), ("2026-10-13", "2026-10-19"))
+        self.assertEqual(
+            data["weights"],
+            [
+                {"date": "2026-10-18", "weight_lb": 180.0, "source": None},
+                {"date": "2026-10-19", "weight_lb": 180.24, "source": "google_fit"},
+            ],
+        )
+        self.assertNotIn("2026-10-01", [row["date"] for row in data["weights"]])
+        _, wide = _call("weight", AUTH, query="from=2026-10-01&to=2026-10-19", loaders=loaders)
+        self.assertEqual([row["date"] for row in wide["data"]["weights"]], ["2026-10-01", "2026-10-18", "2026-10-19"])
+        self.assertEqual(wide["data"]["weights"][0]["weight_lb"], 182.5)
+        # 92 days inclusive is the max. One day more is rejected, same as logs.
+        self.assertEqual(_call("weight", AUTH, query="from=2026-07-20&to=2026-10-19", loaders=loaders)[0], 200)
+        status, over = _call("weight", AUTH, query="from=2026-07-19&to=2026-10-19", loaders=loaders)
+        self.assertEqual(status, 400)
+        self.assertEqual(over["error"], "bad_range")
+        self.assertIn("92", over["message"])
+        for q in ("from=bad", "from=2026-10-19&to=2026-10-01"):
+            self.assertEqual(_call("weight", AUTH, query=q, loaders=loaders)[0], 400, q)
+
     def test_training_has_today_muscle_sets_guardrails(self):
         _, body = _call("training", AUTH)
         d = body["data"]
@@ -347,6 +388,25 @@ class HttpRoute(unittest.TestCase):
                 self.assertEqual(status, 200, body)
                 self.assertIn("generated_at", body)
                 self.assertIn("as_of", body)
+
+    def test_weight_bearer_returns_the_series(self):
+        dash = json.loads(json.dumps(DASH))
+        dash["health"]["weight"] = [
+            {"date": "2026-10-19", "weight_lbs": 180.2, "source": "google_fit"},
+            {"date": "2026-10-12", "weight_lbs": 181.0, "source": "google_fit"},
+        ]
+        fitdash_server.load_dashboard_data.return_value = dash
+        self.assertEqual(self._get("/api/agent/weight")[0], 401)
+        self.assertEqual(self._get("/api/agent/weight", "not-the-token")[0], 401)
+        status, body = self._get("/api/agent/weight", TOKEN)
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["section"], "weight")
+        self.assertEqual(body["data"]["weights"], [
+            {"date": "2026-10-19", "weight_lb": 180.2, "source": "google_fit"},
+        ])
+        status, over = self._get("/api/agent/weight?from=2026-01-01&to=2026-10-19", TOKEN)
+        self.assertEqual(status, 400)
+        self.assertEqual(over["error"], "bad_range")
 
 
 if __name__ == "__main__":

@@ -33,7 +33,7 @@ import httpx
 
 DEFAULT_BASE = "https://prism-gateway.tailb1085a.ts.net:10001"
 DEFAULT_TOKEN_FILE = "/workspace/.fitdash_agent_token"
-SECTIONS = ("targets", "inventory", "logs", "plan", "training", "recovery")
+SECTIONS = ("targets", "inventory", "logs", "weight", "plan", "training", "recovery")
 MAX_LOG_DAYS = 92
 
 # Returned-data notes for the More-tab catalog. Keep each ``returns`` string
@@ -62,6 +62,15 @@ TOOL_CATALOG = (
             "Food logs and workout sessions between from and to (default last 7 days, max 92): "
             "meal date, time, name, meal_type, calories, protein_g, carbs_g, fat_g, serving_label, source, log_id; "
             "session date, session_type, closed_at, volume, and exercise name, sets, and volume."
+        ),
+    },
+    {
+        "name": "fitdash_weight",
+        "access": "read",
+        "returns": (
+            "Daily weigh-ins between from and to (default last 7 days, max 92): "
+            "date, weight_lb, and source when the sample has one. "
+            "One row per day; the first sample listed that day is the morning weigh-in."
         ),
     },
     {
@@ -216,16 +225,24 @@ def fetch(section: str, params: dict[str, str] | None = None,
         raise FitDashError(f"FitDash API {label} returned non-JSON body") from None
 
 
-def fetch_logs(from_: str | None = None, to: str | None = None,
-               transport: httpx.BaseTransport | None = None) -> Any:
+def _window_params(section: str, from_: str | None, to: str | None) -> dict[str, str]:
     f, t = _check_date("from", from_), _check_date("to", to)
     if f and t:
         if f > t:
             raise FitDashError("from must be on or before to")
         if (t - f).days + 1 > MAX_LOG_DAYS:
-            raise FitDashError(f"logs range is at most {MAX_LOG_DAYS} days")
-    params = {k: v.isoformat() for k, v in (("from", f), ("to", t)) if v}
-    return fetch("logs", params, transport=transport)
+            raise FitDashError(f"{section} range is at most {MAX_LOG_DAYS} days")
+    return {k: v.isoformat() for k, v in (("from", f), ("to", t)) if v}
+
+
+def fetch_logs(from_: str | None = None, to: str | None = None,
+               transport: httpx.BaseTransport | None = None) -> Any:
+    return fetch("logs", _window_params("logs", from_, to), transport=transport)
+
+
+def fetch_weight(from_: str | None = None, to: str | None = None,
+                 transport: httpx.BaseTransport | None = None) -> Any:
+    return fetch("weight", _window_params("weight", from_, to), transport=transport)
 
 
 # Keep these aligned with rt_dashboard.coaching_targets.BOUNDS.
@@ -341,6 +358,11 @@ def build_server():
     def fitdash_logs(from_date: str | None = None, to_date: str | None = None) -> dict:
         """FitDash daily logs. Dates YYYY-MM-DD; default last 7 days, max 92 days."""
         return fetch_logs(from_date, to_date)
+
+    @mcp.tool()
+    def fitdash_weight(from_date: str | None = None, to_date: str | None = None) -> dict:
+        """Daily weigh-ins. Dates YYYY-MM-DD; default last 7 days, max 92 days."""
+        return fetch_weight(from_date, to_date)
 
     @mcp.tool()
     def fitdash_plan() -> dict:

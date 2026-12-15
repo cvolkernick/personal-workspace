@@ -12,6 +12,7 @@ is used. A settings override wins; otherwise the phase calendar applies.
 | `fitdash_targets` | `GET /api/agent/targets` |
 | `fitdash_inventory` | `GET /api/agent/inventory` |
 | `fitdash_logs(from_date?, to_date?)` | `GET /api/agent/logs?from=YYYY-MM-DD&to=YYYY-MM-DD` (default last 7 days, max 92) |
+| `fitdash_weight(from_date?, to_date?)` | `GET /api/agent/weight?from=YYYY-MM-DD&to=YYYY-MM-DD` (default last 7 days, max 92) |
 | `fitdash_plan` | `GET /api/agent/plan` |
 | `fitdash_training` | `GET /api/agent/training` |
 | `fitdash_recovery` | `GET /api/agent/recovery` |

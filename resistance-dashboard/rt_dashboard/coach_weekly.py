@@ -148,7 +148,11 @@ def daily_bodyweight(health: Any) -> Dict[str, Dict[str, Any]]:
         lbs = _f(raw.get("weight_lbs") if raw.get("weight_lbs") is not None else raw.get("lbs"))
         if len(day) != 10 or lbs is None or lbs <= 0 or day in out:
             continue
-        out[day] = {"date": day, "weight_lbs": round(lbs, 2)}
+        row = {"date": day, "weight_lbs": round(lbs, 2)}
+        src = raw.get("source")
+        if src not in (None, ""):
+            row["source"] = str(src)
+        out[day] = row
     return out
 
 
