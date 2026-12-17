@@ -265,6 +265,16 @@ def _log_ts(log: Dict[str, Any]) -> Optional[str]:
     return f"{day}T{t}" if t else day
 
 
+def _stock_flag(ing: Dict[str, Any]) -> Optional[str]:
+    """App stock flag in|low|out (same normalize_stock the Kitchen uses)."""
+    from .nutrition_planner import normalize_stock
+
+    try:
+        return normalize_stock(ing)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def build_inventory(
     rec: Dict[str, Any], food_logs: List[Dict[str, Any]]
 ) -> Tuple[Dict[str, Any], Optional[str]]:
@@ -292,6 +302,8 @@ def build_inventory(
                 "category": ing.get("category"),
                 "qty": qty,
                 "in_stock": ing.get("in_stock") if isinstance(ing.get("in_stock"), bool) else None,
+                "stock": _stock_flag(ing),
+                "unit": (str(ing.get("unit")).strip() or None) if isinstance(ing.get("unit"), str) else None,
                 "updated_at": ing.get("updated_at") or None,
                 "last_used_at": max(used) if used else None,
             }

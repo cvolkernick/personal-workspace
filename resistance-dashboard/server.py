@@ -3134,6 +3134,61 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             return super().do_GET()
         return super().do_GET()
 
+    def _agent_inventory_item(self, action: str, iid: str) -> None:
+        """Agent pantry item CRUD (create / edit / delete one ingredient).
+
+        Same Chris-bound FITDASH_INVENTORY_AGENT_TOKEN principal, row and
+        audit-first commit as /api/agent/inventory/stock.
+        """
+        from urllib.parse import unquote
+
+        from rt_dashboard import agent_write as aw
+
+        denied = aw.agent_write_gate(self.headers)
+        if denied:
+            self._send_json(denied, status=401)
+            return
+        iid = unquote(iid or "").strip()
+        store = aw.Store(file_client_factory=lambda: build_github_client(for_write=True))
+        try:
+            if action == "delete":
+                status, out = aw.delete_item(self.headers, iid, store)
+            else:
+                try:
+                    body = self._read_json()
+                except (ValueError, json.JSONDecodeError):
+                    self._send_json({"ok": False, "error": "bad_request", "message": "invalid JSON"}, status=400)
+                    return
+                if action == "create":
+                    status, out = aw.create_item(self.headers, body, store)
+                else:
+                    status, out = aw.edit_item(self.headers, iid, body, store)
+            self._send_json(out, status=status)
+        except Exception as e:  # noqa: BLE001
+            self._send_json({"ok": False, "error": "agent_write_failed", "message": type(e).__name__}, status=500)
+
+    def _agent_item_path_id(self):
+        from urllib.parse import urlparse
+
+        path = urlparse(self.path).path
+        if path.startswith("/api/agent/inventory/items/"):
+            return path[len("/api/agent/inventory/items/"):]
+        return None
+
+    def do_PATCH(self) -> None:  # noqa: N802
+        iid = self._agent_item_path_id()
+        if iid is None:
+            self._send_json({"ok": False, "error": "not_found"}, status=404)
+            return
+        self._agent_inventory_item("edit", iid)
+
+    def do_DELETE(self) -> None:  # noqa: N802
+        iid = self._agent_item_path_id()
+        if iid is None:
+            self._send_json({"ok": False, "error": "not_found"}, status=404)
+            return
+        self._agent_inventory_item("delete", iid)
+
     def do_POST(self) -> None:  # noqa: N802
         # Any write can change the payload. Bump before (no pre-write memo
         # hit) and again after the handler commits: a build that started
@@ -3164,7 +3219,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             if parsed.path == "/api/agent/coaching_targets":
                 # FITDASH_AGENT_TOKEN is checked in the handler. No session bypass.
                 self._request_user = None  # type: ignore[attr-defined]
-            elif parsed.path == "/api/agent/inventory/stock":
+            elif parsed.path == "/api/agent/inventory/stock" or parsed.path == "/api/agent/inventory/items" \
+                    or parsed.path.startswith("/api/agent/inventory/items/"):
                 # Token-only: Chris-bound FITDASH_INVENTORY_AGENT_TOKEN, checked
                 # in the handler below. No session, loopback or house-token bypass.
                 self._request_user = None  # type: ignore[attr-defined]
@@ -3699,6 +3755,10 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             except Exception as e:
                 self._send_json({"ok": False, "error": str(e)}, status=500)
             return
+        if parsed.path == "/api/agent/inventory/items":
+            return self._agent_inventory_item("create", "")
+        if parsed.path.startswith("/api/agent/inventory/items/"):
+            return self._agent_inventory_item("edit", parsed.path[len("/api/agent/inventory/items/"):])
         if parsed.path == "/api/agent/inventory/stock":
             # Narrow agent pantry write. Chris-bound inventory-agent token;
             # only in_stock / qty on existing items of that user's row.
