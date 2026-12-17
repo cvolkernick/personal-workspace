@@ -5636,6 +5636,7 @@ body.m-shell #alerts {
   stroke-width: 2;
   filter: drop-shadow(0 0 7px var(--muscle-glow)) brightness(1.14);
 }
+.body-region:focus:not(:focus-visible) { outline: none; }
 .body-region.is-dim { opacity: 0.13; }
 #muscle-sets-list li {
   border: 1px solid transparent;
