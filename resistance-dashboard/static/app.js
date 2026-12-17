@@ -9227,10 +9227,13 @@
     // muscle / status filter without module-level bindings.
     const ui = paintMuscleBodyMap.ui || (paintMuscleBodyMap.ui = { active: null, filter: null });
     const applyState = () => {
+      // Always read the latest redraw's statuses: handlers bound on the
+      // first draw must not keep stale colors after a data refresh.
+      const current = ui.byId || byId;
       root.querySelectorAll(".body-region").forEach((node) => {
         if (!node.classList) return;
         const id = node.getAttribute("data-muscle");
-        const state = muscleMapColor(byId[id]).state;
+        const state = muscleMapColor(current[id]).state;
         node.classList.toggle("is-active", ui.active === id);
         node.classList.toggle("is-dim", !!ui.filter && state !== ui.filter);
       });
@@ -9239,7 +9242,7 @@
         list.querySelectorAll("li").forEach((node, i) => {
           if (!node.classList) return;
           const id = ui.order[i];
-          const state = muscleMapColor(byId[id]).state;
+          const state = muscleMapColor(current[id]).state;
           node.classList.toggle("is-active", ui.active === id);
           node.classList.toggle("is-dim", !!ui.filter && state !== ui.filter);
         });
@@ -9253,6 +9256,8 @@
         });
       }
     };
+    ui.byId = byId;
+    ui.applyState = applyState;
     const regions = root.querySelectorAll(".body-region");
     regions.forEach((node) => {
       const id = node.getAttribute("data-muscle");
@@ -9275,7 +9280,7 @@
         const show = () => {
           ui.active = node.getAttribute("data-muscle");
           if (detail) detail.textContent = node.getAttribute("aria-label") || "";
-          applyState();
+          (ui.applyState || applyState)();
         };
         node.addEventListener("click", (event) => {
           event.preventDefault();
@@ -9299,7 +9304,7 @@
           chip.addEventListener("click", () => {
             const f = chip.getAttribute("data-muscle-filter");
             ui.filter = ui.filter === f ? null : f;
-            applyState();
+            (ui.applyState || applyState)();
           });
         });
         root.querySelectorAll("[data-muscle-view]").forEach((btn) => {

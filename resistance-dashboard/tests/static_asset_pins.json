@@ -1,6 +1,6 @@
 {
   "app.js": {
-    "sha256": "b58f6513b097eb9811c6e29578be9bf16f9d55f9e2eb992079e4f0972beac93f",
+    "sha256": "b6b448e15eeeb3ce982ccddd28f51a3273fcaebe79bf350af833e3d629d2b357",
     "v": "muscle-map-1"
   },
   "biomarkers.js": {
@@ -36,7 +36,7 @@
     "v": "phase-check-1"
   },
   "styles.css": {
-    "sha256": "4872591c5cc5d31d945ce7882eb3a3de801cab5766e8390edd40b7bc210f9d55",
+    "sha256": "5b73bc9d62573d0fc120c9858b6e6e488d08ffbe17139d8f25b25f2f31203b87",
     "v": "muscle-map-1"
   },
   "supergrok.js": {

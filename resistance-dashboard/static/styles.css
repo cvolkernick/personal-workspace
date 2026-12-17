@@ -5369,7 +5369,7 @@ body.m-shell #alerts {
   cursor: pointer;
   fill: #5c6b82;
 }
-.body-region:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.body-region:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .muscle-body-map-detail { margin: 0.45rem 0 0; font-size: 0.85rem; min-height: 1.2em; }
 
 /* FF-4 Phase check (Trends → Guardrails, full-width row in place of Progression). Display only. */
