@@ -106,12 +106,12 @@ class TrendsMuscleSetsPlacement(unittest.TestCase):
         self.assertIn("#muscle-sets-list {\n    grid-column: 2;", wide)
 
     def test_cache_bumped(self):
-        self.assertIn("/app.js?v=lift-rx-1", HTML)
-        self.assertIn("/app.js?v=lift-rx-1", SW)
-        self.assertIn('const CACHE = "fitdash-shell-v192"', SW)
+        self.assertIn("/app.js?v=muscle-map-1", HTML)
+        self.assertIn("/app.js?v=muscle-map-1", SW)
+        self.assertIn('const CACHE = "fitdash-shell-v193"', SW)
         self.assertNotIn("/app.js?v=muscle-map-1399", HTML)
         self.assertNotIn("/app.js?v=muscle-map-1399", SW)
-        self.assertIn("/styles.css?v=lift-rx-1", HTML)
+        self.assertIn("/styles.css?v=muscle-map-1", HTML)
 
 
 if __name__ == "__main__":

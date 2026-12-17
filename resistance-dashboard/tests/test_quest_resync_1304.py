@@ -20,9 +20,9 @@ class QuestResync1304(unittest.TestCase):
         self.assertIn("if (ok) lastQuestSyncAt = Date.now();", block)
 
     def test_cache_bump(self):
-        self.assertIn('const CACHE = "fitdash-shell-v192"', SW)
-        self.assertIn("/app.js?v=lift-rx-1", SW)
-        self.assertIn("/app.js?v=lift-rx-1", HTML)
+        self.assertIn('const CACHE = "fitdash-shell-v193"', SW)
+        self.assertIn("/app.js?v=muscle-map-1", SW)
+        self.assertIn("/app.js?v=muscle-map-1", HTML)
         self.assertNotRegex(SW + HTML, re.escape("compound-muscles-1299-1"))
 
 
