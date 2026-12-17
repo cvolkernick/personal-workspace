@@ -9223,6 +9223,36 @@
     rows.forEach((row) => {
       if (row && row.id) byId[row.id] = row;
     });
+    // Shared UI state lives on the function so re-renders keep the active
+    // muscle / status filter without module-level bindings.
+    const ui = paintMuscleBodyMap.ui || (paintMuscleBodyMap.ui = { active: null, filter: null });
+    const applyState = () => {
+      root.querySelectorAll(".body-region").forEach((node) => {
+        if (!node.classList) return;
+        const id = node.getAttribute("data-muscle");
+        const state = muscleMapColor(byId[id]).state;
+        node.classList.toggle("is-active", ui.active === id);
+        node.classList.toggle("is-dim", !!ui.filter && state !== ui.filter);
+      });
+      const list = $("muscle-sets-list");
+      if (list && list.querySelectorAll && Array.isArray(ui.order)) {
+        list.querySelectorAll("li").forEach((node, i) => {
+          if (!node.classList) return;
+          const id = ui.order[i];
+          const state = muscleMapColor(byId[id]).state;
+          node.classList.toggle("is-active", ui.active === id);
+          node.classList.toggle("is-dim", !!ui.filter && state !== ui.filter);
+        });
+      }
+      if (root.querySelectorAll) {
+        root.querySelectorAll("[data-muscle-filter]").forEach((chip) => {
+          if (!chip.classList) return;
+          const on = chip.getAttribute("data-muscle-filter") === ui.filter;
+          chip.classList.toggle("is-active", on);
+          chip.setAttribute("aria-pressed", on ? "true" : "false");
+        });
+      }
+    };
     const regions = root.querySelectorAll(".body-region");
     regions.forEach((node) => {
       const id = node.getAttribute("data-muscle");
@@ -9230,13 +9260,22 @@
       const color = muscleMapColor(row);
       node.setAttribute("class", "body-region map-" + color.state);
       node.style.fill = color.fill;
+      // Fill intensity encodes progress toward the target floor (mockup).
+      const sets = Number(row.sets);
+      const lo = Number(row.target_min);
+      node.style.fillOpacity =
+        color.state === "under" && isFinite(sets) && isFinite(lo) && lo > 0
+          ? String(0.52 + 0.48 * Math.min(1, Math.max(0, sets / lo)))
+          : "0.96";
       node.setAttribute("tabindex", "0");
       node.setAttribute("role", "button");
       const text = row.detail || (row.label ? row.label + " · no programmed lift" : id);
       node.setAttribute("aria-label", text);
       if (!node.dataset.mapBound) {
         const show = () => {
+          ui.active = node.getAttribute("data-muscle");
           if (detail) detail.textContent = node.getAttribute("aria-label") || "";
+          applyState();
         };
         node.addEventListener("click", (event) => {
           event.preventDefault();
@@ -9253,6 +9292,34 @@
         node.dataset.mapBound = "1";
       }
     });
+    if (!root.dataset || !root.dataset.muscleUiBound) {
+      if (root.dataset) root.dataset.muscleUiBound = "1";
+      if (root.querySelectorAll) {
+        root.querySelectorAll("[data-muscle-filter]").forEach((chip) => {
+          chip.addEventListener("click", () => {
+            const f = chip.getAttribute("data-muscle-filter");
+            ui.filter = ui.filter === f ? null : f;
+            applyState();
+          });
+        });
+        root.querySelectorAll("[data-muscle-view]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const view = btn.getAttribute("data-muscle-view");
+            root.querySelectorAll("[data-muscle-view]").forEach((b) => {
+              b.setAttribute("aria-pressed", b === btn ? "true" : "false");
+              if (b.classList) b.classList.toggle("is-active", b === btn);
+            });
+            root.querySelectorAll("[data-muscle-figure]").forEach((fig) => {
+              const which = fig.getAttribute("data-muscle-figure");
+              fig.hidden = view !== "both" && view !== which;
+            });
+            const views = root.querySelector ? root.querySelector(".muscle-body-map-views") : null;
+            if (views && views.classList) views.classList.toggle("is-single", view !== "both");
+          });
+        });
+      }
+    }
+    applyState();
   }
 
   function renderMuscleSets(data) {
@@ -9294,14 +9361,63 @@
       if (entry && entry.id && !mapById[entry.id]) mapById[entry.id] = entry;
     });
     const order = Object.keys(labels).filter((id) => muscles[id]);
+    // Progress bar: fill = sets, pale zone = target band, tick = 4w average.
+    const barMax = 14;
+    const pct = (n) => Math.min(100, Math.max(0, (Number(n) / barMax) * 100));
+    const barHtml = (row, mapRow, color) => {
+      const lo = mapRow && mapRow.target_min != null ? Number(mapRow.target_min) : NaN;
+      const hi = mapRow && mapRow.target_max != null ? Number(mapRow.target_max) : NaN;
+      if (!isFinite(lo) || !isFinite(hi)) return "";
+      const plus = /\+/.test(String(row.target || ""));
+      const zoneWidth = plus ? 100 - pct(lo) : Math.max(1.6, pct(hi) - pct(lo));
+      const avg = row.trend_4w == null ? "" :
+        `<span class="muscle-bar-avg" style="left:${pct(row.trend_4w)}%" title="4-week average ${phaseBaroEsc(String(row.trend_4w))}"></span>`;
+      return `<span class="muscle-bar" aria-hidden="true"><span class="muscle-bar-zone${plus ? " is-plus" : ""}" style="left:${pct(lo)}%;width:${zoneWidth}%"></span><span class="muscle-bar-fill map-${phaseBaroEsc(color.state)}" style="width:${pct(row.proper_sets)}%;background:${color.fill}"></span>${avg}</span>`;
+    };
     list.innerHTML = order
       .map((id) => {
         const row = muscles[id] || {};
         const color = muscleMapColor(mapById[id]);
         const trend = row.trend_4w == null ? "" : ` · 4w ${row.trend_4w}`;
-        return `<li><span class="muscle-map-dot map-${phaseBaroEsc(color.state)}" style="background:${color.fill}" aria-label="${phaseBaroEsc(color.label)}"></span> ${phaseBaroEsc(labels[id] || id)} · ${phaseBaroEsc(String(row.proper_sets))} · target ${phaseBaroEsc(String(row.target || ""))}${phaseBaroEsc(trend)}</li>`;
+        return `<li><span class="muscle-map-dot map-${phaseBaroEsc(color.state)}" style="background:${color.fill}" aria-label="${phaseBaroEsc(color.label)}"></span> ${phaseBaroEsc(labels[id] || id)} · ${phaseBaroEsc(String(row.proper_sets))} · target ${phaseBaroEsc(String(row.target || ""))}${phaseBaroEsc(trend)}${barHtml(row, mapById[id], color)}</li>`;
       })
       .join("");
+    // Hovering / focusing a row highlights the figure regions (and back).
+    if (list.querySelectorAll) {
+      const detail = $("muscle-map-detail");
+      const ui0 = paintMuscleBodyMap.ui || (paintMuscleBodyMap.ui = { active: null, filter: null });
+      ui0.order = order;
+      list.querySelectorAll("li").forEach((node, i) => {
+        node.setAttribute("tabindex", "0");
+        const show = () => {
+          const id = order[i];
+          const ui = paintMuscleBodyMap.ui || (paintMuscleBodyMap.ui = { active: null, filter: null });
+          ui.active = id;
+          const mapRow = mapById[id];
+          if (detail && mapRow && mapRow.detail) detail.textContent = mapRow.detail;
+          paintMuscleBodyMap(report);
+        };
+        node.addEventListener("mouseenter", show);
+        node.addEventListener("focus", show);
+        node.addEventListener("click", show);
+      });
+    }
+    const summary = $("muscle-sets-summary");
+    if (summary) {
+      const counts = { under: 0, on: 0, over: 0 };
+      let total = 0;
+      order.forEach((id) => {
+        const state = muscleMapColor(mapById[id]).state;
+        if (counts[state] != null) counts[state] += 1;
+        total += Number((muscles[id] || {}).proper_sets) || 0;
+      });
+      const totalLabel = String(Math.round(total * 100) / 100);
+      summary.innerHTML =
+        `<span class="muscle-sum-chip"><span class="muscle-map-dot map-under"></span><strong>${counts.under}</strong> under</span>` +
+        `<span class="muscle-sum-chip"><span class="muscle-map-dot map-on"></span><strong>${counts.on}</strong> on target</span>` +
+        `<span class="muscle-sum-chip"><span class="muscle-map-dot map-over"></span><strong>${counts.over}</strong> over</span>` +
+        `<span class="muscle-sum-chip"><strong>${phaseBaroEsc(totalLabel)}</strong> total sets</span>`;
+    }
     if (sub) {
       const cap = budget.cap == null ? "no cap yet" : `cap ${budget.cap}`;
       const win = report && report.window;
