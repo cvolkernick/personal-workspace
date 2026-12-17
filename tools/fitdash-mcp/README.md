@@ -91,3 +91,24 @@ python3 -m pytest -q tools/fitdash-mcp/tests
 HTTP is mocked with `httpx.MockTransport`; tests cover pass-through JSON,
 401 handling, unreachable host, token redaction, logs range validation,
 coaching-target bounds, and tool registration.
+
+
+## Ingredient inventory tools (live connector server.py)
+
+The registered user-fitdash connector on the box runs /workspace/fitdash-mcp/server.py
+(via the fitdash_mcp.py uv shim). tools/fitdash-mcp/server.py is that file, tracked
+here, plus inventory_tools.py.
+
+| Tool | Endpoint | Token |
+|------|----------|-------|
+| list_ingredients(stock?, query?, ingredient_id?) | GET /api/agent/inventory | read agent token |
+| create_ingredient(name, stock?, qty?, unit?, category?, serving_g?, serving_label?) | POST /api/agent/inventory/items | inventory agent token |
+| edit_ingredient(ingredient_id, name?, stock?, qty?, unit?, clear_qty?, clear_unit?) | PATCH /api/agent/inventory/items/<id> | inventory agent token |
+| delete_ingredient(ingredient_id) | DELETE /api/agent/inventory/items/<id> | inventory agent token |
+
+stock is the app flag in / low / out. qty is a number >= 0. unit is an optional
+short string (max 24 chars) stored on the ingredient inside the
+nutrition_inventory JSON payload; no schema change. Create refuses an existing
+id or name (409). Delete refuses an ingredient that saved recipes still use (409).
+Writes use FITDASH_INVENTORY_AGENT_TOKEN_FILE (default
+/workspace/.fitdash_inventory_agent_token).
