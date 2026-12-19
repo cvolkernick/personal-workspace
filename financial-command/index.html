@@ -2418,6 +2418,84 @@
       #auto-fleet-panel .af-kpis { grid-template-columns: 1fr 1fr; }
       #auto-fleet-panel .af-kpi .v { font-size: 0.95rem; }
     }
+
+    /* ── Glance A2 Dark Glass (Chris pick Dec 18 2026) ──
+       Scoped to Glance panel + tab shell; other tabs keep prior styling. */
+    body {
+      background:
+        radial-gradient(900px 500px at 15% -10%, rgba(245,197,66,.13), transparent 60%),
+        radial-gradient(800px 520px at 90% 0, rgba(91,159,212,.18), transparent 55%),
+        radial-gradient(700px 600px at 50% 110%, rgba(61,214,140,.08), transparent 60%),
+        #070a12;
+    }
+    [data-m-panel="glance"].card,
+    [data-m-panel="glance"].advisor-fold,
+    #glance-hero,
+    #status-split .status-tile {
+      background: linear-gradient(160deg, rgba(255,255,255,.085), rgba(255,255,255,.032));
+      border: 1px solid rgba(255,255,255,.13);
+      border-radius: 20px;
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      box-shadow: 0 24px 60px rgba(0,0,0,.32);
+    }
+    #glance-hero { padding: 1.15rem 1.25rem; position: relative; overflow: hidden; }
+    #glance-hero.yellow { border-color: rgba(245,197,66,.45); }
+    #glance-hero.red { border-color: rgba(255,107,107,.5); background: linear-gradient(160deg, rgba(255,107,107,.12), rgba(255,255,255,.03)); }
+    #glance-hero.green { border-color: rgba(61,214,140,.45); }
+    #glance-hero .hero-state { font-size: clamp(1.7rem, 5vw, 2.6rem); font-weight: 850; letter-spacing: -.03em; text-transform: none; }
+    #glance-hero .hero-why { color: #b7c6d6; font-size: .95rem; }
+    #glance-hero .hero-cta { font-size: 1.02rem; }
+    #glance-hero .bar-track { height: .62rem; background: rgba(255,255,255,.10); border: 0; }
+    #glance-hero .bar-fill.warn { background: linear-gradient(90deg,#f08a3c,#f5c542); }
+    #glance-hero .bar-fill.ok { background: linear-gradient(90deg,#2bb673,#3dd68c); }
+    #kpi-grid { gap: .65rem; }
+    #kpi-grid .kpi {
+      background: linear-gradient(160deg, rgba(255,255,255,.09), rgba(255,255,255,.035));
+      border: 1px solid rgba(255,255,255,.13);
+      border-radius: 20px;
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      box-shadow: 0 18px 44px rgba(0,0,0,.30);
+      padding: .85rem .9rem .7rem;
+      min-height: 8.6rem;
+      display: flex; flex-direction: column;
+      transition: transform .2s, border-color .2s;
+    }
+    #kpi-grid .kpi:hover { transform: translateY(-3px); border-color: rgba(255,255,255,.28); filter: none; }
+    #kpi-grid .kpi .k { font-size: .66rem; letter-spacing: .13em; font-weight: 800; color: #93a6ba; }
+    #kpi-grid .kpi .k::before { content: ""; width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 6px; background: #93a6ba; }
+    #kpi-grid .kpi.tone-yellow .k::before { background: var(--yellow); }
+    #kpi-grid .kpi.tone-orange .k::before { background: var(--orange); }
+    #kpi-grid .kpi.tone-green .k::before { background: var(--green); }
+    #kpi-grid .kpi.tone-red .k::before { background: var(--red); }
+    #kpi-grid .kpi .v { font-size: 1.45rem; font-weight: 820; letter-spacing: -.035em; color: #eef3f8; margin-top: .3rem; }
+    #kpi-grid .kpi.tone-yellow .v { color: #eef3f8; }
+    #kpi-grid .kpi.tone-orange .v { color: #eef3f8; }
+    #kpi-grid .kpi.tone-green .v { color: #eef3f8; }
+    #kpi-grid .kpi.tone-red .v { color: var(--red); }
+    #kpi-grid .kpi .s { font-size: .72rem; color: #a9bccf; white-space: normal; }
+    #kpi-grid .kpi-pair .kpi { min-height: 8.6rem; padding: .7rem .65rem .55rem; }
+    #kpi-grid .kpi-pair .kpi .v { font-size: 1.02rem; }
+    .kpi-spark { width: 100%; height: 38px; margin-top: auto; padding-top: .45rem; display: block; overflow: visible; }
+    .kpi-spark polyline { fill: none; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+    .kpi-spark polygon { opacity: .16; }
+    .kpi-trend { font-size: .66rem; font-weight: 750; margin-left: .35rem; white-space: nowrap; }
+    .kpi-trend.up { color: var(--green); } .kpi-trend.down { color: var(--orange); } .kpi-trend.flat { color: #93a6ba; }
+    .kpi-spark-note { margin-top: auto; padding-top: .45rem; font-size: .62rem; color: #7f93a9; }
+    body.m-shell .mobile-tabbar .tab-btn.active { background: #fff; color: #0b0f14; border-radius: 999px; }
+    @media (max-width: 720px) {
+      body.m-shell .mobile-tabbar {
+        left: 50%; right: auto; transform: translateX(-50%);
+        bottom: calc(.7rem + env(safe-area-inset-bottom, 0px));
+        width: min(96vw, 34rem);
+        border-radius: 999px; border: 1px solid rgba(255,255,255,.15);
+        background: rgba(13,18,28,.86); backdrop-filter: blur(18px);
+        box-shadow: 0 20px 50px rgba(0,0,0,.5);
+        padding: .35rem;
+      }
+      #kpi-grid .kpi { min-height: 7.6rem; }
+    }
   </style>
 </head>
 <body>
@@ -4426,6 +4504,55 @@
         cardDeposit > 0 && Number.isFinite(cardOwed)
           ? Math.round((cardOwed / cardDeposit) * 100) + "%"
           : money(cardOwed);
+      // KPI sparklines (A2): no server history exists, so record real observed
+      // values client-side (throttled, 7d window) and hide until >=2 points.
+      const SPARK_KEY = "fcc-kpi-history-v1";
+      const SPARK_COLORS = { red: "#ff6b6b", orange: "#f08a3c", yellow: "#f5c542", green: "#3dd68c", muted: "#7db8e8" };
+      function sparkSeries(id, value) {
+        let hist = {};
+        try { hist = JSON.parse(localStorage.getItem(SPARK_KEY) || "{}") || {}; } catch (e) { hist = {}; }
+        const now = Date.now(), cutoff = now - 7 * 24 * 3600 * 1000;
+        let pts = (Array.isArray(hist[id]) ? hist[id] : []).filter(
+          (pt) => pt && pt.t >= cutoff && Number.isFinite(pt.v)
+        );
+        if (Number.isFinite(value)) {
+          const last = pts[pts.length - 1];
+          if (!last || now - last.t > 3600 * 1000 || last.v !== value && now - last.t > 15 * 60 * 1000) {
+            pts.push({ t: now, v: value });
+            hist[id] = pts.slice(-200);
+            try { localStorage.setItem(SPARK_KEY, JSON.stringify(hist)); } catch (e) {}
+          }
+        }
+        return pts;
+      }
+      function sparkHtml(k) {
+        if (!k.sparkId) return "";
+        const pts = sparkSeries(k.sparkId, k.sparkValue);
+        if (pts.length < 2)
+          return `<div class="kpi-spark-note">trend collecting…</div>`;
+        const vals = pts.map((pt) => pt.v);
+        const min = Math.min(...vals), max = Math.max(...vals), span = max - min || 1;
+        const xy = pts.map((pt, i) => [
+          pts.length === 1 ? 100 : (i / (pts.length - 1)) * 100,
+          34 - ((pt.v - min) / span) * 28,
+        ]);
+        const line = xy.map((c) => c.map((n) => n.toFixed(1)).join(",")).join(" ");
+        const color = SPARK_COLORS[k.tone] || SPARK_COLORS.muted;
+        const gid = "sg-" + k.sparkId.replace(/[^a-z0-9]/gi, "");
+        const delta = vals[vals.length - 1] - vals[0];
+        const trend = Math.abs(delta) < span * 0.02 && delta === 0 ? "flat" : delta > 0 ? "up" : delta < 0 ? "down" : "flat";
+        const arrow = trend === "up" ? "▲" : trend === "down" ? "▼" : "—";
+        const days = Math.max(1, Math.round((pts[pts.length - 1].t - pts[0].t) / 86400000));
+        return (
+          `<div class="kpi-trend ${trend}">${arrow} ${days}d</div>` +
+          `<svg class="kpi-spark" viewBox="0 0 100 38" preserveAspectRatio="none" aria-hidden="true">` +
+          `<defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1">` +
+          `<stop offset="0" stop-color="${color}"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs>` +
+          `<polygon points="0,38 ${line} 100,38" fill="url(#${gid})"/>` +
+          `<polyline points="${line}" stroke="${color}" vector-effect="non-scaling-stroke"/>` +
+          `<circle cx="${xy[xy.length - 1][0].toFixed(1)}" cy="${xy[xy.length - 1][1].toFixed(1)}" r="3" fill="${color}"/></svg>`
+        );
+      }
       const kpis = [
         {
           k: "USDC",
@@ -4437,6 +4564,7 @@
           target: "cash-credit",
           tone: tWorking.tone,
           why: tWorking.why,
+          sparkId: "working-usdc", sparkValue: Number(workingUsdc),
         },
         {
           k: "Card",
@@ -4445,6 +4573,7 @@
           target: "cash-credit",
           tone: tCard.tone,
           why: tCard.why,
+          sparkId: "card-util", sparkValue: cardDeposit > 0 ? (cardOwed / cardDeposit) * 100 : NaN,
         },
         {
           k: "LTV",
@@ -4453,6 +4582,7 @@
           target: "panel-settings",
           tone: tLtv.tone,
           why: tLtv.why,
+          sparkId: "ltv", sparkValue: ltvVal == null ? NaN : Number(ltvVal),
         },
         {
           k: "NAV",
@@ -4468,6 +4598,7 @@
           target: "fund-manager-card",
           tone: tAgent.tone,
           why: tAgent.why,
+          sparkId: "nav", sparkValue: Number(agentNav),
         },
         {
           k: "Daily flow",
@@ -4479,6 +4610,11 @@
           why: dailyFlowWhy(),
           wrap: true,
           flow: true,
+          sparkId: "daily-flow-net",
+          sparkValue:
+            dailyFlow && dailyFlow.ok && dailyFlow.days
+              ? (dailyFlow.inflow - dailyFlow.outflow) / dailyFlow.days
+              : NaN,
         },
       ];
       document.getElementById("kpi-grid").innerHTML = kpis
@@ -4497,7 +4633,9 @@
             `${escapeHtml(why)}</div>` +
             `<div class="k">${escapeHtml(k.k)}</div>` +
             `<div class="${vClass}">${k.v}</div>` +
-            `<div class="s">${escapeHtml(k.s)}</div></div>`
+            `<div class="s">${escapeHtml(k.s)}</div>` +
+            sparkHtml(k) +
+            `</div>`
           );
         })
         .join("");
