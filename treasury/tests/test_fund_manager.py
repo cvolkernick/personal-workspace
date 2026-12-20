@@ -75,11 +75,15 @@ class TestFundPolicy(unittest.TestCase):
         wl = load_watchlist()
         entries = { (e.get("symbol") or "").upper(): e for e in (wl.get("entries") or []) }
         self.assertIn("BE", entries)
-        self.assertEqual(entries["BE"].get("status"), "pass")
+        # Chris 2026-12-20 locked sleeves: BE unblocked and active in the Energy pool.
+        self.assertEqual(entries["BE"].get("status"), "ready")
+        self.assertEqual(entries["BE"].get("sub_sleeve"), "energy")
         self.assertTrue((wl.get("policy") or {}).get("auto_buy", False))
         p = load_fund_policy()
         self.assertEqual((p.get("watchlist") or {}).get("path"), "investment/watchlist.json")
-        self.assertIn("BE", [str(s).upper() for s in ((p.get("guardrails") or {}).get("blocked_symbols") or [])])
+        self.assertNotIn("BE", [str(s).upper() for s in ((p.get("guardrails") or {}).get("blocked_symbols") or [])])
+        self.assertIn("BE", [str(s).upper() for s in p["execution"]["broker_adapter"]["symbol_allowlist"]])
+        self.assertIn("BE", p["targets"]["deploy"]["sleeves"]["energy"]["seed_symbols"])
         self.assertNotIn("BE", [str(s).upper() for s in ((p.get("sleeves") or {}).get("energy_opportunistic") or {}).get("watchlist_symbols") or []])
         summary = watchlist_summary(p)
         self.assertIn("BE", summary["symbols"])
@@ -134,7 +138,7 @@ class TestFundPolicy(unittest.TestCase):
             self.assertTrue(data)
 
     def test_investment_sot_no_contradiction(self):
-        """#618: sleeve lists, watchlist, pins, and blocked BE stay aligned."""
+        """#618: sleeve lists, watchlist, pins, and unblocked BE stay aligned."""
         p = load_fund_policy()
         wl = load_watchlist()
         entries = { (e.get("symbol") or "").upper(): e for e in (wl.get("entries") or []) }
@@ -147,13 +151,14 @@ class TestFundPolicy(unittest.TestCase):
             for s in ((p.get("sleeves") or {}).get("energy_opportunistic") or {}).get("watchlist_symbols") or []
         ]
         core = [str(s).upper() for s in ((p.get("allowlist") or {}).get("core") or [])]
-        for sym in ("GOOGL", "AAPL", "NVDA", "PLTR", "AMZN", "EVGO", "RKLB"):
+        for sym in ("GOOGL", "AAPL", "NVDA", "PLTR", "AMZN", "EVGO", "META", "BE"):
             self.assertIn(sym, stocks_wl)
             self.assertEqual(entries[sym].get("status"), "ready")
         for sym in ("CCJ", "BWXT"):
             self.assertIn(sym, energy_wl)
             self.assertEqual(entries[sym].get("status"), "ready")
-        self.assertNotIn("BE", stocks_wl + energy_wl + core)
+        self.assertNotIn("RKLB", stocks_wl + energy_wl + core)
+        self.assertNotIn("RKLB", entries)  # removed by Chris 2026-12-20
         pins_path = ROOT / "investment" / "consider_share.json"
         pins = json.loads(pins_path.read_text(encoding="utf-8"))
         pin_map = pins.get("pins") or {}

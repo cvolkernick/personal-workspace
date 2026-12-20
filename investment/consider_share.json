@@ -5,7 +5,7 @@
   "unit": "new_money_consider_share_pct",
   "sum_to": 100,
   "basis": "percent_of_stocks_growth_sleeve",
-  "basis_note": "Chris 2026-12-19 12:37 AM ET replaced fixed ticker pins inside Stocks sleeves with a 3-level dynamic allocation waterfall: Level 1 60/40 Stocks vs Sound Money & Digital Credit (35% BTC+DC + 5% GLDM), Level 2 most underweight sub-sleeve with every Stocks sub-sleeve as a dynamic pool (Autonomy 17.5%, Space 17.5%, Pure AI 5%, AI Defense 10%, Energy 10% = 60% whole fund), Level 3 point-in-time ticker selection across holdings + watchlist candidates tagged to the winning sub-sleeve, auto-buying without per-buy approval including first-time watchlist names. Buy-only, no sells. Box-local commit bc0bb821 remains superseded and is not restored.",
+  "basis_note": "Chris 2026-12-19 12:37 AM ET replaced fixed ticker pins inside Stocks sleeves with a 3-level dynamic allocation waterfall: Level 1 60/40 Stocks vs Sound Money & Digital Credit (35% BTC+DC + 5% GLDM), Level 2 most underweight sub-sleeve with every Stocks sub-sleeve as a dynamic pool (Autonomy 17.5%, Space 17.5%, Pure AI 5%, AI Defense 10%, Energy 10% = 60% whole fund), Level 3 point-in-time ticker selection across holdings + watchlist candidates tagged to the winning sub-sleeve, auto-buying without per-buy approval including first-time watchlist names. Buy-only, no sells. Box-local commit bc0bb821 remains superseded and is not restored. | Chris 2026-12-20 locked Agentic Fund sleeve structure (relayed by Grok): Stocks 60% = Autonomy & Robotics (autonomy_robotics) 20 / AI Infrastructure (ai_infra) 20 / Cybersecurity (cybersecurity) 10 / Energy (energy) 10; Sound Money 40% = BTC+DC 35 + GLDM 5 unchanged. RKLB removed; META added to AI Infrastructure; BE unblocked and active in Energy.",
   "not_a_nav_target": false,
   "not_a_sleeve_target": false,
   "not_an_order": false,
@@ -13,7 +13,7 @@
   "not_for_monday_residual": false,
   "not_a_forced_rebalance": true,
   "authoritative_for_bias_pins": true,
-  "notes": "Chris ruling 2026-12-19 12:37 AM ET (Agentic 1752): 3-level dynamic waterfall replaces fixed per-ticker Stocks pins. Whole-fund targets: Stocks 60% (Autonomy 17.5 / Space 17.5 / Pure AI 5 / AI Defense 10 / Energy 10) + Sound Money & Digital Credit 40% (BTC+DC 35 + GLDM 5). Every Stocks sub-sleeve is a dynamic pool across current holdings + tagged watchlist candidates; auto-buy with no per-buy approval card, including first-time watchlist tickers. Buy-only: never sell or rebalance. Legacy pins block preserved as reference seed weights (sum 100 of stocks sleeve). ANT removed from watchlist by Chris 2026-12-19 10:49 PM ET.",
+  "notes": "Chris ruling 2026-12-19 12:37 AM ET (Agentic 1752): 3-level dynamic waterfall replaces fixed per-ticker Stocks pins. Whole-fund targets: Stocks 60% (Autonomy 17.5 / Space 17.5 / Pure AI 5 / AI Defense 10 / Energy 10) + Sound Money & Digital Credit 40% (BTC+DC 35 + GLDM 5). Every Stocks sub-sleeve is a dynamic pool across current holdings + tagged watchlist candidates; auto-buy with no per-buy approval card, including first-time watchlist tickers. Buy-only: never sell or rebalance. Legacy pins block preserved as reference seed weights (sum 100 of stocks sleeve). ANT removed from watchlist by Chris 2026-12-19 10:49 PM ET. | Chris 2026-12-20 locked Agentic Fund sleeve structure (relayed by Grok): Stocks 60% = Autonomy & Robotics (autonomy_robotics) 20 / AI Infrastructure (ai_infra) 20 / Cybersecurity (cybersecurity) 10 / Energy (energy) 10; Sound Money 40% = BTC+DC 35 + GLDM 5 unchanged. RKLB removed; META added to AI Infrastructure; BE unblocked and active in Energy.",
   "pins": {
     "TSLA": 29.17,
     "SPCX": 29.17,
@@ -135,9 +135,10 @@
     "notes": "Chris 2026-11-21 7:52 PM ET. Keeps 60/40. GLDM is inside the 40. Stock pins above are unchanged (stocks-sleeve basis, sum 100). bc0bb821 (whole-fund TSLA 20 / SPCX 20 / AI defense 10 / energy 10) is the stocks sleeve and is superseded by the 2026-11-17 pins; do not restore it. GLDM buys auto-execute as buy-only orders since Chris 2026-11-24 4:04 PM ET (card t7739s171722); no pending-approval row."
   },
   "sub_sleeves": {
-    "autonomy": {
-      "whole_fund_pct": 17.5,
-      "stocks_sleeve_pct": 29.17,
+    "autonomy_robotics": {
+      "display_name": "Autonomy & Robotics",
+      "whole_fund_pct": 20.0,
+      "stocks_sleeve_pct": 33.33,
       "dynamic_pool": true,
       "seed_symbols": [
         "TSLA"
@@ -145,33 +146,26 @@
       "requires_per_buy_approval": false,
       "buy_only": true
     },
-    "space": {
-      "whole_fund_pct": 17.5,
-      "stocks_sleeve_pct": 29.17,
+    "ai_infra": {
+      "display_name": "AI Infrastructure",
+      "whole_fund_pct": 20.0,
+      "stocks_sleeve_pct": 33.33,
       "dynamic_pool": true,
       "seed_symbols": [
         "SPCX",
-        "RKLB"
-      ],
-      "requires_per_buy_approval": false,
-      "buy_only": true
-    },
-    "pure_ai": {
-      "whole_fund_pct": 5,
-      "stocks_sleeve_pct": 8.33,
-      "dynamic_pool": true,
-      "seed_symbols": [
         "NVDA",
         "GOOGL",
         "AMZN",
         "AAPL",
-        "ASML"
+        "ASML",
+        "META"
       ],
       "requires_per_buy_approval": false,
       "buy_only": true
     },
-    "ai_defense": {
-      "whole_fund_pct": 10,
+    "cybersecurity": {
+      "display_name": "Cybersecurity",
+      "whole_fund_pct": 10.0,
       "stocks_sleeve_pct": 16.67,
       "dynamic_pool": true,
       "seed_symbols": [
@@ -183,7 +177,8 @@
       "buy_only": true
     },
     "energy": {
-      "whole_fund_pct": 10,
+      "display_name": "Energy",
+      "whole_fund_pct": 10.0,
       "stocks_sleeve_pct": 16.67,
       "dynamic_pool": true,
       "seed_symbols": [
@@ -195,7 +190,8 @@
         "BWXT",
         "VST",
         "CEG",
-        "EVGO"
+        "EVGO",
+        "BE"
       ],
       "requires_per_buy_approval": false,
       "buy_only": true

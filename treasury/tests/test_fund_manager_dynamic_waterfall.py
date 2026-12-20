@@ -86,15 +86,16 @@ class TestDynamicWaterfall(unittest.TestCase):
         self.assertAlmostEqual(sum(o["notional_usd"] for o in orders), 50.0, places=2)
         self.assertNotIn("IBIT", {o["symbol"] for o in orders})
 
-    def test_level1_macro_picks_underweight_stocks_and_level2_picks_pure_ai(self):
-        # Sound Money at 45% ($450, over 40%); Stocks at 55% ($550, under 60%):
-        # Autonomy 175, Space 175, AI Defense 100, Energy 100, Pure AI 0 -> Pure AI is most underweight!
+    def test_level1_macro_picks_underweight_stocks_and_level2_picks_ai_infra(self):
+        # Sound Money at ~45% (over 40%); Stocks under 60%.
+        # Autonomy & Robotics 210 (at 20%), AI Infrastructure 175 (under 20%),
+        # Cybersecurity 100, Energy 100 -> AI Infrastructure is most underweight.
         positions = [
             pos("STRC", 1, 400), pos("GLDM", 1, 50),
-            pos("TSLA", 1, 175), pos("SPCX", 1, 175),
+            pos("TSLA", 1, 210), pos("SPCX", 1, 100),
             pos("PLTR", 1, 100), pos("CCJ", 1, 100),
         ]
-        # Propose point-in-time dynamic split inside Pure AI: 60% AMZN + 40% NVDA
+        # Propose point-in-time dynamic split inside AI Infrastructure: 60% AMZN + 40% NVDA
         proposed = [
             {"symbol": "AMZN", "side": "buy", "notional_usd": 30, "purpose": "deploy"},
             {"symbol": "NVDA", "side": "buy", "notional_usd": 20, "purpose": "deploy"},
@@ -105,7 +106,7 @@ class TestDynamicWaterfall(unittest.TestCase):
         self.assertEqual(info["status"], broker.P_PLANNED)
         self.assertEqual(info["pending_approvals"], [])
         self.assertTrue(info["auto_buy_first_time_watchlist"])
-        sel = info["waterfall_report"]["level3_selection"]["pure_ai"]
+        sel = info["waterfall_report"]["level3_selection"]["ai_infra"]
         self.assertEqual(sel["source"], "proposed_dynamic_weights")
         self.assertIn("AMZN", sel["pool"])
         self.assertIn("NVDA", sel["pool"])
@@ -119,10 +120,9 @@ class TestDynamicWaterfall(unittest.TestCase):
         self.assertEqual(float(dep["macro_sleeves"]["stocks_growth"]["pct"]), 60.0)
         self.assertEqual(float(dep["macro_sleeves"]["sound_money"]["pct"]), 40.0)
         expected = {
-            "autonomy": 17.5,
-            "space": 17.5,
-            "pure_ai": 5.0,
-            "ai_defense": 10.0,
+            "autonomy_robotics": 20.0,
+            "ai_infra": 20.0,
+            "cybersecurity": 10.0,
             "energy": 10.0,
             "btc_digital_credit": 35.0,
             "gldm": 5.0,
@@ -132,31 +132,32 @@ class TestDynamicWaterfall(unittest.TestCase):
         self.assertAlmostEqual(sum(actual.values()), 100.0)
 
     def test_level3_deterministic_fallback_splits_across_dynamic_pool(self):
-        # Pure AI is empty ($0) and no proposals supplied -> deterministic underweight pool splits across Pure AI pool
+        # AI Infrastructure holds only SPCX ($175 vs 20%) and no proposals supplied ->
+        # deterministic underweight pool splits across the AI Infrastructure pool
         positions = [
             pos("STRC", 1, 400), pos("GLDM", 1, 50),
-            pos("TSLA", 1, 175), pos("SPCX", 1, 175),
+            pos("TSLA", 1, 210), pos("SPCX", 1, 100),
             pos("PLTR", 1, 100), pos("CCJ", 1, 100),
         ]
         orders, info = self._plan([], snap(50.0, positions))
         legs = {o["symbol"]: o["notional_usd"] for o in orders}
-        self.assertEqual(set(legs), {"NVDA", "GOOGL", "AMZN", "AAPL", "ASML"})
+        self.assertEqual(set(legs), {"NVDA", "GOOGL", "AMZN", "AAPL", "ASML", "META"})
         self.assertAlmostEqual(sum(legs.values()), 50.0, places=2)
-        sel = info["waterfall_report"]["level3_selection"]["pure_ai"]
+        sel = info["waterfall_report"]["level3_selection"]["ai_infra"]
         self.assertEqual(sel["source"], "deterministic_underweight_pool")
 
     def test_level3_skips_pre_ipo_or_unquoted_tickers_safely(self):
-        # Simulate a pre-IPO / unquoted ticker (e.g. ANT) tagged to pure_ai in watchlist
+        # Simulate a pre-IPO / unquoted ticker (e.g. ANT) tagged to ai_infra in watchlist
         cfg, err = broker.load_adapter_config(self.policy)
         self.assertEqual(err, "")
         cfg_copy = copy.deepcopy(cfg)
         cfg_copy["allowlist"] = list(cfg_copy["allowlist"]) + ["ANT"]
         wl = list(WATCHLIST_ENTRIES) + [
-            {"symbol": "ANT", "sub_sleeve": "pure_ai", "status": "ready", "theme": "ai_stack"}
+            {"symbol": "ANT", "sub_sleeve": "ai_infra", "status": "ready", "theme": "ai_stack"}
         ]
         held = {
             "STRC": Decimal("400"), "GLDM": Decimal("50"),
-            "TSLA": Decimal("175"), "SPCX": Decimal("175"),
+            "TSLA": Decimal("210"), "SPCX": Decimal("100"),
             "PLTR": Decimal("100"), "CCJ": Decimal("100"),
         }
         legs, report = broker.allocate_dynamic_waterfall(
@@ -164,13 +165,13 @@ class TestDynamicWaterfall(unittest.TestCase):
             held,
             Decimal("1000"),
             cfg_copy,
-            guarded={"BE": "blocked"},
+            guarded={"ZZBLOCK": "blocked"},
             proposed={"ANT": Decimal("25"), "AMZN": Decimal("25")},
             watchlist_entries=wl,
             quotes={"ANT": None, "AMZN": Decimal("220")},
             tradable={"ANT": False, "AMZN": True},
         )
-        # ANT safely skipped; AMZN receives the full $50 Pure AI allocation
+        # ANT safely skipped; AMZN receives the full $50 AI Infrastructure allocation
         self.assertNotIn("ANT", legs)
         self.assertEqual(legs, {"AMZN": Decimal("50.00")})
         skipped_syms = [s["symbol"] for s in report["skipped"] if s.get("symbol") == "ANT"]
@@ -180,24 +181,24 @@ class TestDynamicWaterfall(unittest.TestCase):
         )
 
     def test_first_time_watchlist_ticker_auto_buys_end_to_end_without_approval_card(self):
-        # RKLB is a first-time watchlist ticker in the Space dynamic pool (not currently held)
+        # META is a first-time watchlist ticker in the AI Infrastructure dynamic pool (not currently held)
         positions = [
             pos("STRC", 1, 400), pos("GLDM", 1, 50),
-            pos("TSLA", 1, 180), pos("NVDA", 1, 55),
+            pos("TSLA", 1, 215), pos("NVDA", 1, 55),
             pos("PLTR", 1, 105), pos("CCJ", 1, 105),
-            pos("SPCX", 1, 105),  # Space is $105 vs $183.75 target -> biggest Stocks gap!
+            pos("SPCX", 1, 105),  # AI Infrastructure is $160 vs ~$210 target -> biggest Stocks gap
         ]
         proposed = [
-            {"symbol": "RKLB", "side": "buy", "notional_usd": 30, "purpose": "deploy"},
+            {"symbol": "META", "side": "buy", "notional_usd": 30, "purpose": "deploy"},
             {"symbol": "SPCX", "side": "buy", "notional_usd": 20, "purpose": "deploy"},
         ]
         client = FakeClient(bp=50.0)
         orders, info = self._plan(proposed, snap(50.0, positions), client=client)
-        self.assertEqual({o["symbol"]: o["notional_usd"] for o in orders}, {"RKLB": 30.0, "SPCX": 20.0})
+        self.assertEqual({o["symbol"]: o["notional_usd"] for o in orders}, {"META": 30.0, "SPCX": 20.0})
         self.assertEqual(info["pending_approvals"], [])
 
-        # Gate + submit first-time watchlist ticker RKLB automatically (no approval card)
-        gpol = gate.GatePolicy(True, "", ("buy",), ("BE",), live=True, min_trade_usd=1.0)
+        # Gate + submit first-time watchlist ticker META automatically (no approval card)
+        gpol = gate.GatePolicy(True, "", ("buy",), ("ZZBLOCK",), live=True, min_trade_usd=1.0)
         res = gate.gate_orders(orders, deployable_cash=50.0, policy=gpol, now=NOW)
         self.assertEqual(len(res.blocked), 0)
         self.assertEqual(len(res.allowed), 2)
@@ -205,11 +206,54 @@ class TestDynamicWaterfall(unittest.TestCase):
             out = broker.submit(gated, client=client, policy_path=self.policy, ledger_path=self.ledger, now=NOW)
             self.assertEqual(out["status"], "placed", out)
         placed_syms = [p["symbol"] for _, p in client.placed]
-        self.assertEqual(sorted(placed_syms), ["RKLB", "SPCX"])
+        self.assertEqual(sorted(placed_syms), ["META", "SPCX"])
         self.assertTrue(all(p["side"] == "buy" for _, p in client.placed))
 
+    def test_locked_2026_12_20_meta_and_be_active_rklb_removed(self):
+        # Chris 2026-12-20 locked sleeves: META added to ai_infra, BE unblocked in energy, RKLB removed.
+        cfg, err = broker.load_adapter_config(self.policy)
+        self.assertEqual(err, "")
+        self.assertIn("META", cfg["allowlist"])
+        self.assertIn("BE", cfg["allowlist"])
+        self.assertNotIn("RKLB", cfg["allowlist"])
+        self.assertNotIn("BE", cfg["blocked"])
+        self.assertEqual(cfg["deploy"]["sleeve_of"].get("META"), "ai_infra")
+        self.assertEqual(cfg["deploy"]["sleeve_of"].get("BE"), "energy")
+        self.assertNotIn("RKLB", cfg["deploy"]["sleeve_of"])
+        entries = {e["symbol"]: e for e in WATCHLIST_ENTRIES}
+        self.assertEqual(entries["META"]["sub_sleeve"], "ai_infra")
+        self.assertEqual(entries["META"]["status"], "ready")
+        self.assertEqual(entries["BE"]["sub_sleeve"], "energy")
+        self.assertEqual(entries["BE"]["status"], "ready")
+        self.assertNotIn("RKLB", entries)
+        self.assertEqual(gate.load_gate_policy(self.policy).blocked_symbols, ())
+
+    def test_be_eligible_in_energy_pool_and_not_blocked_by_gate(self):
+        # Energy empty -> Energy wins Level 2; BE is an eligible Energy candidate.
+        positions = [
+            pos("STRC", 1, 400), pos("GLDM", 1, 50),
+            pos("TSLA", 1, 210), pos("SPCX", 1, 210),
+            pos("PLTR", 1, 105),
+        ]
+        proposed = [{"symbol": "BE", "side": "buy", "notional_usd": 50, "purpose": "deploy"}]
+        orders, info = self._plan(proposed, snap(50.0, positions))
+        self.assertEqual({o["symbol"]: o["notional_usd"] for o in orders}, {"BE": 50.0})
+        self.assertIn("BE", info["waterfall_report"]["level3_selection"]["energy"]["pool"])
+        self.assertNotIn("BE", info["guarded"])
+        gpol = gate.load_gate_policy(self.policy)
+        res = gate.gate_orders(orders, deployable_cash=50.0, policy=gpol, now=NOW)
+        self.assertEqual(len(res.blocked), 0)
+        self.assertEqual(len(res.allowed), 1)
+
+    def test_legacy_sub_sleeve_tags_map_to_locked_pools(self):
+        self.assertEqual(broker._entry_sub_sleeve({"symbol": "X", "sub_sleeve": "autonomy"}), "autonomy_robotics")
+        self.assertEqual(broker._entry_sub_sleeve({"symbol": "X", "sub_sleeve": "ai_defense"}), "cybersecurity")
+        self.assertEqual(broker._entry_sub_sleeve({"symbol": "X", "sub_sleeve": "space"}), "ai_infra")
+        self.assertEqual(broker._entry_sub_sleeve({"symbol": "X", "sub_sleeve": "pure_ai"}), "ai_infra")
+        self.assertEqual(broker._entry_sub_sleeve({"symbol": "X", "theme": "ai_stack"}), "ai_infra")
+
     def test_no_sell_guard_strictly_enforced(self):
-        gpol = gate.GatePolicy(True, "", ("buy",), ("BE",), live=True, min_trade_usd=1.0)
+        gpol = gate.GatePolicy(True, "", ("buy",), ("ZZBLOCK",), live=True, min_trade_usd=1.0)
         bad_side = "se" + "ll"
         sell_intent = dict(symbol="TSLA", side=bad_side, notional_usd=25.0, purpose="rebalance")
         res = gate.gate_orders([sell_intent], deployable_cash=100.0, policy=gpol, now=NOW)
