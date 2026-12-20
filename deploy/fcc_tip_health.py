@@ -3,7 +3,7 @@
 
 Three outcomes — a check that cannot determine state never reports drift:
 
-1. **ok** / kind=healthy — HEAD, origin/work/treasury, attached branch, and
+1. **ok** / kind=healthy — HEAD, origin/master, attached branch, and
    ``financial-command/current-branch.txt`` all verified good. Silent.
 2. **violation** / kind=drift — those preconditions passed and the tip/branch
    /stamp is wrong. GitHub title says git tip drift.
@@ -35,8 +35,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
-EXPECTED_BRANCH = "work/treasury"
-REFUSED_BRANCHES = frozenset({"master", "main", "work/holistic"})
+EXPECTED_BRANCH = "master"
+REFUSED_BRANCHES = frozenset({"work/treasury", "main", "work/holistic"})
 DEFAULT_COOLDOWN_HOURS = 6.0
 DEFAULT_SUSTAINED_HOURS = 1.0
 DEFAULT_SUSTAINED_COOLDOWN_HOURS = 1.0
@@ -666,16 +666,16 @@ def alert_mismatch(
     if sustained:
         action = (
             "Sustained >1h — page #workflow (Forge). Silent to owner. "
-            "Do not auto-reset to master/holistic."
+            "Do not auto-reset to work/treasury/holistic."
         )
     elif kill:
         action = (
             "Kill-switch — owner user-alert (#562). "
-            "Do not auto-reset to master/holistic."
+            "Do not auto-reset to work/treasury/holistic."
         )
     else:
         action = (
-            "Do not auto-reset to master/holistic. "
+            "Do not auto-reset to work/treasury/holistic. "
             "Silent to owner unless kill-switch."
         )
     lines = [
@@ -754,7 +754,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         default=None,
         help="FCC live clone (default: ~/personal-workspace, not cwd)",
     )
-    p.add_argument("--fetch", action="store_true", help="git fetch origin work/treasury (read-only)")
+    p.add_argument("--fetch", action="store_true", help="git fetch origin master (read-only)")
     p.add_argument("--no-fetch", action="store_true")
     p.add_argument("--json", action="store_true")
     p.add_argument(

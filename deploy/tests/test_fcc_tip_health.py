@@ -87,16 +87,15 @@ def _repo():
     (repo / "README").write_text("x\n", encoding="utf-8")
     _git(repo, "add", "README")
     _git(repo, "commit", "-m", "init")
-    _git(repo, "checkout", "-b", "work/treasury")
     fcc = repo / "financial-command"
     fcc.mkdir()
-    (fcc / "current-branch.txt").write_text("work/treasury\n", encoding="utf-8")
+    (fcc / "current-branch.txt").write_text("master\n", encoding="utf-8")
     _git(repo, "add", "financial-command/current-branch.txt")
     _git(repo, "commit", "-m", "stamp")
     bare = root / "remote.git"
     _git(root, "clone", "--bare", str(repo), str(bare))
     _git(repo, "remote", "add", "origin", str(bare))
-    _git(repo, "push", "-u", "origin", "work/treasury")
+    _git(repo, "push", "-u", "origin", "master")
     _git(repo, "push", "-u", "origin", "master")
     return td, repo
 
@@ -131,8 +130,8 @@ class TestInspect(unittest.TestCase):
             self.assertTrue(result["ok"], result)
             self.assertEqual(result["outcome"], "ok")
             self.assertEqual(result["kind"], "healthy")
-            self.assertEqual(result["attached"], "work/treasury")
-            self.assertEqual(result["current_branch_txt"], "work/treasury")
+            self.assertEqual(result["attached"], "master")
+            self.assertEqual(result["current_branch_txt"], "master")
             self.assertEqual(result["head"], result["origin_sha"])
         finally:
             td.cleanup()
@@ -155,7 +154,7 @@ class TestInspect(unittest.TestCase):
         td, repo = _repo()
         try:
             (repo / "financial-command" / "current-branch.txt").write_text(
-                "master\n", encoding="utf-8"
+                "work/treasury\n", encoding="utf-8"
             )
             result = M.inspect(repo)
             self.assertFalse(result["ok"], result)
@@ -280,11 +279,11 @@ class TestAlertOnce(unittest.TestCase):
             result = {
                 "ok": False,
                 "mismatches": ["detached"],
-                "expected_branch": "work/treasury",
+                "expected_branch": "master",
                 "head": "abc",
                 "origin_sha": "abc",
                 "attached": "detached",
-                "current_branch_txt": "work/treasury",
+                "current_branch_txt": "master",
             }
             first = M.alert_mismatch(
                 result,
@@ -319,7 +318,7 @@ class TestAlertOnce(unittest.TestCase):
                     {
                         "last_notified_at": notified,
                         "first_violation_at": past,
-                        "last_mismatches": ["HEAD abc != origin/work/treasury def"],
+                        "last_mismatches": ["HEAD abc != origin/master def"],
                     }
                 )
                 + "\n",
@@ -327,12 +326,12 @@ class TestAlertOnce(unittest.TestCase):
             )
             result = {
                 "ok": False,
-                "mismatches": ["HEAD abc != origin/work/treasury def"],
-                "expected_branch": "work/treasury",
+                "mismatches": ["HEAD abc != origin/master def"],
+                "expected_branch": "master",
                 "head": "abc",
                 "origin_sha": "def",
-                "attached": "work/treasury",
-                "current_branch_txt": "work/treasury",
+                "attached": "master",
+                "current_branch_txt": "master",
             }
             out = M.alert_mismatch(
                 result,
@@ -353,11 +352,11 @@ class TestAlertOnce(unittest.TestCase):
         result = {
             "ok": False,
             "mismatches": ["detached"],
-            "expected_branch": "work/treasury",
+            "expected_branch": "master",
             "head": "abc",
             "origin_sha": "abc",
             "attached": "detached",
-            "current_branch_txt": "work/treasury",
+            "current_branch_txt": "master",
         }
         urls, bodies, fake_urlopen = _capture_github()
 
@@ -395,12 +394,12 @@ class TestAlertOnce(unittest.TestCase):
         )
         result = {
             "ok": False,
-            "mismatches": ["HEAD abc != origin/work/treasury def"],
-            "expected_branch": "work/treasury",
+            "mismatches": ["HEAD abc != origin/master def"],
+            "expected_branch": "master",
             "head": "abc",
             "origin_sha": "def",
-            "attached": "work/treasury",
-            "current_branch_txt": "work/treasury",
+            "attached": "master",
+            "current_branch_txt": "master",
         }
         urls, bodies, fake_urlopen = _capture_github()
 
@@ -437,11 +436,11 @@ class TestAlertOnce(unittest.TestCase):
         result = {
             "ok": False,
             "mismatches": ["detached"],
-            "expected_branch": "work/treasury",
+            "expected_branch": "master",
             "head": "abc",
             "origin_sha": "abc",
             "attached": "detached",
-            "current_branch_txt": "work/treasury",
+            "current_branch_txt": "master",
         }
         urls, bodies, fake_urlopen = _capture_github()
 
@@ -564,12 +563,12 @@ class TestSkipChris(unittest.TestCase):
             "ok": False,
             "outcome": "violation",
             "kind": "drift",
-            "mismatches": ["HEAD abc != origin/work/treasury def"],
-            "expected_branch": "work/treasury",
+            "mismatches": ["HEAD abc != origin/master def"],
+            "expected_branch": "master",
             "head": "abc",
             "origin_sha": "def",
-            "attached": "work/treasury",
-            "current_branch_txt": "work/treasury",
+            "attached": "master",
+            "current_branch_txt": "master",
         }
         urls, bodies, fake_urlopen = _capture_github()
         with tempfile.TemporaryDirectory() as td:
@@ -603,12 +602,12 @@ class TestDriftGrace(unittest.TestCase):
     LAG = {
         "ok": False,
         "kind": "drift",
-        "mismatches": ["HEAD fbbbc460d002 != origin/work/treasury be6670c0da6f"],
-        "expected_branch": "work/treasury",
-        "attached": "work/treasury",
+        "mismatches": ["HEAD fbbbc460d002 != origin/master be6670c0da6f"],
+        "expected_branch": "master",
+        "attached": "master",
         "head": "fbbbc460d002",
         "origin_sha": "be6670c0da6f",
-        "current_branch_txt": "work/treasury",
+        "current_branch_txt": "master",
     }
 
     def _seed(self, state: Path, minutes_ago: float) -> None:
@@ -645,7 +644,7 @@ class TestDriftGrace(unittest.TestCase):
         with mock.patch.dict(os.environ, {"FCC_TIP_DRIFT_GRACE_MINUTES": "25"}):
             self.assertEqual(M.drift_grace_minutes(), 25.0)
         with tempfile.TemporaryDirectory() as td:
-            detached = {**self.LAG, "attached": "detached", "mismatches": ["attached=detached expected=work/treasury"]}
+            detached = {**self.LAG, "attached": "detached", "mismatches": ["attached=detached expected=master"]}
             out = M.alert_mismatch(detached, workspace=Path(td), state_path=Path(td) / "s.json", dry_run=True)
             self.assertEqual(out.get("skipped"), "dry-run")
 

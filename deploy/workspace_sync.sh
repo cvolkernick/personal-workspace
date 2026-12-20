@@ -1,25 +1,25 @@
 #!/usr/bin/env bash
-# Pull origin/work/treasury into the Pi FCC live clone and restart dashboard units
+# Pull origin/master into the Pi FCC live clone and restart dashboard units
 # when HEAD moves. Preserves durable runtime state (secrets, snapshots, backlog,
 # fitness data, sprint ceremony).
 #
-# Product → branch (#560): FCC/treasury = work/treasury only; FitDash = master
-# (Vercel). This script is the FCC live-root sync — it refuses master and
-# work/holistic before any git mutation. Do not reset this checkout to master.
+# Product → branch (#560, updated 2026-12-20 cutover): FCC/treasury and FitDash
+# = master. This script is the FCC live-root sync — it refuses work/treasury and
+# work/holistic before any git mutation.
 #
 # Package-level rsync (e.g. resistance-dashboard/deploy/install_remote.sh) is
 # emergency / pre-merge only — the next successful sync hard-resets code trees
-# to origin/work/treasury.
+# to origin/master.
 #
 # SYNC_ROLE (default fcc-live = today's behavior): fcc-live may land
-# work/treasury only. backup-host (non-FCC box such as the B2 puller host) may
+# master only. backup-host (non-FCC box such as the B2 puller host) may
 # land master only and skips the FCC-only steps (branch stamp, FCC bounce, tip
 # health, live-clone commit hook). Unknown roles are refused before any git
 # mutation. Allowlists live in deploy/product_branch_map.py.
 set -euo pipefail
 
 DIR="${WORKSPACE_DIR:-$HOME/personal-workspace}"
-BRANCH="${SYNC_BRANCH:-work/treasury}"
+BRANCH="${SYNC_BRANCH:-master}"
 ROLE="${SYNC_ROLE:-fcc-live}"
 REMOTE="${SYNC_REMOTE:-origin}"
 LOG_TAG="workspace-sync"
@@ -56,12 +56,12 @@ if [[ ! -d .git ]]; then
 fi
 
 # Refuse wrong pulls before any git mutation (issue #560).
-# Allowlist is work/treasury only on the FCC live root (SYNC_ROLE=fcc-live).
+# Allowlist is master only on the FCC live root (SYNC_ROLE=fcc-live).
 MAP_PY="$DIR/deploy/product_branch_map.py"
 if command -v python3 >/dev/null 2>&1 && [[ -f "$MAP_PY" ]]; then
   if ! python3 "$MAP_PY" check-sync --branch "$BRANCH" --checkout "$ROLE" >/dev/null; then
     if [[ "$ROLE" == "fcc-live" ]]; then
-      log "ERROR: refused SYNC_BRANCH=${BRANCH} for FCC live root (allowlist: work/treasury only)"
+      log "ERROR: refused SYNC_BRANCH=${BRANCH} for FCC live root (allowlist: master only)"
     else
       log "ERROR: refused SYNC_BRANCH=${BRANCH} for SYNC_ROLE=${ROLE}"
     fi
@@ -71,8 +71,8 @@ else
   # No map: same allowlists, fail closed on unknown roles.
   case "$ROLE" in
     fcc-live)
-      if [[ "$BRANCH" != "work/treasury" ]]; then
-        log "ERROR: FCC live root refuses SYNC_BRANCH=${BRANCH} (allowlist: work/treasury only)"
+      if [[ "$BRANCH" != "master" ]]; then
+        log "ERROR: FCC live root refuses SYNC_BRANCH=${BRANCH} (allowlist: master only)"
         exit 1
       fi
       ;;
@@ -592,7 +592,7 @@ fi
 
 if [[ "$ROLE" == "fcc-live" ]]; then
   # Stamp expected branch for FCC UI / tip-health (issue #628). File is in git on
-  # work/treasury; rewriting keeps it correct if a local protect overwrote it.
+  # master; rewriting keeps it correct if a local protect overwrote it.
   mkdir -p financial-command
   echo "$BRANCH" >financial-command/current-branch.txt
   install_live_commit_hook

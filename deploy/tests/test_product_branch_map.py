@@ -31,12 +31,12 @@ M = _load()
 
 
 class TestCheckSyncBranch(unittest.TestCase):
-    def test_work_treasury_allowed(self):
-        self.assertEqual(M.check_sync_branch("work/treasury"), "work/treasury")
+    def test_master_allowed(self):
+        self.assertEqual(M.check_sync_branch("master"), "master")
 
-    def test_master_refused(self):
+    def test_work_treasury_refused(self):
         with self.assertRaises(M.SyncBranchRefused) as ctx:
-            M.check_sync_branch("master")
+            M.check_sync_branch("work/treasury")
         self.assertIn("work/treasury", str(ctx.exception))
         self.assertIn("master", str(ctx.exception))
 
@@ -52,16 +52,16 @@ class TestCheckSyncBranch(unittest.TestCase):
         with self.assertRaises(M.SyncBranchRefused):
             M.check_sync_branch("")
 
-    def test_explicit_fcc_live_refuses_master(self):
+    def test_explicit_fcc_live_refuses_work_treasury(self):
         with self.assertRaises(M.SyncBranchRefused):
-            M.check_sync_branch("master", checkout="fcc-live")
+            M.check_sync_branch("work/treasury", checkout="fcc-live")
         self.assertEqual(
-            M.check_sync_branch("work/treasury", checkout="fcc-live"), "work/treasury"
+            M.check_sync_branch("master", checkout="fcc-live"), "master"
         )
 
     def test_default_role_is_fcc_live(self):
         self.assertEqual(M.DEFAULT_SYNC_ROLE, "fcc-live")
-        self.assertEqual(M.SYNC_ROLE_BRANCHES["fcc-live"], frozenset({"work/treasury"}))
+        self.assertEqual(M.SYNC_ROLE_BRANCHES["fcc-live"], frozenset({"master"}))
 
 
 class TestSyncRoles(unittest.TestCase):
@@ -84,17 +84,17 @@ class TestSyncRoles(unittest.TestCase):
 
 
 class TestPrBase(unittest.TestCase):
-    def test_product_fcc_is_work_treasury(self):
-        self.assertEqual(M.pr_base_for_product("fcc"), "work/treasury")
-        self.assertEqual(M.pr_base_for_product("treasury"), "work/treasury")
+    def test_product_fcc_is_master(self):
+        self.assertEqual(M.pr_base_for_product("fcc"), "master")
+        self.assertEqual(M.pr_base_for_product("treasury"), "master")
 
     def test_product_fitdash_is_master(self):
         self.assertEqual(M.pr_base_for_product("fitdash"), "master")
 
-    def test_fcc_paths_target_work_treasury(self):
+    def test_fcc_paths_target_master(self):
         self.assertEqual(
             M.pr_base_for_paths(["financial-command/index.html", "treasury/run_treasury.py"]),
-            "work/treasury",
+            "master",
         )
 
     def test_fitdash_paths_target_master(self):
@@ -132,12 +132,12 @@ class TestCli(unittest.TestCase):
         )
 
     def test_check_sync_ok(self):
-        proc = self._run("check-sync", "--branch", "work/treasury")
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertEqual(proc.stdout.strip(), "work/treasury")
-
-    def test_check_sync_master_nonzero(self):
         proc = self._run("check-sync", "--branch", "master")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.strip(), "master")
+
+    def test_check_sync_work_treasury_nonzero(self):
+        proc = self._run("check-sync", "--branch", "work/treasury")
         self.assertEqual(proc.returncode, 1)
         self.assertIn("refuses", proc.stderr)
 
@@ -165,7 +165,7 @@ class TestCli(unittest.TestCase):
     def test_pr_base_product(self):
         proc = self._run("pr-base", "--product", "fcc")
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertEqual(proc.stdout.strip(), "work/treasury")
+        self.assertEqual(proc.stdout.strip(), "master")
 
 
 class TestWorkspaceSyncRefuse(unittest.TestCase):
@@ -223,12 +223,12 @@ class TestWorkspaceSyncRefuse(unittest.TestCase):
             env=env,
         )
 
-    def test_refuses_master_no_head_move(self):
+    def test_refuses_work_treasury_no_head_move(self):
         with tempfile.TemporaryDirectory(prefix="ws-sync-") as td:
             repo = Path(td)
             self._init_repo(repo, copy_map=True)
             before = self._head(repo)
-            proc = self._run_sync(repo, "master")
+            proc = self._run_sync(repo, "work/treasury")
             self.assertNotEqual(proc.returncode, 0)
             combined = proc.stdout + proc.stderr
             self.assertIn("refuses", combined.lower())
@@ -243,12 +243,12 @@ class TestWorkspaceSyncRefuse(unittest.TestCase):
             self.assertNotEqual(proc.returncode, 0)
             self.assertEqual(self._head(repo), before)
 
-    def test_explicit_fcc_live_refuses_master_no_head_move(self):
+    def test_explicit_fcc_live_refuses_work_treasury_no_head_move(self):
         with tempfile.TemporaryDirectory(prefix="ws-sync-") as td:
             repo = Path(td)
             self._init_repo(repo, copy_map=True)
             before = self._head(repo)
-            proc = self._run_sync(repo, "master", role="fcc-live")
+            proc = self._run_sync(repo, "work/treasury", role="fcc-live")
             self.assertNotEqual(proc.returncode, 0)
             self.assertIn("refuses", (proc.stdout + proc.stderr).lower())
             self.assertEqual(self._head(repo), before)
@@ -276,12 +276,12 @@ class TestWorkspaceSyncRefuse(unittest.TestCase):
                 self.assertIn("refuse", (proc.stdout + proc.stderr).lower(), msg=copy_map)
                 self.assertEqual(self._head(repo), before)
 
-    def test_bash_fallback_refuses_master_when_map_missing(self):
+    def test_bash_fallback_refuses_work_treasury_when_map_missing(self):
         with tempfile.TemporaryDirectory(prefix="ws-sync-") as td:
             repo = Path(td)
             self._init_repo(repo, copy_map=False)
             before = self._head(repo)
-            proc = self._run_sync(repo, "master")
+            proc = self._run_sync(repo, "work/treasury")
             self.assertNotEqual(proc.returncode, 0)
             combined = proc.stdout + proc.stderr
             self.assertIn("refuses", combined.lower())
@@ -352,13 +352,13 @@ class TestBackupHostSyncsMaster(unittest.TestCase):
 
 
 class TestUnitPin(unittest.TestCase):
-    def test_service_pins_work_treasury(self):
+    def test_service_pins_master(self):
         text = (ROOT / "deploy" / "units" / "workspace-sync.service").read_text(
             encoding="utf-8"
         )
-        self.assertIn("Environment=SYNC_BRANCH=work/treasury", text)
-        self.assertNotIn("SYNC_BRANCH=master", text)
-        self.assertIn("work/treasury", text)
+        self.assertIn("Environment=SYNC_BRANCH=master", text)
+        self.assertNotIn("SYNC_BRANCH=work/treasury", text)
+        self.assertIn('"${SYNC_BRANCH}" != "master"', text)
         self.assertIn("ExecStart=/bin/bash %h/.config/personal-workspace/workspace_sync.sh", text)
 
     def test_fcc_service_keeps_default_role(self):
@@ -369,23 +369,23 @@ class TestUnitPin(unittest.TestCase):
         self.assertNotIn("SYNC_ROLE", text)
         self.assertNotIn("backup-host", text)
 
-    def test_timer_does_not_say_origin_master(self):
+    def test_timer_says_origin_master(self):
         text = (ROOT / "deploy" / "units" / "workspace-sync.timer").read_text(
             encoding="utf-8"
         )
-        self.assertNotIn("origin/master", text)
-        self.assertIn("work/treasury", text)
+        self.assertIn("origin/master", text)
+        self.assertNotIn("work/treasury", text)
 
-    def test_units_dir_has_no_sync_branch_master(self):
+    def test_units_dir_has_no_sync_branch_work_treasury(self):
         units = ROOT / "deploy" / "units"
         for path in units.iterdir():
             if not path.is_file():
                 continue
             text = path.read_text(encoding="utf-8")
             self.assertNotIn(
-                "SYNC_BRANCH=master",
+                "SYNC_BRANCH=work/treasury",
                 text,
-                msg=f"{path.name} still pins SYNC_BRANCH=master",
+                msg=f"{path.name} still pins SYNC_BRANCH=work/treasury",
             )
 
 

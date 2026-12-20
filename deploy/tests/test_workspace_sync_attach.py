@@ -50,17 +50,14 @@ class TestAttachReleasesOtherWorktree(unittest.TestCase):
             (repo / "README").write_text("x\n", encoding="utf-8")
             _git(repo, "add", "README")
             _git(repo, "commit", "-m", "init")
-            _git(repo, "checkout", "-b", "work/treasury")
             bare = td_path / "remote.git"
             _git(td_path, "clone", "--bare", str(repo), str(bare))
             _git(repo, "remote", "add", "origin", str(bare))
-            _git(repo, "push", "-u", "origin", "work/treasury")
             _git(repo, "push", "-u", "origin", "master")
 
-            other = td_path / "treasury-wt"
-            _git(repo, "checkout", "master")
-            _git(repo, "worktree", "add", str(other), "work/treasury")
+            other = td_path / "master-wt"
             _git(repo, "checkout", "--detach")
+            _git(repo, "worktree", "add", str(other), "master")
 
             deploy = repo / "deploy"
             deploy.mkdir()
@@ -70,7 +67,7 @@ class TestAttachReleasesOtherWorktree(unittest.TestCase):
             env = {
                 **GIT_ENV,
                 "WORKSPACE_DIR": str(repo),
-                "SYNC_BRANCH": "work/treasury",
+                "SYNC_BRANCH": "master",
                 "HOME": str(td_path),
                 "WORKSPACE_SYNC_KEEP_REMOTE": "1",
             }
@@ -82,10 +79,10 @@ class TestAttachReleasesOtherWorktree(unittest.TestCase):
             )
             combined = proc.stdout + proc.stderr
             self.assertEqual(proc.returncode, 0, combined)
-            self.assertEqual(_git(repo, "branch", "--show-current"), "work/treasury")
+            self.assertEqual(_git(repo, "branch", "--show-current"), "master")
             other_br = _git(other, "branch", "--show-current")
             self.assertEqual(other_br, "")
-            self.assertIn("releasing work/treasury", combined)
+            self.assertIn("releasing master", combined)
             hook = repo / ".git" / "hooks" / "pre-commit"
             self.assertTrue(hook.is_file(), "live clone must refuse local commits")
             hook_rc = subprocess.run(
@@ -206,7 +203,7 @@ class TestExpensesAsOfNotClobbered(unittest.TestCase):
         env = {
             **GIT_ENV,
             "WORKSPACE_DIR": str(repo),
-            "SYNC_BRANCH": "work/treasury",
+            "SYNC_BRANCH": "master",
             "HOME": str(home),
             "WORKSPACE_SYNC_KEEP_REMOTE": "1",
         }
@@ -220,7 +217,7 @@ class TestExpensesAsOfNotClobbered(unittest.TestCase):
     def _repo(self, td: Path, as_of: str) -> Path:
         repo = td / "main"
         repo.mkdir()
-        _git(repo, "init", "-b", "work/treasury")
+        _git(repo, "init", "-b", "master")
         _git(repo, "config", "user.email", "t@example.com")
         _git(repo, "config", "user.name", "Test")
         _write_expenses(repo, as_of)
@@ -229,7 +226,7 @@ class TestExpensesAsOfNotClobbered(unittest.TestCase):
         bare = td / "remote.git"
         _git(td, "clone", "--bare", str(repo), str(bare))
         _git(repo, "remote", "add", "origin", str(bare))
-        _git(repo, "push", "-u", "origin", "work/treasury")
+        _git(repo, "push", "-u", "origin", "master")
         return repo
 
     def test_newer_pi_file_survives_older_commit(self) -> None:
@@ -254,7 +251,7 @@ class TestExpensesAsOfNotClobbered(unittest.TestCase):
             _write_expenses(repo, "2026-10-03T20:53:00+00:00")
             _git(repo, "add", "treasury/snapshots/expenses_latest.json")
             _git(repo, "commit", "-m", "newer expenses")
-            _git(repo, "push", "origin", "work/treasury")
+            _git(repo, "push", "origin", "master")
             _git(repo, "reset", "--hard", "HEAD~1")
             self.assertEqual(_as_of(repo), "2026-09-14T16:00:00+00:00")
             proc = self._run(repo, td_path / "home")
@@ -270,7 +267,7 @@ class TestExpensesAsOfNotClobbered(unittest.TestCase):
             (repo / "NOTE").write_text("moved\n", encoding="utf-8")
             _git(repo, "add", "NOTE")
             _git(repo, "commit", "-m", "unrelated commit that moves origin")
-            _git(repo, "push", "origin", "work/treasury")
+            _git(repo, "push", "origin", "master")
             _git(repo, "reset", "--hard", "HEAD~1")
             _write_expenses(repo, "2026-10-03T20:53:00+00:00")
             proc = self._run(repo, td_path / "home")
@@ -294,11 +291,10 @@ def _bare_treasury_repo(td_path: Path) -> Path:
     )
     _git(repo, "add", "README", "treasury/config.json")
     _git(repo, "commit", "-m", "init")
-    _git(repo, "checkout", "-b", "work/treasury")
     bare = td_path / "remote.git"
     _git(td_path, "clone", "--bare", str(repo), str(bare))
     _git(repo, "remote", "add", "origin", str(bare))
-    _git(repo, "push", "-u", "origin", "work/treasury")
+    _git(repo, "push", "-u", "origin", "master")
     _git(repo, "push", "-u", "origin", "master")
     deploy = repo / "deploy"
     deploy.mkdir()
@@ -310,7 +306,7 @@ def _run_sync(repo: Path, home: Path) -> subprocess.CompletedProcess[str]:
     env = {
         **GIT_ENV,
         "WORKSPACE_DIR": str(repo),
-        "SYNC_BRANCH": "work/treasury",
+        "SYNC_BRANCH": "master",
         "HOME": str(home),
         "WORKSPACE_SYNC_KEEP_REMOTE": "1",
     }
@@ -371,7 +367,7 @@ class TestSkipResetPreservesRuntime(unittest.TestCase):
             _git(td_path, "clone", str(td_path / "remote.git"), str(clone))
             _git(clone, "config", "user.email", "t@example.com")
             _git(clone, "config", "user.name", "Test")
-            _git(clone, "checkout", "work/treasury")
+            _git(clone, "checkout", "master")
             pushed = {
                 "coinbase_manual": {"card_balance": "2", "note": "a"},
             }
@@ -380,7 +376,7 @@ class TestSkipResetPreservesRuntime(unittest.TestCase):
             )
             _git(clone, "add", "treasury/config.json")
             _git(clone, "commit", "-m", "bump card balance")
-            _git(clone, "push", "origin", "work/treasury")
+            _git(clone, "push", "origin", "master")
 
             moved = _run_sync(repo, td_path)
             combined = moved.stdout + moved.stderr

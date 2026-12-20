@@ -111,8 +111,8 @@ class EndpointResolveTests(unittest.TestCase):
         script = ROOT / "deploy" / "workspace_sync.sh"
         self.assertTrue(script.is_file())
         text = script.read_text(encoding="utf-8")
-        self.assertIn('BRANCH="${SYNC_BRANCH:-work/treasury}"', text)
-        self.assertIn("allowlist: work/treasury only", text)
+        self.assertIn('BRANCH="${SYNC_BRANCH:-master}"', text)
+        self.assertIn("allowlist: master only", text)
         self.assertIn("on_merge.sh", text)
         self.assertNotIn("try-restart", text)
         self.assertIn("GITHUB_TOKEN", text)
