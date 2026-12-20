@@ -6,13 +6,76 @@ import json
 import os
 import shutil
 import subprocess
+import time
+import urllib.error
+import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple  # noqa: F401
 
+from treasury.card_balance import resolve_card_balance
+
 TREASURY_DIR = Path(__file__).resolve().parent
 SNAPSHOTS_DIR = TREASURY_DIR / "snapshots"
 CONFIG_PATH = TREASURY_DIR / "config.json"
+# Public, unauthenticated. Mining valuation and the Pi price timer use this
+# instead of `coinbase products get` (CLI needs node; launchd PATH often lacks it).
+BTC_USD_SPOT_URL = "https://api.coinbase.com/v2/prices/BTC-USD/spot"
+
+def _resolve_coinbase_bin() -> Optional[str]:
+    """Locate coinbase CLI even when PATH is stripped (systemd / launchd).
+
+    Pi has no Homebrew. Node is ``/usr/bin/node``. Install the same CLI the
+    Mac uses and register the existing non-send CDP key (never print the key)::
+
+        npm install -g --prefix "$HOME/.local" @coinbase/coinbase-cli@0.0.4
+        coinbase env live --key-file "$HOME/.config/coinbase/cdp-api-key.json" \\
+            --allow-plaintext-secrets
+
+    Linux has no keychain, so the plaintext flag writes
+    ``~/.config/coinbase/config.json`` mode 0600. ``coinbase balance`` uses
+    the active env. Do not point this at ``cdp-api-key-send.json``.
+    """
+    found = shutil.which("coinbase")
+    if found:
+        return found
+    home = Path.home()
+    for cand in (
+        home / ".local" / "bin" / "coinbase",
+        home / ".npm-global" / "bin" / "coinbase",
+        Path("/opt/homebrew/bin/coinbase"),
+        Path("/usr/local/bin/coinbase"),
+    ):
+        if cand.is_file() and os.access(cand, os.X_OK):
+            return str(cand)
+    return None
+
+
+def _subprocess_env() -> Dict[str, str]:
+    """Env for coinbase CLI under launchd.
+
+    coinbase is `#!/usr/bin/env node`. Launchd PATH often lacks Homebrew, so
+    even when we resolve the absolute coinbase path, node is missing → live
+    fetch fails and coinbase_latest.json freezes for days.
+    """
+    env = dict(os.environ)
+    # Prefer Homebrew node (coinbase needs modern builtins). Put these first
+    # in order so /opt/homebrew/bin wins over /usr/local/bin (older node).
+    extras = (
+        "/opt/homebrew/bin",
+        "/opt/homebrew/sbin",
+        str(Path.home() / ".local" / "bin"),
+        str(Path.home() / ".npm-global" / "bin"),
+        "/usr/local/bin",
+    )
+    path_parts = [p for p in (env.get("PATH") or "").split(":") if p]
+    # Prepend extras in reverse so first extra ends up leftmost
+    for e in reversed(extras):
+        if e in path_parts:
+            path_parts.remove(e)
+        path_parts.insert(0, e)
+    env["PATH"] = ":".join(path_parts)
+    return env
 
 
 def _now() -> str:
@@ -29,8 +92,26 @@ def load_json(path: Path) -> Optional[Dict[str, Any]]:
 
 
 def save_json(path: Path, data: Dict[str, Any]) -> None:
+    """Atomically replace JSON so overlapping writers cannot leave a partial file.
+
+    The temp file sits in the same directory so ``os.replace`` does not cross
+    devices. fsync before replace (#1013). A reader sees the previous complete
+    file or the new one, never a torn write.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    payload = json.dumps(data, indent=2) + "\n"
+    tmp = path.parent / f".{path.name}.{os.getpid()}.{time.time_ns()}.tmp"
+    try:
+        with tmp.open("w", encoding="utf-8") as fh:
+            fh.write(payload)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    finally:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
 
 
 def load_config(path: Optional[Path] = None) -> Dict[str, Any]:
@@ -60,46 +141,52 @@ def _parse_coinbase_balance_payload(payload: Dict[str, Any]) -> Dict[str, float]
     return totals
 
 
-def _resolve_coinbase_bin() -> Optional[str]:
-    """Locate coinbase CLI even when PATH is stripped (launchd / Pi)."""
-    found = shutil.which("coinbase")
-    if found:
-        return found
-    home = Path.home()
-    for cand in (
-        home / ".local" / "bin" / "coinbase",
-        Path("/opt/homebrew/bin/coinbase"),
-        Path("/usr/local/bin/coinbase"),
-    ):
-        if cand.is_file() and os.access(cand, os.X_OK):
-            return str(cand)
-    return None
-
-
 def fetch_btc_usd_price(*, timeout: float = 20.0) -> Tuple[Optional[float], Optional[str]]:
-    """Fetch mid/last BTC-USD via coinbase products get."""
+    """Fetch BTC-USD spot via Coinbase's public HTTP API.
+
+    No CLI, no node, no secrets. Pi (and Mac) can refresh the mining price
+    even when the Coinbase Node CLI is missing from PATH.
+    """
+    req = urllib.request.Request(
+        BTC_USD_SPOT_URL,
+        headers={
+            "Accept": "application/json",
+            "User-Agent": "personal-workspace-treasury/btc-usd-spot",
+        },
+        method="GET",
+    )
     try:
-        proc = subprocess.run(
-            ["coinbase", "products", "get", "BTC-USD"],
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-        )
-    except FileNotFoundError:
-        return None, "coinbase CLI not found"
-    except subprocess.TimeoutExpired:
-        return None, "coinbase products get timed out"
-    if proc.returncode != 0:
-        return None, (proc.stderr or proc.stdout or "products get failed").strip()[:300]
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8")
+    except urllib.error.HTTPError as e:
+        body = ""
+        try:
+            body = e.read().decode("utf-8", errors="replace")[:400]
+        except Exception:
+            pass
+        return None, f"HTTP {e.code}: {body or e.reason}"
+    except urllib.error.URLError as e:
+        return None, f"URL error: {e.reason}"
+    except TimeoutError:
+        return None, "BTC-USD spot request timed out"
     try:
-        data = json.loads(proc.stdout)
+        data = json.loads(raw)
     except json.JSONDecodeError as e:
-        return None, f"invalid products JSON: {e}"
-    price = data.get("price")
+        return None, f"invalid spot JSON: {e}"
+    amount = None
+    if isinstance(data, dict):
+        inner = data.get("data")
+        if isinstance(inner, dict):
+            amount = inner.get("amount")
+        if amount is None:
+            amount = data.get("amount") or data.get("price")
     try:
-        return float(price), None
+        price = float(amount)
     except (TypeError, ValueError):
-        return None, "no price in products get response"
+        return None, "no amount in BTC-USD spot response"
+    if price <= 0:
+        return None, f"non-positive BTC-USD spot: {price}"
+    return price, None
 
 
 def fetch_coinbase_liquid_live(
@@ -110,12 +197,16 @@ def fetch_coinbase_liquid_live(
 
     Returns (result, error). result has liquid_usdc, liquid_btc, raw_currencies, source.
     """
+    cb = _resolve_coinbase_bin()
+    if not cb:
+        return None, "coinbase CLI not found (PATH missing homebrew?)"
     try:
         proc = subprocess.run(
-            ["coinbase", "balance", "--paginate"],
+            [cb, "balance", "--paginate"],
             capture_output=True,
             text=True,
             timeout=timeout,
+            env=_subprocess_env(),
         )
     except FileNotFoundError:
         return None, "coinbase CLI not found"
@@ -158,6 +249,7 @@ def fetch_coinbase_liquid_live(
         "liquid_btc_usd": (liquid_btc * btc_price) if btc_price is not None else None,
         "by_currency": totals,
         "account_count": len(accounts),
+        "coinbase_bin": cb,
     }
     if price_err:
         result["btc_price_error"] = price_err
@@ -176,7 +268,7 @@ def should_force_offline_consumer(
     Full consumer = explicit flag / env, or no YNAB token *and* no Coinbase CLI.
     Probe failures must pass False (fail closed), never None-as-producer.
     A host with YNAB but no Coinbase CLI is *not* a full consumer — split live:
-    YNAB/Sheet/Solana still run; Coinbase stays on the last snapshot.
+    YNAB/Sheet still run; Coinbase stays on the last snapshot.
     """
     if explicit or env_consumer:
         return True
@@ -204,12 +296,14 @@ def fetch_coinbase_liquid(
     file_data = load_json(snap)
     if file_data:
         out = dict(file_data)
-        out["source"] = out.get("source") or "snapshot"
+        # Live failed: demote misleading source="live" so feed ages show honestly.
         if err:
             out["live_error"] = err
             if (out.get("source") or "").lower() in ("live", ""):
                 out["source"] = "snapshot"
             save_json(snap, out)
+        else:
+            out["source"] = out.get("source") or "snapshot"
         return out
     return {
         "source": "empty",
@@ -225,9 +319,70 @@ def fetch_robinhood_from_file(snapshot_path: Optional[Path] = None) -> Optional[
     return load_json(snap)
 
 
+def _mask_account(acct: Optional[str]) -> Optional[str]:
+    if not acct:
+        return None
+    s = str(acct).strip()
+    if len(s) <= 4:
+        return s
+    return s[-4:]
+
+
+def _fnum(val: Any, default: float = 0.0) -> float:
+    if val is None or val == "":
+        return default
+    try:
+        return float(val)
+    except (TypeError, ValueError):
+        return default
+
+
+def _usd_amount(val: Any) -> Optional[float]:
+    """A dollar amount, or None when the value is missing or not USD.
+
+    A money object whose currency is BTC (or anything other than USD) is not
+    a dollar total. Callers must not store that quantity in ``total_value``.
+    """
+    if isinstance(val, dict):
+        cur = str(
+            val.get("currency") or val.get("currency_code") or val.get("display_currency") or "USD"
+        ).strip().upper()
+        if cur not in ("USD", "US$", ""):
+            return None
+        inner = val.get("amount")
+        if inner is None:
+            inner = val.get("value")
+        if inner is None or inner == "":
+            return None
+        return _fnum(inner)
+    if val is None or val == "":
+        return None
+    return _fnum(val)
+
+
 def normalize_robinhood_payload(data: Dict[str, Any], *, source: str = "snapshot") -> Dict[str, Any]:
-    """Normalize MCP/API portfolio payload into treasury fields."""
-    # Accept either flat treasury shape or raw MCP data envelope
+    """Normalize MCP/API portfolio payload into treasury fields.
+
+    Accepts flat treasury shape or raw MCP ``{data: {...}}`` envelopes from
+    ``get_portfolio``. Extra dual-account fields (``agentic``, ``positions``)
+    are preserved when already present on a flat snapshot.
+    """
+    # Already a flat multi-account snapshot
+    if (
+        isinstance(data.get("buying_power"), (int, float, str))
+        and "total_value" in data
+        and data.get("agentic") is not None
+        and not isinstance(data.get("buying_power"), dict)
+    ):
+        out = dict(data)
+        out["source"] = source or out.get("source") or "snapshot"
+        out.setdefault("as_of", _now())
+        out["buying_power"] = _fnum(out.get("buying_power"))
+        out["total_value"] = _fnum(out.get("total_value"))
+        out["equity_value"] = _fnum(out.get("equity_value"))
+        out["cash"] = _fnum(out.get("cash"))
+        return out
+
     body: Dict[str, Any] = data
     inner = data.get("data")
     if isinstance(inner, dict) and (
@@ -237,33 +392,164 @@ def normalize_robinhood_payload(data: Dict[str, Any], *, source: str = "snapshot
 
     bp_obj = body.get("buying_power")
     if isinstance(bp_obj, dict):
-        bp = float(bp_obj.get("buying_power") or 0)
+        bp = _fnum(bp_obj.get("buying_power"))
         unlev = bp_obj.get("unleveraged_buying_power")
-        unlev = None if unlev is None else float(unlev)
+        unlev = None if unlev is None else _fnum(unlev)
     else:
-        bp = float(bp_obj or body.get("buying_power_value") or 0)
+        bp = _fnum(bp_obj if bp_obj is not None else body.get("buying_power_value"))
         unlev = body.get("unleveraged_buying_power")
-        unlev = None if unlev is None else float(unlev)
+        unlev = None if unlev is None else _fnum(unlev)
 
-    return {
+    acct = data.get("account_number") or body.get("account_number")
+    last4 = data.get("account_number_last4") or _mask_account(acct)
+
+    currency = str(body.get("currency") or "USD").strip().upper() or "USD"
+    non_usd = currency not in ("USD", "US$", "")
+    if non_usd:
+        total = equity = cash_n = None
+    else:
+        total = _usd_amount(body.get("total_value"))
+        equity = _usd_amount(body.get("equity_value"))
+        cash_n = _usd_amount(body.get("cash"))
+        # A non-USD money object in total_value (crypto quantity) is not the book.
+        if total is None and equity is not None:
+            total = equity
+    untrusted = None
+    if non_usd or (isinstance(body.get("total_value"), dict) and _usd_amount(body.get("total_value")) is None and total is None):
+        untrusted = "portfolio total is not a USD amount"
+
+    out: Dict[str, Any] = {
         "source": source,
         "as_of": data.get("as_of") or body.get("as_of") or _now(),
-        "total_value": float(body.get("total_value") or 0),
-        "equity_value": float(body.get("equity_value") or 0),
-        "cash": float(body.get("cash") or 0),
+        "total_value": 0.0 if total is None else total,
+        "equity_value": 0.0 if equity is None else equity,
+        "cash": 0.0 if cash_n is None else cash_n,
         "buying_power": bp,
         "unleveraged_buying_power": unlev,
         "margin_use": body.get("margin_use"),
-        "currency": body.get("currency") or "USD",
-        "account_number_last4": data.get("account_number_last4"),
+        "currency": currency,
+        "account_number_last4": last4,
     }
+    if untrusted:
+        out["sizing_untrusted"] = untrusted
+    if acct:
+        out["account_number"] = str(acct)
+    if data.get("agentic_allowed") is not None:
+        out["agentic_allowed"] = bool(data.get("agentic_allowed"))
+    elif body.get("agentic_allowed") is not None:
+        out["agentic_allowed"] = bool(body.get("agentic_allowed"))
+    for key in (
+        "agentic",
+        "positions",
+        "accounts",
+        "mcp",
+        "nickname",
+        "brokerage_account_type",
+        "account_type",
+        "notes",
+    ):
+        if key in data and data[key] is not None:
+            out[key] = data[key]
+    return out
+
+
+def build_robinhood_dual_snapshot(
+    *,
+    primary_portfolio: Dict[str, Any],
+    agentic_portfolio: Optional[Dict[str, Any]] = None,
+    primary_account: Optional[str] = None,
+    agentic_account: Optional[str] = None,
+    primary_positions: Optional[list] = None,
+    agentic_positions: Optional[list] = None,
+    accounts: Optional[list] = None,
+    source: str = "live",
+    notes: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Merge margin (policy) + agentic (tradable by MCP) into one snapshot.
+
+    Policy DCA / BP floors use the **primary** book. Orders via MCP may only
+    place on accounts with ``agentic_allowed=true`` (the agentic book).
+    """
+    cfg = load_config()
+    rh_cfg = cfg.get("robinhood") or {}
+    primary_account = primary_account or rh_cfg.get("account_number") or ""
+    agentic_account = agentic_account or rh_cfg.get("agentic_account_number") or ""
+
+    primary = normalize_robinhood_payload(
+        {
+            **(primary_portfolio if isinstance(primary_portfolio, dict) else {}),
+            "account_number": primary_account,
+            "agentic_allowed": False,
+        },
+        source=source,
+    )
+    primary["account_number"] = primary_account
+    primary["account_number_last4"] = _mask_account(primary_account)
+    primary["agentic_allowed"] = False
+    if primary_positions is not None:
+        primary["positions"] = primary_positions
+
+    agentic_block: Optional[Dict[str, Any]] = None
+    if agentic_portfolio is not None or agentic_account:
+        agentic_block = normalize_robinhood_payload(
+            {
+                **(agentic_portfolio if isinstance(agentic_portfolio, dict) else {}),
+                "account_number": agentic_account,
+                "agentic_allowed": True,
+            },
+            source=source,
+        )
+        agentic_block["account_number"] = agentic_account
+        agentic_block["account_number_last4"] = _mask_account(agentic_account)
+        agentic_block["agentic_allowed"] = True
+        agentic_block["nickname"] = agentic_block.get("nickname") or "Agentic"
+        if agentic_positions is not None:
+            agentic_block["positions"] = agentic_positions
+
+    snap: Dict[str, Any] = {
+        "source": source,
+        "as_of": _now(),
+        "total_value": primary["total_value"],
+        "equity_value": primary["equity_value"],
+        "cash": primary["cash"],
+        "buying_power": primary["buying_power"],
+        "unleveraged_buying_power": primary.get("unleveraged_buying_power"),
+        "margin_use": primary.get("margin_use"),
+        "currency": primary.get("currency") or "USD",
+        "account_number": primary_account,
+        "account_number_last4": _mask_account(primary_account),
+        "agentic_allowed": False,
+        "positions": primary_positions if primary_positions is not None else primary.get("positions"),
+        "agentic": agentic_block,
+        "accounts": accounts or [],
+        "mcp": {
+            "url": "https://agent.robinhood.com/mcp/trading",
+            "server": "robinhood-trading",
+            "connected": True,
+            "note": "Trades only on agentic_allowed accounts; primary margin is read/policy only for this agent",
+        },
+        "notes": notes
+        or (
+            "Primary margin for DCA/BP policy; Agentic cash account for MCP order placement. "
+            "Refresh via agent: get_accounts + get_portfolio ×2 → rh_sync / write snapshot."
+        ),
+    }
+    return snap
 
 
 def write_robinhood_snapshot(payload: Dict[str, Any], path: Optional[Path] = None) -> Path:
     """Persist a Robinhood portfolio payload for dashboard/adapters."""
     snap = path or (SNAPSHOTS_DIR / "robinhood_latest.json")
-    if "buying_power" in payload and "total_value" in payload and "source" in payload:
-        save_json(snap, payload)
+    if (
+        "buying_power" in payload
+        and "total_value" in payload
+        and "source" in payload
+        and not isinstance(payload.get("buying_power"), dict)
+    ):
+        # Preserve dual-account extras as-is
+        out = dict(payload)
+        out.setdefault("as_of", _now())
+        save_json(snap, out)
         return snap
     norm = normalize_robinhood_payload(payload, source=payload.get("source") or "live")
     save_json(snap, norm)
@@ -296,7 +582,8 @@ def fetch_robinhood(
         "buying_power": 0.0,
         "unleveraged_buying_power": None,
         "margin_use": None,
-        "live_error": "no robinhood snapshot — write via agent MCP get_portfolio",
+        "agentic": None,
+        "live_error": "no robinhood snapshot — write via agent MCP get_portfolio + treasury/rh_sync.py",
     }
 
 
@@ -304,15 +591,18 @@ def _merge_manual_with_one_card(
     manual: Dict[str, Any],
     one_card: Dict[str, Any],
 ) -> Dict[str, Any]:
-    """Overlay YNAB One Card fields onto manual when manual card fields are empty."""
+    """Overlay YNAB One Card fields onto manual.
+
+    Healthy YNAB wins over an unsourced manual balance. An explicit
+    ``card_balance_source=manual`` is kept unless YNAB is within $1.
+    Available credit still only fills when manual is empty.
+    """
     out = dict(manual)
-    if one_card.get("source") in (None, "empty") or one_card.get("live_error"):
-        # Still allow partial overlay if balance present
-        if one_card.get("card_balance") is None and one_card.get("balance_owed") is None:
-            return out
-    bal = one_card.get("card_balance")
-    if bal is None:
-        bal = one_card.get("balance_owed")
+    resolved = resolve_card_balance(out, one_card)
+    if resolved["card_source"] == "ynab" and resolved["card_balance"] is not None:
+        out["card_balance"] = resolved["card_balance"]
+        out["card_balance_source"] = "ynab"
+        out.pop("card_balance_as_of", None)
     avail = one_card.get("card_available_credit")
     if avail is None:
         avail = one_card.get("available_credit")
@@ -320,9 +610,6 @@ def _merge_manual_with_one_card(
     def _empty(v: Any) -> bool:
         return v is None or v == ""
 
-    if _empty(out.get("card_balance")) and bal is not None:
-        out["card_balance"] = bal
-        out["card_balance_source"] = "ynab"
     if _empty(out.get("card_available_credit")) and avail is not None:
         out["card_available_credit"] = avail
         out["card_available_credit_source"] = "ynab"
@@ -335,16 +622,12 @@ def build_snapshot(
     prefer_live_coinbase: bool = True,
     prefer_live_ynab: bool = True,
     prefer_live_expenses: Optional[bool] = None,
-    prefer_live_solana: Optional[bool] = None,
 ) -> Dict[str, Any]:
     """Merge live/file venue reads with manual fields, YNAB, expense sheet."""
-    from treasury.ynab_sync import fetch_one_card, fetch_rh_checking
+    from treasury.ynab_sync import fetch_one_card, fetch_rh_checking, fetch_x_money
 
     if prefer_live_expenses is None:
         prefer_live_expenses = prefer_live_ynab
-    # Solana is public RPC — do not gate it on the Coinbase CLI.
-    if prefer_live_solana is None:
-        prefer_live_solana = prefer_live_ynab or prefer_live_coinbase
 
     cfg = config if config is not None else load_config()
     cb = fetch_coinbase_liquid(prefer_live=prefer_live_coinbase)
@@ -355,88 +638,45 @@ def build_snapshot(
             cb["btc_usd_price"] = price
             cb["liquid_btc_usd"] = _f_safe(cb.get("liquid_btc")) * price
     rh = fetch_robinhood()
-    # Live One Card sync also writes RH checking snapshot
+    # Live One Card sync also writes RH checking + X Money snapshots
     one_card = fetch_one_card(prefer_live=prefer_live_ynab)
     rh_checking = fetch_rh_checking(prefer_live=prefer_live_ynab)
+    x_money = fetch_x_money(prefer_live=prefer_live_ynab)
     from treasury.expenses_sync import fetch_expenses
 
     expenses = fetch_expenses(prefer_live=prefer_live_expenses)
-    from treasury.solana_sync import fetch_solana
-
-    solana = fetch_solana(prefer_live=prefer_live_solana, config=cfg)
     manual = _merge_manual_with_one_card(dict(cfg.get("coinbase_manual") or {}), one_card)
-    from treasury.morpho_borrow_sync import fetch_morpho_borrow
-    from treasury.morpho_hy_sync import fetch_morpho_hy
-    from treasury.solstice_jr_sync import fetch_solstice_jr
-    from treasury.usdg_hy_sync import fetch_usdg_hy
-
-    from treasury.morpho_position_sync import (
-        fetch_morpho_position,
-        overlay_manual_with_position,
-    )
-
-    morpho_hy = fetch_morpho_hy(prefer_live=prefer_live_coinbase)
-    usdg_hy = fetch_usdg_hy(prefer_live=prefer_live_coinbase)
-    morpho_borrow = fetch_morpho_borrow(prefer_live=prefer_live_coinbase)
-    morpho_position = fetch_morpho_position(
-        prefer_live=prefer_live_coinbase, config=cfg
-    )
-    manual = overlay_manual_with_position(manual, morpho_position)
-    solstice_jr = fetch_solstice_jr(prefer_live=prefer_live_coinbase)
     rh_cfg = cfg.get("robinhood") or {}
-    # Overlay FCC settings yield/principal so the Settings form can re-show
-    # a human override after Refresh. Live APY stays on snapshot.usdg_hy.
+    # Manual RH yield sleeve (Robinhood Earn / USDG / Morpho) — not a clean MCP field
     rh = dict(rh)
-    for key in (
-        "usdg_earn_usdg",
-        "usdg_earn_apy_est",
-        "usdg_hy_apy_est",
-        "rh_margin_apr",
-        "margin_apr",
-        "margin_loan_usd",
-        "equity_collateral_usd",
-    ):
-        val = rh_cfg.get(key)
-        if val is None or val == "":
-            continue
-        # 0 APR overlay is an empty settings override — do not paint as books.
-        if key in ("rh_margin_apr", "margin_apr"):
-            try:
-                if float(val) == 0.0:
-                    continue
-            except (TypeError, ValueError):
-                continue
-        rh[key] = val
+    rh["usdg_earn_usdg"] = rh_cfg.get("usdg_earn_usdg")
+    rh["usdg_earn_apy_est"] = rh_cfg.get("usdg_earn_apy_est")
+    rh["margin_loan_usd"] = rh_cfg.get("margin_loan_usd")
+    rh["equity_collateral_usd"] = rh_cfg.get("equity_collateral_usd")
     ynab_cfg = cfg.get("ynab") or {}
+    # X Money cash yield (~6% product APY) — balance from YNAB; rate from config
+    x_money = dict(x_money)
+    if ynab_cfg.get("x_money_apy_est") is not None:
+        x_money["apy_est"] = ynab_cfg.get("x_money_apy_est")
     exp_cfg = cfg.get("expenses_sheet") or {}
     return {
         "as_of": _now(),
         "coinbase": cb,
         "coinbase_manual": manual,
-        "solana": solana,
-        "morpho_hy": morpho_hy,
-        "usdg_hy": usdg_hy,
-        "morpho_borrow": morpho_borrow,
-        "morpho_position": morpho_position,
-        "solstice_jr": solstice_jr,
         "one_card": one_card,
         "rh_checking": rh_checking,
+        "x_money": x_money,
         "expenses": expenses,
         "robinhood": rh,
         "policy_overrides": cfg.get("policy") or {},
         "meta": {
             "config_path": str(CONFIG_PATH),
             "coinbase_source": cb.get("source"),
-            "solana_source": solana.get("source"),
             "robinhood_source": rh.get("source"),
             "one_card_source": one_card.get("source"),
             "rh_checking_source": rh_checking.get("source"),
+            "x_money_source": x_money.get("source"),
             "expenses_source": expenses.get("source"),
-            "morpho_hy_source": morpho_hy.get("source"),
-            "usdg_hy_source": usdg_hy.get("source"),
-            "morpho_borrow_source": morpho_borrow.get("source"),
-            "morpho_position_source": morpho_position.get("source"),
-            "solstice_jr_source": solstice_jr.get("source"),
             "rh_accounts": {
                 "primary": rh_cfg.get("account_number"),
                 "agentic": rh_cfg.get("agentic_account_number"),
@@ -447,6 +687,11 @@ def build_snapshot(
                 "account_name": ynab_cfg.get("account_name") or one_card.get("account_name"),
                 "checking_account_name": ynab_cfg.get("checking_account_name")
                 or rh_checking.get("account_name"),
+                "x_money_account_name": ynab_cfg.get("x_money_account_name")
+                or x_money.get("account_name"),
+                "x_money_account_last4": ynab_cfg.get("x_money_account_last4"),
+                "x_money_space_names": ynab_cfg.get("x_money_space_names") or [],
+                "x_money_exclude_last4": ynab_cfg.get("x_money_exclude_last4") or [],
             },
             "expenses_sheet": {
                 "sheet_id": exp_cfg.get("sheet_id") or expenses.get("sheet_id"),
@@ -454,41 +699,11 @@ def build_snapshot(
             },
             "api_limits": {
                 "morpho_loan": "app-only",
-                "high_yield_vault": (
-                    "balance app-only; vault_apy Morpho GraphQL vaultV2 "
-                    "avgNetApy (Steakhouse HY USDC / Base; vault reference "
-                    "only; ≠ Coinbase One product rate; soft-fail; no scrape; "
-                    "do not invent product_apy)"
-                ),
-                "usdg_hy": (
-                    "APY Morpho GraphQL vaultV2 avgNetApy "
-                    "(Steakhouse USDG / Robinhood Chain 4663; soft-fail; no scrape). "
-                    "Balance app-only. Do not invent a post-Gold rate."
-                ),
-                "morpho_borrow": (
-                    "APR Morpho GraphQL marketById avgBorrowApy "
-                    "(cbBTC/USDC / Base "
-                    "0x9103c3b4e834476c9a62ea009ba2c884ee42e94e6e314a26f04d312434191836; "
-                    "soft-fail; no scrape). Principal/collateral/LTV/liq price "
-                    "from userByAddress on the Coinbase Borrow SCW (snapshot."
-                    "morpho_position). Writes stay app-only. Do not invent rates."
-                ),
-                "morpho_position": (
-                    "Loan books Morpho GraphQL userByAddress (Coinbase Borrow "
-                    "SCW on Base). Public, no Coinbase auth, no backup-link sig. "
-                    "Soft-fail keeps prior sidecar; Settings is not a source. "
-                    "HY vault is a different wallet. Writes app-only."
-                ),
-                "solstice_jr": (
-                    "JR-strcUSX live epoch APY from STRC-USX AccountingState "
-                    "juniorApy (same formula as app.solstice.finance/strcusx). "
-                    "Public getAccountInfo; HTML scrape rejected; partner REST "
-                    "is instruction-only. Soft-fail keeps prior; spectrum stays "
-                    "~20% docs_target if no live quote. Do not invent a print."
-                ),
+                "high_yield_vault": "app-only",
                 "one_card": "ynab/plaid (balance + txs)",
                 "rh_checking": "ynab/plaid (checking balance + ACH-related txs)",
-                "expenses": "google sheet: Personal=upcoming estimates; Discretionary=capital targets",
+                "x_money": "ynab/plaid (X Money main last-4 2201 + Auto Fleet/Collateral/Utilities spaces; 8680 is Navy Federal, not X Money)",
+                "expenses": "google sheet: Essential + funded unique Fleet = burn; Fleet tab is fleet_ops (empty-From / name overlap out of combined); Collateral=investments; Productive Discretionary=capital outlay; Consumer Discretionary=wishlist",
                 "rh_brokerage": "MCP portfolio cash/BP (trading), distinct from RH Checking",
                 "external_usdc_send": "not via Advanced Trade transfer",
             },
@@ -503,48 +718,39 @@ def _f_safe(x: Any) -> float:
         return 0.0
 
 
-# Loan books come from Morpho GraphQL (SCW). Settings must not store or
-# re-introduce them — git-zero / form POST used to wipe the live feed.
-LOAN_MANUAL_KEYS = (
-    "loan_principal_usdc",
-    "collateral_btc_usd",
-    "collateral_btc",
-    "ltv",
-    "variable_apr",
-    "morpho_borrow_apr",
-    "liquidation_price_btc_usd",
-    "health_factor",
-    "morpho_wallet",
-    "morpho_position_source",
-)
-
-
 def save_config(data: Dict[str, Any], path: Optional[Path] = None) -> Path:
-    """Persist treasury config.json (manual fields + policy)."""
+    """Persist treasury config.json (manual fields + policy).
+
+    Merges known sections into the existing file and **preserves** any other
+    top-level keys (e.g. notifications) so a partial UI save cannot drop them.
+    Null/empty-string values in a section update do not wipe an existing
+    non-empty value unless the client sends a real replacement.
+    """
     p = path or CONFIG_PATH
     existing = load_config(p)
-    merged = {
-        k: v
-        for k, v in existing.items()
-        if k not in {"policy", "coinbase_manual", "robinhood", "ynab", "expenses_sheet"}
-    }
-    merged.update(
-        {
-            "policy": {**(existing.get("policy") or {}), **(data.get("policy") or {})},
-            "coinbase_manual": {
-                **(existing.get("coinbase_manual") or {}),
-                **(data.get("coinbase_manual") or {}),
-            },
-            "robinhood": {**(existing.get("robinhood") or {}), **(data.get("robinhood") or {})},
-            "ynab": {**(existing.get("ynab") or {}), **(data.get("ynab") or {})},
-            "expenses_sheet": {
-                **(existing.get("expenses_sheet") or {}),
-                **(data.get("expenses_sheet") or {}),
-            },
-        }
+
+    def _merge_section(old: Any, new: Any) -> Dict[str, Any]:
+        base = dict(old or {}) if isinstance(old, dict) else {}
+        inc = dict(new or {}) if isinstance(new, dict) else {}
+        for k, v in inc.items():
+            # Keep prior value when UI posts blank for an untouched/empty field
+            if v is None or v == "":
+                if k in base and base[k] not in (None, ""):
+                    continue
+            base[k] = v
+        return base
+
+    # Start from full existing config so unknown top-level keys survive
+    merged: Dict[str, Any] = dict(existing) if isinstance(existing, dict) else {}
+    merged["policy"] = _merge_section(existing.get("policy"), data.get("policy"))
+    merged["coinbase_manual"] = _merge_section(
+        existing.get("coinbase_manual"), data.get("coinbase_manual")
     )
-    if data.get("morpho"):
-        merged["morpho"] = {**(existing.get("morpho") or {}), **(data.get("morpho") or {})}
+    merged["robinhood"] = _merge_section(existing.get("robinhood"), data.get("robinhood"))
+    merged["ynab"] = _merge_section(existing.get("ynab"), data.get("ynab"))
+    merged["expenses_sheet"] = _merge_section(
+        existing.get("expenses_sheet"), data.get("expenses_sheet")
+    )
     # Preserve expenses_sheet if empty merge
     if not merged["expenses_sheet"] and existing.get("expenses_sheet"):
         merged["expenses_sheet"] = existing["expenses_sheet"]
@@ -553,9 +759,5 @@ def save_config(data: Dict[str, Any], path: Optional[Path] = None) -> Path:
         "notes"
     ):
         merged["coinbase_manual"]["notes"] = existing["coinbase_manual"]["notes"]
-    man = dict(merged.get("coinbase_manual") or {})
-    for k in LOAN_MANUAL_KEYS:
-        man.pop(k, None)
-    merged["coinbase_manual"] = man
     save_json(p, merged)
     return p

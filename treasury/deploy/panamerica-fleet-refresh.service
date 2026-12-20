@@ -1,0 +1,28 @@
+[Unit]
+Description=Panamerica Auto business-financials snapshot for FCC Auto Fleet tab (prism/Pi)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=prism-agent
+Group=prism-agent
+WorkingDirectory=/home/prism-agent/personal-workspace
+# Read-scope team token only (PANAMERICA_FLEET_READ_TOKEN=... or
+# PANAMERICA_FLEET_TOKEN_FILE=...). File is chmod 600, owned by prism-agent,
+# never committed. Leading "-" = unit still loads when the file is absent
+# (the run then fails closed and leaves the snapshot untouched).
+# System unit: %h would resolve to /root, so the path is absolute.
+EnvironmentFile=-/home/prism-agent/.config/panamerica-fleet-read.env
+Environment=HOME=/home/prism-agent
+Environment=FCC_HOST_TAG=prism
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PATH=/home/prism-agent/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 -m treasury.panamerica_fleet_sync
+# GET-only against /api/portal/team/business-financials. Writes
+# treasury/snapshots/panamerica_fleet_latest.json atomically. Never logs the token.
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

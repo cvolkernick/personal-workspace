@@ -1,0 +1,11 @@
+[Unit]
+Description=Panamerica Auto business-financials snapshot every 30 min (FCC Auto Fleet tab)
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=30min
+Persistent=true
+Unit=panamerica-fleet-refresh.service
+
+[Install]
+WantedBy=timers.target

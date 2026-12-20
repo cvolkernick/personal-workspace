@@ -2,7 +2,7 @@
 
 Mirror FitDash agent-read (#293): service-token HTTP or a published
 snapshot file. Payload is dump / email-ingest derived — no invented trips.
-Invoice-ready Google Tasks stay on ``/api/turo-tasks``. No venue keys.
+Invoice-ready Turso rows stay on ``/api/turo-tasks``. No venue keys.
 """
 
 from __future__ import annotations
@@ -55,27 +55,6 @@ BOOKING_KEEP = (
     "claims_photos",
     "photos_missing",
     "phase",
-)
-CHANGE_KEEP = (
-    "source",
-    "trip_id",
-    "guest",
-    "vehicle",
-    "unit_id",
-    "start",
-    "end",
-    "pickup",
-    "drop_off",
-    "prior_start",
-    "prior_end",
-    "prior_pickup",
-    "prior_drop_off",
-    "time_changed",
-    "place_changed",
-    "message_id",
-    "subject",
-    "date",
-    "detected_on",
 )
 ATTACHMENT_KEEP = (
     "filename",
@@ -228,14 +207,6 @@ def sanitize_photo(raw: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
-def sanitize_change(raw: Mapping[str, Any]) -> dict[str, Any]:
-    out: dict[str, Any] = {}
-    for key in CHANGE_KEEP:
-        if raw.get(key) is not None:
-            out[key] = raw[key]
-    return out
-
-
 def identity_public(unit: Mapping[str, Any]) -> dict[str, Any]:
     ident = fleet.identity_for(unit)
     return {key: ident.get(key) for key in IDENTITY_KEEP}
@@ -279,13 +250,10 @@ def _stale_for(
     age_s: Optional[float],
     poll_s: int,
     source: str,
-    inbox_status: str = "",
 ) -> tuple[bool, Optional[str]]:
     if source == "empty_fixture" or _using_shipped_inbox(inbox_path):
         return True, "prism/writer dark — shipped empty fixture, no invented trips"
     if inbox_state in ("unconfigured", "error"):
-        if "AUTH_DEAD" in (inbox_status or ""):
-            return True, "panamerica Gmail AUTH_DEAD — last-good dump held, remint needed"
         return True, (
             "prism/writer dark — no live turo_inbox dump"
             if inbox_state == "unconfigured"
@@ -424,7 +392,6 @@ def export_agent_fleet(
         age_s=age_s,
         poll_s=poll_s,
         source=source,
-        inbox_status=str(turo.get("inbox_status") or ""),
     )
     assembled = []
     for unit in units:
@@ -454,7 +421,6 @@ def export_agent_fleet(
         "unmatched_photos": [
             sanitize_photo(p) for p in (turo.get("unmatched_photos") or [])
         ],
-        "changes": [sanitize_change(c) for c in (turo.get("changes") or [])],
         "inbox": {
             "state": inbox_state,
             "status": _public_text(turo.get("inbox_status")),

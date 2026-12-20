@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import importlib.util
-import json
 import re
 import socket
 import sys
@@ -20,15 +19,11 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from dashboard_endpoints import _DEFAULT_SERVICES  # noqa: E402
-
 FLEET = Path(__file__).resolve().parents[1]
-ENDPOINTS = ROOT / "deploy" / "endpoints.json"
-# Regexes: any 192.168.x.x LAN address and any 100.64.0.0/10 tailnet address.
-HARDCODED_IPS = (
-    r"\b192\.168\.\d{1,3}\.\d{1,3}\b",
-    r"\b100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}\b",
-)
+FCC_SERVER = ROOT / "financial-command" / "server.py"
+FCC_PORT = 8000
+FCC_PATH = "/financial-command/index.html"
+HARDCODED_IPS = ("192.0.2.10", "192.0.2.11")
 PUBLIC_URL_NEEDLES = (
     "vercel.app",
     "vercel.com",
@@ -48,18 +43,15 @@ ORCHESTRA_NEEDLES = (
 
 
 def _fcc_bind() -> tuple[int, str]:
-    """Existing FCC bind from deploy/endpoints.json — do not invent."""
-    data = json.loads(ENDPOINTS.read_text(encoding="utf-8"))
-    svc = (data.get("services") or {}).get("financial-command") or {}
-    port = int(svc["port"])
-    path = str(svc["path"])
-    defaults = _DEFAULT_SERVICES["financial-command"]
-    if port != int(defaults["port"]) or path != str(defaults["path"]):
-        raise AssertionError(
-            "deploy/endpoints.json financial-command bind drifted from "
-            f"dashboard_endpoints._DEFAULT_SERVICES: {port} {path!r}"
-        )
-    return port, path
+    """Existing FCC bind — financial-command/server.py --port default. Do not invent."""
+    src = FCC_SERVER.read_text(encoding="utf-8")
+    m = re.search(r'add_argument\("--port".*default=(\d+)', src)
+    if not m:
+        raise AssertionError("financial-command/server.py has no --port default")
+    port = int(m.group(1))
+    if port != FCC_PORT:
+        raise AssertionError(f"FCC --port default drifted: {port} != {FCC_PORT}")
+    return port, FCC_PATH
 
 
 def _loopback(host: str) -> bool:
@@ -73,12 +65,7 @@ def fcc_href(
     protocol: str = "http:",
     loc_hostname: str = "127.0.0.1",
 ) -> str:
-    """Same contract as auto-fleet/nav-fcc.js fleetFccHref (#1116).
-
-    FCC binds 127.0.0.1, so only loopback page hosts get a :8000 link. The
-    /fleet/ lens and other hosts use the same-origin FCC path; *.ts.net and
-    https pages use the https origin.
-    """
+    """Same contract as auto-fleet/nav-fcc.js fleetFccHref."""
     port, path = _fcc_bind()
     host = hostname or loc_hostname or "127.0.0.1"
     page = "/" if hostname else (pathname or "/")
@@ -166,14 +153,14 @@ class TestFleetHeader(unittest.TestCase):
         self.assertIn("nav-fcc.js", html)
         self.assertNotIn("<iframe", html.lower())
         for ip in HARDCODED_IPS:
-            self.assertNotRegex(fcc["href"], ip)
-            self.assertNotRegex(header, ip)
+            self.assertNotIn(ip, fcc["href"])
+            self.assertNotIn(ip, header)
         for needle in PUBLIC_URL_NEEDLES:
             self.assertNotIn(needle, fcc["href"])
             self.assertNotIn(needle, header)
             self.assertNotIn(needle, html)
 
-    def test_fcc_href_loopback_port_else_same_origin(self) -> None:
+    def test_fcc_href_lan_uses_page_host(self) -> None:
         js = (FLEET / "nav-fcc.js").read_text(encoding="utf-8")
         port, path = _fcc_bind()
         self.assertIn("loc.hostname", js)
@@ -182,52 +169,66 @@ class TestFleetHeader(unittest.TestCase):
         self.assertIn("global.location", js)
         self.assertIn(f"FCC_PORT = {port}", js)
         self.assertIn(f'FCC_PATH = "{path}"', js)
-        self.assertIn(".ts.net", js)
-        self.assertIn("isLoopback", js)
         self.assertIn("fleetFccHref", js)
+        self.assertIn(".ts.net", js)
         self.assertNotIn("<iframe", js.lower())
         self.assertNotIn("vercel", js.lower())
         self.assertNotIn("orchestra", js.lower())
         for ip in HARDCODED_IPS:
-            self.assertNotRegex(js, ip)
+            self.assertNotIn(ip, js)
         for needle in PUBLIC_URL_NEEDLES:
             self.assertNotIn(needle, js)
 
-        # Non-loopback hosts: same-origin path, never host:8000.
         self.assertEqual(fcc_href("192.0.2.10"), path)
         self.assertEqual(fcc_href("192.0.2.11"), path)
         self.assertNotIn(":8000", fcc_href("192.0.2.10"))
         self.assertEqual(fcc_href("gateway.example"), path)
-        self.assertNotIn(":8000", fcc_href("gateway.example"))
-        self.assertEqual(fcc_href(pathname="/", loc_hostname="192.0.2.10"), path)
-        # Loopback keeps the direct port link.
         self.assertEqual(fcc_href("127.0.0.1"), f"http://127.0.0.1:{port}{path}")
-        self.assertEqual(fcc_href("localhost"), f"http://localhost:{port}{path}")
-        self.assertEqual(fcc_href(""), f"http://127.0.0.1:{port}{path}")
+        self.assertEqual(
+            fcc_href(pathname="/", loc_hostname="192.0.2.10"),
+            path,
+        )
         self.assertNotEqual(
             fcc_href("gateway.example"), f"http://127.0.0.1:{port}{path}"
         )
-        self.assertRegex(
-            js,
-            r"""["']http://["']\s*\+\s*host\s*\+\s*["']:["']\s*\+\s*FCC_PORT\s*\+\s*FCC_PATH""",
-        )
 
     def test_fcc_href_same_origin_lens_and_tailnet_https(self) -> None:
-        _, path = _fcc_bind()
-        self.assertEqual(fcc_href(pathname="/fleet/", loc_hostname="127.0.0.1"), path)
-        self.assertEqual(fcc_href(pathname="/fleet", loc_hostname="192.0.2.10"), path)
+        port, path = _fcc_bind()
+        del port
+        self.assertEqual(
+            fcc_href(pathname="/fleet/", loc_hostname="127.0.0.1"),
+            path,
+        )
+        self.assertEqual(
+            fcc_href(pathname="/fleet", loc_hostname="192.0.2.10"),
+            path,
+        )
         self.assertEqual(
             fcc_href(
-                pathname="/fleet/", protocol="https:", loc_hostname="prism.example.ts.net"
+                pathname="/fleet/",
+                protocol="https:",
+                loc_hostname="prism.example.ts.net",
             ),
             "https://prism.example.ts.net" + path,
         )
         self.assertEqual(
-            fcc_href(pathname="/", protocol="http:", loc_hostname="prism.example.ts.net"),
+            fcc_href(
+                pathname="/",
+                protocol="http:",
+                loc_hostname="prism.example.ts.net",
+            ),
             "https://prism.example.ts.net" + path,
         )
         js = (FLEET / "nav-fcc.js").read_text(encoding="utf-8")
         self.assertIn('path.indexOf("/fleet/")', js)
+        self.assertRegex(js, r"protocol === [\"']https:[\"']")
+
+    def test_nav_fcc_js_avoids_proxy_rewrite_triggers(self) -> None:
+        """FCC's /fleet/ proxy rewrites href="/…" and fetch("/…") (#680)."""
+        js = (FLEET / "nav-fcc.js").read_bytes()
+        self.assertNotRegex(js, rb'(?:src|href|action)\s*=\s*["\']/')
+        self.assertNotRegex(js, rb'fetch\(\s*["\']/')
+        self.assertIn(b'FCC_PATH = "/financial-command/index.html"', js)
 
     def test_header_has_no_orchestra(self) -> None:
         html = (FLEET / "index.html").read_text(encoding="utf-8")

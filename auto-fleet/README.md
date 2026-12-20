@@ -2,14 +2,19 @@
 
 Internal **fleet management** dashboard for five owned units. Everything is
 organized **by car**: each card holds vehicle details, schedule (rentals +
-ops dates), money (invoice-ready GT + locked lender/APR), and expandable
+ops dates), money (invoice-ready Turso + locked lender/APR), and expandable
 trip detail. Not a financial interface. Not FCC. Not a global bookings inbox.
 
 **Not TREAD.** Do not fold this into `safewheels-website`, the host-platform
 tree, or `financial-command/`.
 
-Port **8796**. Prod is `auto-fleet.service` on `prism-gateway`
-(`http://prism-gateway:8796/`, tailnet MagicDNS). Mac is dev.
+Port **8796**. Prod is `auto-fleet.service` on `gateway.example`
+(`http://192.0.2.11:8796/` · `http://gateway.example:8796/`). Source lives
+on **`work/treasury`** (FCC live pin) so `workspace-sync` keeps
+`auto-fleet/server.py`. Mac is dev. FCC same-origin path:
+`https://prism.example.ts.net/fleet/` (placeholder; live origin is
+`PRISM_PUBLIC_BASE`). FCC listens on `127.0.0.1:8000` unless
+`FCC_BIND_HOST=0.0.0.0`.
 
 **Turo payout destination:** **X Money**. Payout mail is a cash-landed
 signal, not a booking record.
@@ -30,8 +35,8 @@ Open http://127.0.0.1:8796/
 | GET | `/api/health` | `{ok, service: "auto-fleet", port}` |
 | GET | `/api/fleet` | Roster units + strips (intranet) |
 | GET | `/api/agent/fleet` | Read-only Helm brief (token / loopback). No Tailscale required when a published snapshot is present |
-| GET | `/api/turo-tasks` | Open Google Tasks on the **Turo** list |
-| POST | `/api/turo-tasks/complete` | Checkbox write-back (`task_id`, `list_id`) |
+| GET | `/api/turo-tasks` | Open invoice-ready rows from Turso |
+| POST | `/api/turo-tasks/complete` | Checkbox write-back (`task_id`) to Turso |
 
 Tests (full package):
 
@@ -52,11 +57,8 @@ python3 -m unittest discover -s auto-fleet/tests -v
 | `static/fleet/` | Per-unit stills (`m3-2020`, `m3-2022`, `r1s-2023`, both Corollas). Not TREAD chrome |
 | `dimo_client.py` | DIMO stub + optional live path |
 | `turo_inbox.py` | Local JSON / maildir / Gmail-dump parser |
-| `gtasks.py` / `turo_tasks.py` | Prism Google Tasks client + Turo list read/complete |
+| `invoice_ready.py` / `turo_tasks.py` / `turso_http.py` | Turso invoice-ready table + dashboard read/complete |
 | `turo_gmail.py` | Write `~/.config/auto-fleet/turo_inbox.json` (`--fetch` or `--from-json`) |
-| `turo_changes.py` | Detect trip-change / guest-thread window+place; plan + apply |
-| `turo_calendar.py` | Helm two-event calendar apply (pickup-ready + drop-off/turnover) |
-| `turo_sheet.py` | Rivian sheet `Turo Bookings` upsert (never invent Totals) |
 | `turo_media.py` | Persist image MIME parts next to the dump (`turo_inbox_media/`) |
 | `data/roster.json` | Five-unit seed |
 | `data/notes.json` | Durable per-car finance record (Helm SoT 2026-09-03). Helm later replaces this file from signed portals — no local writer |
@@ -81,13 +83,17 @@ DIMO_TOKEN_COROLLA_2022=
 # optional — Helm /api/agent/fleet (never commit):
 AUTO_FLEET_SERVICE_TOKEN=
 AUTO_FLEET_AGENT_SNAPSHOT=
+# invoice-ready (never commit):
+TURSO_DATABASE_URL=
+TURSO_AUTH_TOKEN=
 ```
 
 Missing file / missing keys → DIMO `status: unconfigured`. The process does not crash.
 
-Google Tasks (invoice-ready strip) uses the same prism files as FitDash-on-Pi:
-`~/.config/google-tasks-mcp/{token,client_secret}.json`. Do **not** put
-`GOOGLE_TASKS_*` on Vercel — Auto Fleet is intranet-only.
+Invoice-ready (Unassigned strip) uses Turso, not Google Tasks:
+`TURSO_DATABASE_URL` + `TURSO_AUTH_TOKEN` in `~/.config/auto-fleet/env`
+(or `AUTO_FLEET_TURSO_*`). Do **not** put those on Vercel — Auto Fleet is
+intranet-only. Missing Turso → empty strip, not a config error banner.
 
 ## What is stubbed
 
@@ -98,22 +104,25 @@ Google Tasks (invoice-ready strip) uses the same prism files as FitDash-on-Pi:
 | **Costs / notes** | Reads `tabs.Fleet` (`role: fleet_ops`) from this checkout's `treasury/snapshots/expenses_latest.json`, or — if that snapshot has no Fleet tab — the treasury worktree (`~/personal-workspace-worktrees/treasury/.../expenses_latest.json`). Override with `--expenses` / `AUTO_FLEET_EXPENSES`. Unit cards never use `summary.combined_monthly`. Missing Fleet tab → `stale: true` and roster + `notes.json`. |
 | **Lien-holders** | No scrape. `notes.json` is the Helm-feedable per-car finance record (SoT 2026-09-03). Amounts are flatten-only — **not** live. `/api/agent/fleet` stays a read-only dump; this slice does not invent a Helm writer. |
 
-## Invoice-ready (Google Tasks)
+## Invoice-ready (Turso)
 
-Open items from the Google Tasks list named **Turo** nest on `/api/fleet`
-as `invoice_ready` and paint as a thin **Awaiting** line on the matching
-car (year/model in title/notes, plate, or reservation # — never guess
-which Corolla). Bookings stay on the email-dump path. Find-or-create that
-list only — no extra lists, no Fleet-local task JSON. Title and notes
-come from the GT item Helm files; this page does not invent amounts,
-VINs, or trips. Checkbox completes the item in Google Tasks.
-Unmatched items stay in a leftover **Unassigned invoice-ready** strip.
-No open items → strip omitted (no empty-state theater). Missing creds →
-honest error, not fake rows. Helm `/api/agent/fleet` stays dump-only.
+Helm's Panamerica inbox scan (`auto-fleet-turo-writer.timer` →
+`python3 -m auto-fleet.turo_gmail --fetch`) writes invoice-ready mail into
+Turso table `fleet_invoice_ready` (id, subject, received_at,
+source_email_ref, status). The dashboard reads that table on
+`/api/turo-tasks` / `/api/fleet` and paints a thin **Awaiting** line on the
+matching car (year/model in title/notes, plate, or reservation # — never
+guess which Corolla). Bookings stay on the email-dump path. Title and
+notes come from the email — this page does not invent amounts, VINs, or
+trips. Checkbox completes the Turso row. Unmatched items stay in a leftover
+**Unassigned invoice-ready** strip. No open items → strip omitted (no
+empty-state theater). Missing Turso env → empty strip, not a
+"Google Tasks not configured" banner. Helm `/api/agent/fleet` stays dump-only.
 
-Auto Fleet is the standing surface for invoice-ready Turo items. Orchestra
-may later show the same Google Task only when it is NOW/NEXT in that
-window — do not add Orchestra chrome here. Chat ping is not this page.
+Do not reintroduce Google Tasks for this section. Auto Fleet is the standing
+surface for invoice-ready Turo items. Orchestra may later show the same
+row only when it is NOW/NEXT in that window — do not add Orchestra chrome
+here. Chat ping is not this page.
 
 ## Honest empty states
 
@@ -148,32 +157,14 @@ invented bytes. Override dump path with `AUTO_FLEET_TURO_INBOX` or `--out`.
 or `GMAIL_REFRESH_TOKEN` + `GMAIL_CLIENT_ID` + `GMAIL_CLIENT_SECRET` in
 `~/.config/auto-fleet/env`. That token must be the panamerica mailbox
 (`users/me`); prism re-auth is ops after merge. Missing creds write
-`source=gmail_unconfigured`. Fetch errors write `source=gmail_error`.
-Neither path wipes a last-good dump — the dashboard must not look like
-“0 trip events” when Gmail OAuth is dead. Inbox status names the source.
-
-**Fail-loud (#839):** `invalid_grant` / refresh fail / missing token writes
-`~/.config/auto-fleet/AUTH_DEAD` (mode 600, next to the dump), ntfy pri-5
-`panamerica Gmail feeder blind — remint needed` (topic from
-`AUTO_FLEET_NTFY_TOPIC` / `NTFY_TOPIC` in `~/.config/auto-fleet/env` — not
-git), and `--fetch` exits **2**. Last-good messages stay. Trip-change apply
-is skipped. Healthy fetch deletes `AUTH_DEAD` and does not ntfy. No tokens
-in logs/alerts. Remint stays Chris/ops (`#826`).
-
-Bot health probe (Grok owns the cron; this is the exit-code contract):
-
-```bash
-python3 -m auto-fleet.turo_gmail --check-auth
-# 0 healthy · 2 AUTH_DEAD (invalid_grant / missing token / refresh fail) · 1 other
-# --dry-run-alert writes AUTH_DEAD but does not POST ntfy
-```
+`source=gmail_unconfigured` and zero messages — honest empty, not a crash.
 
 Current-host subject hint: `Mike's vehicle` (same shape as the old
 `(Jessica's vehicle) — …` mail). Jessica / Kia / Spark stay out.
 Unit match uses the mail **body** year (`Toyota Corolla 2024` →
 `corolla-2024`) plus reservation #. Yearless Corolla stays unmatched.
 Mike host mail does not attach to Chris personal units. Bookings paint
-on the car card; they are not Google Tasks.
+on the car card; they are not invoice-ready Turso rows.
 
 Static host identity (dashboard `/api/fleet` only): **Mike's** · driver
 `27172979` · public link `https://turo.com/us/en/drivers/27172979`.
@@ -186,24 +177,6 @@ trip counts, listing inventory, or response time. Helm
 
 Parser cutoff: `AUTO_FLEET_TURO_SINCE` (default `2026-08-18T02:00:00+00:00`;
 `off` disables, tests only).
-
-## Turo ingest sources + trip-change close-loop (#837)
-
-| Source | Who writes the dump | What it watches |
-|--------|---------------------|-----------------|
-| **Pi dump** | `auto-fleet-turo-writer.timer` → `python3 -m auto-fleet.turo_gmail --fetch` every 15m on prism. Writes `~/.config/auto-fleet/turo_inbox.json`. Dashboard never calls Gmail. | Gmail query `after:2026/08/18 from:(turo.com OR mail.turo.com OR transactional.turo.com)`. **Subjects:** booked / `changed their trip` (formal) / modified / canceled / payout. **Guest-message threads** (`sent you a message`) are **not** bookings; they are change candidates when the body has reservation id plus a new Trip start/end, extend-until, pickup/drop-off, delivery, or FBO/airport place. |
-| **Bot overnight** | Grok Bot / Helm ops filling the same dump path (or `--from-json`) when the Pi writer is dark (`gmail_unconfigured` / `invalid_grant`). | Same parser. Calendar + Rivian sheet writes are Helm's ops layer once ingest produced a plan. |
-| **Gmail MCP** | Mac Grok/Forge `gmail_search` → `turo_gmail.py --from-json`. Not the prod 15m loop. | Same query. Do not scrape Turo UI. Do not double-ingest `cvolkern@gmail.com` forwards of panamerica. |
-
-After each dump the writer writes `turo_changes.json` next to the inbox (mode 600) and publishes `changes[]` on the Helm snapshot. Live Google Calendar / Sheets apply is **off** unless `AUTO_FLEET_TURO_APPLY=1` and tokens exist (`~/.config/auto-fleet/gcal-token.json`, `gsheets-token.json`). Helm/ops:
-
-```bash
-python3 -m auto-fleet.turo_changes --from-dump ~/.config/auto-fleet/turo_inbox.json --apply
-```
-
-On apply, **both** timed Turo calendar events update the same calendar day (Pickup ready + Drop-off/turnover — not a multi-day block) on calendar `8573511898287d1b8f660c06facffcc37498aede9616dd75d2a5c28e51cc25e9@group.calendar.google.com`. Rivian trips upsert sheet `1H4hjK7hNOyUHAIekWwxuqf3NgZOpSdyezHA7rQ3Zafc` tab `Turo Bookings` by reservation window; Totals rows/columns are never written; host/payout copy is used only when present on the change. Google Tasks on the **Turo** list that describe the old window (e.g. `Update Giovanni Corolla Turo END…`) close or rewrite **only after** calendar apply succeeds.
-
-Pi Gmail OAuth remint is still Chris (`#826`). Missing calendar/sheets tokens → plan only, honest skip.
 
 ## Helm read-only brief (#295)
 
@@ -236,15 +209,25 @@ dashboard. Payload is dump/email-ingest derived — no invented trips. Missing
 writer → honest empty / stale. No DIMO / Gmail / GT keys, no lender accounts,
 no VIN, no absolute `~/.config` paths.
 
-## Pi install (Slice C)
+## Pi install
+
+The unit is already on prism (`~/.config/systemd/user/auto-fleet.service`)
+and points at `%h/personal-workspace/auto-fleet/server.py`. Landing this
+tree on `work/treasury` is what makes that path exist after
+`workspace-sync`. Do **not** rsync `master` (or a full Mac checkout) onto
+the FCC live clone.
 
 ```bash
-bash deploy/install_remote.sh prism-agent@192.0.2.10 --only auto-fleet
+# Unit only — never install_remote.sh against the FCC pin (that rsyncs the
+# whole tree). The unit file already lives in ~/.config/systemd/user/.
+ssh prism-agent@192.0.2.10 'systemctl --user restart auto-fleet && systemctl --user is-active auto-fleet'
+curl -sfS https://prism.example.ts.net/fleet/api/health
 ```
 
-Installs `auto-fleet.service` (`0.0.0.0:8796`, `Restart=always`) and
-`auto-fleet-turo-writer.timer` (15m `--fetch`). Path map prefix `auto-fleet/`
-restarts only `auto-fleet.service` on merge sync.
+Emergency sidecar if the pin does not yet have this tree: rsync **only**
+`auto-fleet/` to `~/apps/auto-fleet` and point `WorkingDirectory` /
+`ExecStart` there. Same pattern as `~/apps/plaid-bank`. Do not copy
+monorepo `treasury/` into that sidecar.
 
 ## Out of this slice
 

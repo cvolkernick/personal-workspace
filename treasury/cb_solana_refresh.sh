@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Mac producer: live Coinbase CLI + Solana RPC, assemble treasury, push to Pi.
+# Mac producer: live Coinbase CLI (liquid balances), assemble treasury, push
+# non-Pi-SoT snapshots to Pi. The FCC Solana integration was removed
+# (2026-12-12); the file name and launchd label keep their old "cb-solana"
+# spelling only so the loaded Mac LaunchAgent keeps working without a reload.
 #
-# Pi Refresh cannot live-fetch Coinbase (no CLI). Solana can live on Pi after
-# work/treasury adapters are deployed; this timer still keeps Mac snapshots
-# fresh under the FCC 6h stale threshold and pushes them.
+# #695: Pi owns coinbase_latest.json for BTC/USD price (public spot timer).
+# Do not push that file. Liquid USDC/BTC still Mac CLI.
 #
 # Schedule hourly:
 #   launchd: treasury/deploy/com.personalworkspace.cb-solana-refresh.plist
@@ -14,6 +16,8 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
+# shellcheck disable=SC1091
+source "${ROOT}/treasury/deploy/broker_quote_env.sh"
 export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:${HOME}/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin${PATH:+:$PATH}"
 LOG_DIR="${ROOT}/treasury/snapshots"
 mkdir -p "$LOG_DIR"
@@ -35,14 +39,6 @@ else
   echo "WARN: coinbase live exit ${rc}"
 fi
 
-if "$PY" -m treasury.solana_sync; then
-  echo "solana_sync: ok"
-else
-  sol_rc=$?
-  rc="${sol_rc}"
-  echo "WARN: solana_sync exit ${sol_rc}"
-fi
-
 # Re-merge dashboard JSON from snapshots (no second live CB)
 if "$PY" -m treasury.run_treasury --offline --skip-coinbase; then
   echo "run_treasury offline: ok"
@@ -50,8 +46,9 @@ else
   echo "WARN: run_treasury offline failed"
 fi
 
+# Non-RH snapshots only (robinhood_latest.json is Pi SoT — #518)
 if "$PY" -m treasury.rh_snapshot_sync --push-only; then
-  echo "push_to_pi: ok (or disabled)"
+  echo "push_to_pi: ok (or disabled; RH excluded)"
 else
   echo "WARN: push_to_pi failed (Pi off-LAN is fine)"
 fi

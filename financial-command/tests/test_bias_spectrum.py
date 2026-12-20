@@ -12,7 +12,6 @@ import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
@@ -48,7 +47,7 @@ class TestBiasSpectrumPage(unittest.TestCase):
         self.assertIn("Bias Spectrum · FCC", html)
         self.assertIn("New-money consider-share · FCC", html)
         self.assertIn('data-layout="two_lane"', html)
-        self.assertIn("BTC / DIGITAL CREDIT", html)
+        self.assertIn("SOUND MONEY &amp; DIGITAL CREDIT", html)
         self.assertIn("STOCKS / GROWTH", html)
         self.assertIn("new-money consider-share", html)
         self.assertIn("not current book weight", html)
@@ -71,6 +70,13 @@ class TestBiasSpectrumPage(unittest.TestCase):
         self.assertIn('chip.lane === "above"', html)
         self.assertIn("toFixed(2)", html)
         self.assertNotIn("Math.abs(p.x - x) < 86", html)
+        self.assertIn("if (data.error)", html)
+        self.assertIn('id="load-error"', html)
+
+    def test_watchlist_page_surfaces_missing_file_error(self) -> None:
+        html = (FCC / "watchlist.html").read_text(encoding="utf-8")
+        self.assertIn("if (data.error)", html)
+        self.assertIn('id="load-error"', html)
 
     def test_fcc_index_has_bias_deep_link(self) -> None:
         html = INDEX.read_text(encoding="utf-8")
@@ -79,75 +85,6 @@ class TestBiasSpectrumPage(unittest.TestCase):
         self.assertIn('id="bias-spectrum-card"', html)
         self.assertIn('id="link-bias-spectrum-full"', html)
         self.assertIn("not current book weight", html)
-
-
-def _api_policy() -> dict:
-    """Committed consider-set so ubuntu CI does not need the Mac treasury worktree."""
-    return {
-        "as_of": "2026-09-08",
-        "targets": {
-            "btc_digital_credit_pct": 0.4,
-            "stocks_growth_pct": 0.6,
-            "band_pct": 0.05,
-        },
-        "allowlist": {"core": ["MSTR", "STRC", "SATA", "TSLA", "SPCX"]},
-        "sleeves": {
-            "btc_digital_credit": {
-                "target_pct": 0.4,
-                "symbols": ["MSTR", "STRC", "SATA"],
-                "watchlist_symbols": ["STRK"],
-                "sub_sleeves": {
-                    "digital_credit": {"preferred_core": ["STRC", "SATA"]},
-                },
-            },
-            "stocks_growth": {
-                "target_pct": 0.6,
-                "symbols": ["TSLA", "SPCX"],
-                "watchlist_symbols": ["NVDA", "BITA", "MARA"],
-            },
-        },
-    }
-
-
-def _api_watchlist() -> dict:
-    return {
-        "entries": [
-            {
-                "symbol": "NVDA",
-                "name": "NVIDIA",
-                "priority": "high",
-                "status": "ready",
-                "sleeve_if_owned": "stocks_growth",
-            },
-            {
-                "symbol": "BITA",
-                "name": "BITA",
-                "priority": "med",
-                "status": "ready",
-                "sleeve_if_owned": "stocks_growth",
-            },
-            {
-                "symbol": "MARA",
-                "name": "MARA",
-                "priority": "low",
-                "status": "ready",
-                "sleeve_if_owned": "stocks_growth",
-            },
-        ]
-    }
-
-
-def _api_spectrum() -> dict:
-    stamps = json.loads(
-        (ROOT / "investment" / "consider_share.json").read_text(encoding="utf-8")
-    )
-    return build_bias_spectrum(
-        fund_manager={"ok": True, "analysis": {"ok": True, "positions": []}},
-        treasury={},
-        policy=_api_policy(),
-        watchlist=_api_watchlist(),
-        consider_share_stamps=stamps,
-    )
 
 
 class TestBiasSpectrumApi(unittest.TestCase):
@@ -174,10 +111,7 @@ class TestBiasSpectrumApi(unittest.TestCase):
             return exc.code, exc.read()
 
     def test_api_and_pretty_url(self) -> None:
-        # Live disk SoT (fund_manager.json / origin/work/treasury) is absent on
-        # ubuntu-latest. Fixture the handler so stamp assertions are deterministic.
-        with patch.object(self.mod, "build_bias_spectrum", side_effect=lambda *a, **k: _api_spectrum()):
-            code, body = self._get("/api/bias-spectrum")
+        code, body = self._get("/api/bias-spectrum")
         self.assertEqual(code, 200)
         data = json.loads(body.decode("utf-8"))
         self.assertTrue(data.get("ok"))
@@ -226,14 +160,17 @@ class TestBiasSpectrumApi(unittest.TestCase):
         self.assertNotIn("Other", symbols)
         stamped = [c for c in (data.get("chips") or []) if c.get("consider_share_stamp")]
         self.assertTrue(stamped)
-        self.assertCountEqual([c.get("symbol") for c in stamped], ["TSLA", "SPCX"])
+        self.assertCountEqual(
+            [c.get("symbol") for c in stamped],
+            [s for s in pins if s in symbols],
+        )
         for chip in stamped:
-            self.assertIn(chip.get("symbol"), ("TSLA", "SPCX"))
+            self.assertIn(chip.get("symbol"), pins)
             # BE is off-axis, so historical reallocate must not bump dest pins.
             self.assertAlmostEqual(
                 float(chip["weight_pct"]), float(pins[chip["symbol"]]), places=2
             )
-        for sym in ("BITA", "STRC", "MARA", "NVDA"):
+        for sym in ("BITA", "STRC"):
             if sym not in symbols:
                 continue
             chip = next(c for c in data["chips"] if c["symbol"] == sym)

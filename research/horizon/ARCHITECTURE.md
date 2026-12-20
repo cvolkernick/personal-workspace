@@ -77,20 +77,11 @@ Each `SourceEvent` carries: id, domain, title, facts, optional interpretation, c
 
 ### Preferred future sources (modular add-ons)
 
-- Official: central banks, energy agencies (EIA/IEA), defense/stat releases — **partially landed** in `RssSource.DEFAULT_FEEDS` (Fed, ECB, BoE, BIS, BLS, BEA, Treasury, EIA, IMF, World Bank, State, USTR)
+- Official: central banks, energy agencies (EIA/IEA), defense/stat releases
 - Markets: rates, FX, commodities (read-only; no trading)
 - Think-tank / academic digests
 - Selective X/social only as weak signals with low default confidence
 - OSINT indicators (optional later)
-
-### Regime assessment layer
-
-`regime.assess_regime(state)` → multi-axis probability view from current nodes only (keyword + domain priors × impact × confidence). No network, no invented prints. Confidence hard-capped on fixture/scaffold density.
-
-- **Axes:** monetary, growth, liquidity, risk_appetite, geopolitics, energy_tech  
-- **Composite scenarios:** restrictive_soft_landing, higher_for_longer_slowdown, easing_reacceleration, stagflation_or_supply_shock, geopolitical_risk_premium  
-- **Surfaces:** `state.regime`, `brief.regime` / `regime_brief`, markdown §0, dashboard Overview card  
-- **Helpers:** `attach_regime`, `regime_brief_block`, `regime_headline`
 
 **Curation principle:** Prefer primary/high-credibility sources; tag provenance; keep confidence explicit; treat social as low-confidence unless corroborated.
 
@@ -244,31 +235,3 @@ python3 research/horizon/run_horizon.py --link-only --offline
 - New sources: implement `SourceAdapter.fetch`.
 - Smarter linkage: swap keyword scorer for embeddings later without changing artifact schema.
 - Dashboards / agents: consume `data/world_state_latest.json` and `data/briefs/brief_latest.json`.
-- Offline nest publish while Pi is parked: [docs/OFFLINE_PUBLISH.md](./docs/OFFLINE_PUBLISH.md) (#301).
-
----
-
-## 9. Offline publish while Pi is parked (#301)
-
-Approved write path: **nest / GitHub**, not the live Horizon host.
-
-Meridian stamps a new `version_id` (`YYYYMMDDTHHMMSSZ`) onto
-`data/world_state_latest.json` and `data/briefs/brief_latest.*` via PR.
-Grok eng-gates. Consumers read those nest pointers.
-
-Helper: `run_horizon.py --publish-offline` (restamp existing latest; optional
-`--from-fixtures` wraps the shipped offline pipeline). Does not invent facts,
-rates, or regime. Honest empty / held if there is no real update.
-
-When Pi returns: live write resumes on Pi; nest becomes archive / read-cache
-only. **No dual SoT.** No public Vercel SoT. Full recipe:
-[docs/OFFLINE_PUBLISH.md](./docs/OFFLINE_PUBLISH.md).
-
----
-
-## 10. Enhancement log
-
-| When | Change |
-|------|--------|
-| 2026-08-05 (#20) | Strategy-aware ranking on executive brief + watchlist (`synthesis.py`): mild affinity boost + `strategy_priorities` / `strategy_links` on items. Assessment: `ASSESSMENT_ISSUE_20.md`. |
-| 2026-08-23 (#301) | Nest/GH offline publish path while Pi is parked: `docs/OFFLINE_PUBLISH.md` + `run_horizon.py --publish-offline`. |

@@ -2,14 +2,18 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#060a10" />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>🌅 Horizon — Global Macro Intelligence</title>
-  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-  <link rel="apple-touch-icon" href="/favicon.svg" />
+  <!-- Install shell (relative: resolves under FCC's /horizon/ lens and at the root) -->
+  <link rel="manifest" href="manifest.webmanifest" />
+  <meta name="theme-color" content="#060a10" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+  <meta name="apple-mobile-web-app-title" content="Horizon" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png" />
+  <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png" />
+  <script src="pwa.js" defer></script>
   <style>
     :root {
       --bg: #060a10;
@@ -141,67 +145,20 @@
     .kpi .n.orange { color: var(--orange); }
     .kpi .n.yellow { color: var(--yellow); }
 
-    /* Nav tabs — top on web, bottom dock on phone (FitDash / Workflow / IoT pattern) */
-    body.m-shell { padding-bottom: 0; }
-    .tabs, .top-tabs {
+    /* Nav tabs */
+    .tabs {
       display: flex; flex-wrap: wrap; gap: 0.35rem; margin-bottom: 1.1rem;
       border-bottom: 1px solid var(--border); padding-bottom: 0.55rem;
     }
-    .tab, .top-tabs .tab-btn {
+    .tab {
       background: transparent; border: 1px solid transparent; color: var(--muted);
       border-radius: 8px; padding: 0.4rem 0.75rem; font-weight: 650; font-size: 0.84rem;
-      cursor: pointer; display: inline-flex; align-items: center; gap: 0.35rem;
-      font-family: inherit;
     }
-    .tab:hover, .top-tabs .tab-btn:hover { color: var(--text); border-color: var(--border); }
-    .tab.active, .top-tabs .tab-btn.active {
-      color: var(--text); background: var(--panel2); border-color: var(--border2);
-    }
-    .tab .tab-ico, .top-tabs .tab-btn .tab-ico { font-size: 0.95rem; line-height: 1; opacity: 0.95; }
-    .mobile-tabbar {
-      display: none;
-      position: fixed; left: 0; right: 0; bottom: 0; z-index: 60;
-      background: rgba(6, 10, 16, 0.97);
-      border-top: 1px solid var(--border);
-      padding: 0.35rem 0.3rem calc(0.35rem + env(safe-area-inset-bottom, 0px));
-      justify-content: space-around; gap: 0.1rem;
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
-      box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.35);
-    }
-    .mobile-tabbar .tab-btn {
-      flex: 1; display: flex; flex-direction: column; align-items: center; gap: 0.1rem;
-      background: transparent; border: none; color: var(--muted);
-      padding: 0.3rem 0.1rem; font-size: 0.62rem; font-weight: 650; cursor: pointer;
-      border-radius: 10px; min-height: 48px; font-family: inherit; min-width: 0;
-    }
-    .mobile-tabbar .tab-btn .tab-ico { font-size: 1.05rem; line-height: 1; }
-    .mobile-tabbar .tab-btn .tab-lbl { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
-    .mobile-tabbar .tab-btn.active { color: var(--accent); background: rgba(91, 159, 212, 0.12); }
+    .tab:hover { color: var(--text); border-color: var(--border); }
+    .tab.active { color: var(--text); background: var(--panel2); border-color: var(--border2); }
 
     section.panel { display: none; margin-bottom: 1.5rem; }
     section.panel.active { display: block; }
-
-    @media (max-width: 720px) {
-      :root { font-size: 16px; }
-      body.m-shell { padding-bottom: calc(4.5rem + env(safe-area-inset-bottom, 0px)); }
-      body.m-shell main {
-        padding: 0.85rem 0.85rem calc(5.5rem + env(safe-area-inset-bottom, 0px));
-      }
-      body.m-shell header.top { padding: 0.7rem 0.85rem; }
-      body.m-shell .brand .sub { display: none; }
-      body.m-shell .brand h1 { font-size: 1.15rem; }
-      body.m-shell .controls .btn { display: none; }
-      body.m-shell .tabs, body.m-shell .top-tabs { display: none; }
-      body.m-shell .mobile-tabbar { display: flex; }
-      body.m-shell .kpis { grid-template-columns: repeat(3, 1fr); gap: 0.45rem; }
-      body.m-shell .kpi .n { font-size: 1.2rem; }
-      body.m-shell table.watch { min-width: 560px; }
-    }
-    @media (min-width: 721px) {
-      body.m-shell { padding-bottom: 0; }
-      body.m-shell .mobile-tabbar { display: none; }
-    }
     section h2 {
       margin: 0 0 0.85rem; font-size: 1.05rem; font-weight: 700;
       display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;
@@ -389,37 +346,9 @@
     }
     .empty { color: var(--muted); padding: 1.5rem; text-align: center; }
     .loading { color: var(--muted); padding: 2rem; text-align: center; }
-
-    /* GFS board */
-    .gfs-honesty {
-      font-size: 0.82rem; color: var(--yellow); background: rgba(245,197,66,0.08);
-      border: 1px solid rgba(245,197,66,0.35); border-radius: 10px;
-      padding: 0.55rem 0.75rem; margin-bottom: 0.85rem;
-    }
-    .gfs-kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.55rem; margin-bottom: 0.9rem; }
-    @media (max-width: 800px) { .gfs-kpis { grid-template-columns: 1fr 1fr; } }
-    .gfs-split { display: grid; grid-template-columns: 1fr 1fr; gap: 0.85rem; }
-    @media (max-width: 900px) { .gfs-split { grid-template-columns: 1fr; } }
-    .gfs-card {
-      background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
-      padding: 0.7rem 0.8rem; margin-bottom: 0.5rem;
-    }
-    .gfs-card .row1 { display: flex; justify-content: space-between; gap: 0.5rem; align-items: baseline; }
-    .gfs-card .ttl { font-weight: 700; }
-    .gfs-card .meta { color: var(--muted); font-size: 0.75rem; margin-top: 0.2rem; }
-    .st-tight, .st-seize { color: var(--red); }
-    .st-neutral { color: var(--yellow); }
-    .st-loose { color: var(--green); }
-    .st-open { color: var(--green); }
-    .st-partial { color: var(--orange); }
-    .st-shut { color: var(--muted); }
-    .kind-valve { border-left: 3px solid var(--cyan); }
-    .kind-pressure { border-left: 3px solid var(--orange); }
-    .gfs-xmit { font-size: 0.8rem; color: var(--muted); }
-    .gfs-xmit code { color: var(--cyan); font-size: 0.76rem; }
   </style>
 </head>
-<body class="m-shell" data-m-active="overview">
+<body>
   <header class="top">
     <div class="top-inner">
       <div class="brand">
@@ -432,6 +361,7 @@
         <span class="pill" id="pill-status">loading</span>
         <button type="button" class="primary" id="btn-refresh" title="Re-run offline pipeline">↻ Refresh</button>
         <button type="button" id="btn-live" title="Refresh with live RSS if available">Live sources</button>
+        <a class="btn" id="nav-daily-brief" href="./" title="The Daily Brief (Horizon front page)">Daily Brief</a>
         <a class="btn" id="nav-fcc" href="http://127.0.0.1:8000/financial-command/index.html" title="Financial Command Center (same host)">FCC</a>
       </div>
     </div>
@@ -449,25 +379,19 @@
       <div class="kpi"><div class="n green" id="k-watch">—</div><div class="l">Watchlist</div></div>
     </div>
 
-    <!-- Web: top tabs -->
-    <nav class="tabs top-tabs" id="tabs" aria-label="Horizon sections">
-      <button type="button" class="tab active" data-tab="overview"><span class="tab-ico">◉</span> Overview</button>
-      <button type="button" class="tab" data-tab="brief"><span class="tab-ico">📋</span> Brief</button>
-      <button type="button" class="tab" data-tab="world"><span class="tab-ico">🌐</span> World</button>
-      <button type="button" class="tab" data-tab="strategy"><span class="tab-ico">🎯</span> Strategy</button>
-      <button type="button" class="tab" data-tab="watchlist"><span class="tab-ico">📡</span> Watch</button>
-      <button type="button" class="tab" data-tab="graph"><span class="tab-ico">🔗</span> Graph</button>
-      <button type="button" class="tab" data-tab="gfs"><span class="tab-ico">⚖</span> GFS</button>
+    <nav class="tabs" id="tabs">
+      <button type="button" class="tab active" data-tab="overview">Overview</button>
+      <button type="button" class="tab" data-tab="brief">Executive brief</button>
+      <button type="button" class="tab" data-tab="world">World state</button>
+      <button type="button" class="tab" data-tab="strategy">My strategy</button>
+      <button type="button" class="tab" data-tab="watchlist">Watchlist</button>
+      <button type="button" class="tab" data-tab="graph">Connections</button>
     </nav>
 
     <section class="panel active" id="panel-overview">
       <div class="card-block" id="nodes-card" style="margin-bottom:0.9rem">
         <h3>Nodes <span class="hint">Pi heartbeats · stale = no fresh heartbeat</span></h3>
         <div id="nodes-list"><div class="empty">Loading nodes…</div></div>
-      </div>
-      <div class="card-block" id="regime-card" style="margin-bottom:0.9rem">
-        <h3>Regime assessment <span class="hint">probability-weighted · from world-state nodes</span></h3>
-        <div id="overview-regime"><div class="empty">No regime yet — run Refresh</div></div>
       </div>
       <div class="overview-grid">
         <div>
@@ -531,40 +455,11 @@
       </div>
     </section>
 
-    <section class="panel" id="panel-gfs">
-      <h2>GFS monitor <span class="hint">pressures · valves · knock-ons · our book</span></h2>
-      <div class="gfs-honesty" id="gfs-honesty">Loading GFS packet…</div>
-      <div class="gfs-kpis" id="gfs-kpis"></div>
-      <div class="gfs-split">
-        <div>
-          <div class="card-block"><h3>Pressures</h3><div id="gfs-pressures"></div></div>
-        </div>
-        <div>
-          <div class="card-block"><h3>Release valves</h3><div id="gfs-valves"></div></div>
-        </div>
-      </div>
-      <div class="card-block" style="margin-top:0.85rem">
-        <h3>Transmission / our book</h3>
-        <div id="gfs-xmit" class="gfs-xmit"></div>
-      </div>
-    </section>
-
     <footer class="note">
       Horizon · objective synthesis · fact / interpretation split · confidence explicit ·
       data from <code>research/horizon/data/</code>
     </footer>
   </main>
-
-  <!-- Mobile: bottom tab dock -->
-  <nav class="mobile-tabbar" id="mobile-tabs" aria-label="Horizon sections (mobile)">
-    <button type="button" class="tab-btn active" data-tab="overview"><span class="tab-ico">◉</span><span class="tab-lbl">Overview</span></button>
-    <button type="button" class="tab-btn" data-tab="brief"><span class="tab-ico">📋</span><span class="tab-lbl">Brief</span></button>
-    <button type="button" class="tab-btn" data-tab="world"><span class="tab-ico">🌐</span><span class="tab-lbl">World</span></button>
-    <button type="button" class="tab-btn" data-tab="strategy"><span class="tab-ico">🎯</span><span class="tab-lbl">Strategy</span></button>
-    <button type="button" class="tab-btn" data-tab="watchlist"><span class="tab-ico">📡</span><span class="tab-lbl">Watch</span></button>
-    <button type="button" class="tab-btn" data-tab="graph"><span class="tab-ico">🔗</span><span class="tab-lbl">Graph</span></button>
-    <button type="button" class="tab-btn" data-tab="gfs"><span class="tab-ico">⚖</span><span class="tab-lbl">GFS</span></button>
-  </nav>
 
   <script>
     const DOMAIN_COLORS = {
@@ -609,33 +504,17 @@
       el.classList.add("show");
     }
 
-    const TAB_IDS = ["overview", "brief", "world", "strategy", "watchlist", "graph", "gfs"];
-
     function switchTab(name) {
-      if (!TAB_IDS.includes(name)) name = "overview";
-      document.querySelectorAll(".tab, .mobile-tabbar .tab-btn").forEach((t) => {
-        t.classList.toggle("active", t.dataset.tab === name);
-      });
-      document.querySelectorAll("section.panel").forEach((p) => {
+      document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.dataset.tab === name));
+      document.querySelectorAll("section.panel").forEach(p => {
         p.classList.toggle("active", p.id === "panel-" + name);
       });
-      document.body.dataset.mActive = name;
-      try {
-        const u = new URL(window.location.href);
-        u.searchParams.set("tab", name);
-        history.replaceState(null, "", u.pathname + u.search + u.hash);
-      } catch (_) { /* ignore */ }
     }
 
-    function bindTabNav(root) {
-      if (!root) return;
-      root.addEventListener("click", (e) => {
-        const t = e.target.closest("[data-tab]");
-        if (t && t.dataset.tab) switchTab(t.dataset.tab);
-      });
-    }
-    bindTabNav(document.getElementById("tabs"));
-    bindTabNav(document.getElementById("mobile-tabs"));
+    document.getElementById("tabs").addEventListener("click", (e) => {
+      const t = e.target.closest(".tab");
+      if (t) switchTab(t.dataset.tab);
+    });
 
     function renderKpis(payload) {
       const brief = payload.brief || {};
@@ -709,75 +588,7 @@
       </article>`;
     }
 
-    function renderRegime(payload) {
-      const regime = payload.regime
-        || (payload.brief || {}).regime
-        || (payload.world_state || {}).regime;
-      const el = $("overview-regime");
-      if (!regime || !regime.primary) {
-        el.innerHTML = '<div class="empty">No regime yet — run Refresh</div>';
-        return;
-      }
-      const p = regime.primary;
-      const conf = regime.confidence_overall != null ? regime.confidence_overall : regime.confidence;
-      const scenarios = (regime.scenarios || []).slice().sort(
-        (a, b) => (Number(b.probability) || 0) - (Number(a.probability) || 0)
-      );
-      const bars = scenarios.slice(0, 5).map((sc, i) => {
-        const pr = Number(sc.probability) || 0;
-        const isPrimary = i === 0 || sc.id === p.scenario_id;
-        return `<div style="margin-bottom:0.4rem">
-          <div style="display:flex;justify-content:space-between;gap:0.5rem;font-size:0.8rem;font-weight:${isPrimary ? 700 : 500}">
-            <span>${esc(sc.label || sc.id)}</span>
-            <span style="color:${isPrimary ? "var(--cyan)" : "var(--muted)"}">${(pr * 100).toFixed(0)}%</span>
-          </div>
-          <div class="bar aff" style="margin-top:0.2rem"><i style="width:${pct(pr)}%;background:${isPrimary ? "var(--cyan)" : "var(--purple)"}"></i></div>
-        </div>`;
-      }).join("");
-      const axes = (regime.axes || []).map(ax => {
-        let label = ax.dominant_label || ax.dominant;
-        let pr = ax.probability;
-        if (ax.states && ax.dominant) {
-          const st = (ax.states || []).find(s => s.id === ax.dominant);
-          if (st) { label = st.label || st.id; pr = st.probability; }
-        }
-        const pStr = pr != null ? ` ${(Number(pr) * 100).toFixed(0)}%` : "";
-        return `<div style="font-size:0.78rem;margin-bottom:0.35rem">
-          <span style="color:var(--dim)">${esc(ax.label || ax.id)}</span>
-          · <strong>${esc(label || "—")}</strong>${pStr}
-        </div>`;
-      }).join("");
-      const forces = (regime.active_forces || []).slice(0, 4).map(d =>
-        `<li style="margin:0.2rem 0;font-size:0.8rem;color:var(--muted)"><span style="color:var(--text)">${esc(d.force || "")}</span> · ${esc(d.sign || "")}</li>`
-      ).join("");
-      const nodeCount = (regime.data_vintage || {}).node_count
-        || (regime.coverage || {}).node_total
-        || "—";
-      el.innerHTML = `
-        <div style="display:flex;flex-wrap:wrap;gap:0.75rem 1.25rem;align-items:baseline;margin-bottom:0.65rem">
-          <div>
-            <div style="font-size:1.05rem;font-weight:750;color:var(--cyan);line-height:1.35">${esc(p.label || "Regime")}</div>
-            <div style="font-size:0.8rem;color:var(--muted);margin-top:0.15rem">${(Number(p.probability) * 100).toFixed(0)}% base · conf ${esc(conf)}</div>
-          </div>
-        </div>
-        <p style="font-size:0.84rem;color:var(--muted);margin:0 0 0.75rem;line-height:1.4">${esc(p.summary || "")}</p>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:1rem">
-          <div>
-            <div style="font-size:0.78rem;font-weight:650;margin-bottom:0.35rem;color:var(--dim)">Scenario tree</div>
-            ${bars || '<div class="empty">No scenarios</div>'}
-          </div>
-          <div>
-            <div style="font-size:0.78rem;font-weight:650;margin-bottom:0.35rem;color:var(--dim)">Axes</div>
-            ${axes || '<div class="empty">No axes</div>'}
-            <div style="font-size:0.78rem;font-weight:650;margin:0.65rem 0 0.35rem;color:var(--dim)">Active forces</div>
-            <ul style="margin:0;padding-left:1.1rem">${forces || "<li class='empty'>None</li>"}</ul>
-            <div style="font-size:0.72rem;color:var(--dim);margin-top:0.55rem">nodes ${esc(nodeCount)} · Δ90d ${esc(regime.regime_change_probability_90d != null ? (Number(regime.regime_change_probability_90d)*100).toFixed(0)+"%" : "—")}</div>
-          </div>
-        </div>`;
-    }
-
     function renderOverview(payload) {
-      renderRegime(payload);
       const stats = payload.domain_stats || [];
       $("domain-heat").innerHTML = stats.map(d => domainTile(d)).join("") || '<div class="empty">No domains</div>';
       $("domain-heat").querySelectorAll(".domain-tile").forEach(el => {
@@ -1016,66 +827,6 @@
           }).join("") || '<div class="empty">No cross-domain edges yet</div>';
     }
 
-    function renderGfs(payload) {
-      const g = payload.gfs || {};
-      const honesty = g.honesty || "no GFS packet";
-      const live = g.live_node_count || 0;
-      $("gfs-honesty").textContent = `${honesty} · source=${g.source_kind || "?"} · live nodes ${live}/${g.node_count || 0}`;
-      $("gfs-kpis").innerHTML = [
-        ["Pressure index", g.pressure_index ?? "—", "orange"],
-        ["Pressures", g.pressure_count ?? "—", ""],
-        ["Valves", g.valve_count ?? "—", "cyan"],
-        ["Open / partial", (g.open_valves || []).length, "green"],
-      ].map(([l, n, cls]) => `<div class="kpi"><div class="n ${cls}">${esc(n)}</div><div class="l">${esc(l)}</div></div>`).join("");
-
-      const book = g.book_channels || {};
-      const labelOf = (id) => {
-        const n = (g.nodes || []).find(x => x.id === id);
-        if (n) return n.title || id;
-        return book[id] || id;
-      };
-      const card = (n) => {
-        const st = String(n.state || "");
-        const src = n.source || {};
-        const facts = (n.facts || []).slice(0, 2).map(f => `<div class="fact-box" style="margin-top:0.4rem"><div class="lbl">Fact</div>${esc(f)}</div>`).join("");
-        const interp = n.interpretation
-          ? `<div class="interp-box" style="margin-top:0.35rem"><div class="lbl">Interpretation</div>${esc(n.interpretation)}</div>`
-          : "";
-        const bookish = (n.our_book || []).map(id => `<span class="chip">${esc(book[id] || id)}</span>`).join(" ");
-        const srcBit = src.url
-          ? `<a href="${esc(src.url)}" target="_blank" rel="noopener">${esc(src.name || src.kind || "source")}</a>`
-          : esc(src.name || src.kind || "");
-        return `<div class="gfs-card kind-${esc(n.kind)}">
-          <div class="row1">
-            <div class="ttl">${esc(n.title || n.id)}</div>
-            <div class="st-${esc(st)}">${esc(st)} · L${esc(n.level)} · ${esc(n.strength)}</div>
-          </div>
-          <div class="meta">conf ${Number(n.confidence || 0).toFixed(2)} · ${srcBit}${n.horizon_alias ? " · alias " + esc(n.horizon_alias) : ""}${n.watch_if ? " · watch: " + esc(n.watch_if) : ""}</div>
-          ${facts}${interp}
-          ${bookish ? `<div class="meta" style="margin-top:0.4rem">${bookish}</div>` : ""}
-        </div>`;
-      };
-      const pressures = (g.nodes || []).filter(n => n.kind === "pressure");
-      const valves = (g.nodes || []).filter(n => n.kind === "valve");
-      $("gfs-pressures").innerHTML = pressures.map(card).join("") || '<div class="empty">No pressures</div>';
-      $("gfs-valves").innerHTML = valves.map(card).join("") || '<div class="empty">No valves</div>';
-
-      const xmit = (g.transmissions || []).map(p => {
-        const path = (p.path || []).map(labelOf).join(" → ");
-        const rels = (p.relations || []).join(" / ");
-        return `<div class="edge-item">
-          <div class="rel">${esc(rels)}</div>
-          <div class="ids">${esc(path)}</div>
-          ${p.note ? `<div style="color:var(--dim);font-size:0.76rem;margin-top:0.2rem">${esc(p.note)}</div>` : ""}
-        </div>`;
-      }).join("");
-      const bookList = Object.entries(book).map(([id, title]) =>
-        `<div class="meta"><code>${esc(id)}</code> — ${esc(title)}</div>`
-      ).join("");
-      $("gfs-xmit").innerHTML = (xmit || '<div class="empty">No transmissions</div>')
-        + (bookList ? `<div style="margin-top:0.75rem"><strong>Book channels</strong>${bookList}</div>` : "");
-    }
-
     function renderAll(payload) {
       DATA = payload;
       renderKpis(payload);
@@ -1085,7 +836,6 @@
       renderStrategy(payload);
       renderWatchlist(payload);
       renderGraph(payload);
-      renderGfs(payload);
     }
 
     function nodeFmt(v, suf) { return (v === null || v === undefined) ? "–" : v + suf; }
@@ -1098,7 +848,7 @@
     async function loadNodes() {
       const el = $("nodes-list");
       try {
-        const res = await fetch("/api/nodes", { cache: "no-store" });
+        const res = await fetch("api/nodes", { cache: "no-store" });
         const data = await res.json();
         const col = { green: "var(--green)", amber: "#f0b429", red: "var(--red)", stale: "var(--muted)" };
         el.innerHTML = (data.nodes || []).map(n => {
@@ -1124,7 +874,7 @@
       $("pill-status").textContent = "loading";
       $("pill-status").className = "pill warn";
       try {
-        const res = await fetch("/api/dashboard", { cache: "no-store" });
+        const res = await fetch("api/dashboard", { cache: "no-store" });
         const data = await res.json();
         if (!res.ok || data.ok === false) throw new Error(data.error || res.statusText);
         if (!data.has_brief && !data.has_world_state) {
@@ -1145,7 +895,7 @@
       btn.textContent = "Running…";
       setError("");
       try {
-        const res = await fetch("/api/refresh", {
+        const res = await fetch("api/refresh", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ offline: !!offline }),
@@ -1163,12 +913,6 @@
 
     $("btn-refresh").addEventListener("click", () => refresh(true));
     $("btn-live").addEventListener("click", () => refresh(false));
-
-    // Deep-link ?tab=
-    try {
-      const initial = new URLSearchParams(window.location.search).get("tab");
-      if (initial) switchTab(initial);
-    } catch (_) { /* ignore */ }
 
     loadDashboard();
     // Auto-refresh payload every 60s (read-only)

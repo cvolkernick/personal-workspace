@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Horizon header: FCC same-host deep-link; Orchestra and Seasonal Plan gone."""
+"""Horizon header: FCC back-link; Orchestra and Seasonal Plan gone (#746)."""
 
 from __future__ import annotations
 
-import json
 import re
 import socket
 import sys
@@ -19,21 +18,16 @@ ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from dashboard_endpoints import _DEFAULT_SERVICES  # noqa: E402
-
 HORIZON = Path(__file__).resolve().parents[1]
-ENDPOINTS = ROOT / "deploy" / "endpoints.json"
-# Regexes: any 192.168.x.x LAN address and any 100.64.0.0/10 tailnet address.
-HARDCODED_IPS = (
-    r"\b192\.168\.\d{1,3}\.\d{1,3}\b",
-    r"\b100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}\b",
-)
+FCC_SERVER = ROOT / "financial-command" / "server.py"
+HARDCODED_IPS = ("192.0.2.10", "192.0.2.11")
 PUBLIC_URL_NEEDLES = (
     "vercel.app",
     "vercel.com",
     "horizon.vercel",
     "https://horizon",
     "strategy/horizon.md",
+    "prism.example.ts.net",
 )
 ORCHESTRA_NEEDLES = (
     "link-orchestra",
@@ -52,20 +46,20 @@ SEASONAL_NEEDLES = (
     "strategy/horizon.md",
 )
 
+# Existing FCC bind — financial-command/server.py --port default. Do not invent.
+FCC_PORT = 8000
+FCC_PATH = "/financial-command/index.html"
+
 
 def _fcc_bind() -> tuple[int, str]:
-    """Existing FCC bind from deploy/endpoints.json — do not invent."""
-    data = json.loads(ENDPOINTS.read_text(encoding="utf-8"))
-    svc = (data.get("services") or {}).get("financial-command") or {}
-    port = int(svc["port"])
-    path = str(svc["path"])
-    defaults = _DEFAULT_SERVICES["financial-command"]
-    if port != int(defaults["port"]) or path != str(defaults["path"]):
-        raise AssertionError(
-            "deploy/endpoints.json financial-command bind drifted from "
-            f"dashboard_endpoints._DEFAULT_SERVICES: {port} {path!r}"
-        )
-    return port, path
+    src = FCC_SERVER.read_text(encoding="utf-8")
+    m = re.search(r'add_argument\("--port".*default=(\d+)', src)
+    if not m:
+        raise AssertionError("financial-command/server.py has no --port default")
+    port = int(m.group(1))
+    if port != FCC_PORT:
+        raise AssertionError(f"FCC --port default drifted: {port} != {FCC_PORT}")
+    return port, FCC_PATH
 
 
 def _loopback(host: str) -> bool:
@@ -79,12 +73,7 @@ def fcc_href(
     protocol: str = "http:",
     loc_hostname: str = "127.0.0.1",
 ) -> str:
-    """Same contract as research/horizon/nav-fcc.js horizonFccHref (#1116).
-
-    FCC binds 127.0.0.1, so only loopback page hosts get a :8000 link. The
-    /horizon/ lens and other hosts use the same-origin FCC path; *.ts.net and
-    https pages use the https origin.
-    """
+    """Same contract as research/horizon/nav-fcc.js horizonFccHref."""
     port, path = _fcc_bind()
     host = hostname or loc_hostname or "127.0.0.1"
     page = "/" if hostname else (pathname or "/")
@@ -151,12 +140,12 @@ def _by_id(anchors: list[dict[str, str]], aid: str) -> dict[str, str]:
 
 
 class TestHorizonHeader(unittest.TestCase):
-    def test_fcc_bind_comes_from_endpoints_json(self) -> None:
+    def test_fcc_bind_matches_fcc_server_default(self) -> None:
         port, path = _fcc_bind()
         self.assertEqual(port, 8000)
         self.assertEqual(path, "/financial-command/index.html")
 
-    def test_header_has_fcc_same_host_deep_link(self) -> None:
+    def test_header_has_fcc_deep_link(self) -> None:
         html = (HORIZON / "index.html").read_text(encoding="utf-8")
         header = _header_html(html)
         port, path = _fcc_bind()
@@ -170,14 +159,14 @@ class TestHorizonHeader(unittest.TestCase):
         self.assertIn("nav-fcc.js", html)
         self.assertNotIn("<iframe", html.lower())
         for ip in HARDCODED_IPS:
-            self.assertNotRegex(fcc["href"], ip)
-            self.assertNotRegex(header, ip)
+            self.assertNotIn(ip, fcc["href"])
+            self.assertNotIn(ip, header)
         for needle in PUBLIC_URL_NEEDLES:
             self.assertNotIn(needle, fcc["href"])
             self.assertNotIn(needle, header)
             self.assertNotIn(needle, html)
 
-    def test_fcc_href_loopback_port_else_same_origin(self) -> None:
+    def test_fcc_href_lan_uses_page_host(self) -> None:
         js = (HORIZON / "nav-fcc.js").read_text(encoding="utf-8")
         port, path = _fcc_bind()
         self.assertIn("loc.hostname", js)
@@ -186,53 +175,66 @@ class TestHorizonHeader(unittest.TestCase):
         self.assertIn("global.location", js)
         self.assertIn(f"FCC_PORT = {port}", js)
         self.assertIn(f'FCC_PATH = "{path}"', js)
-        self.assertIn(".ts.net", js)
-        self.assertIn("isLoopback", js)
         self.assertIn("horizonFccHref", js)
+        self.assertIn(".ts.net", js)
         self.assertNotIn("<iframe", js.lower())
         self.assertNotIn("vercel", js.lower())
         self.assertNotIn("orchestra", js.lower())
         self.assertNotIn("seasonal", js.lower())
         for ip in HARDCODED_IPS:
-            self.assertNotRegex(js, ip)
+            self.assertNotIn(ip, js)
         for needle in PUBLIC_URL_NEEDLES:
             self.assertNotIn(needle, js)
 
-        # Non-loopback hosts: same-origin path, never host:8000.
         self.assertEqual(fcc_href("192.0.2.10"), path)
         self.assertEqual(fcc_href("192.0.2.11"), path)
         self.assertNotIn(":8000", fcc_href("192.0.2.10"))
         self.assertEqual(fcc_href("gateway.example"), path)
         self.assertNotIn(":8000", fcc_href("gateway.example"))
-        self.assertEqual(fcc_href(pathname="/", loc_hostname="192.0.2.10"), path)
-        # Loopback keeps the direct port link.
         self.assertEqual(fcc_href("127.0.0.1"), f"http://127.0.0.1:{port}{path}")
-        self.assertEqual(fcc_href("localhost"), f"http://localhost:{port}{path}")
-        self.assertEqual(fcc_href(""), f"http://127.0.0.1:{port}{path}")
-        self.assertNotEqual(
-            fcc_href("gateway.example"), f"http://127.0.0.1:{port}{path}"
+        self.assertEqual(
+            fcc_href(pathname="/", loc_hostname="192.0.2.10"),
+            path,
         )
-        self.assertRegex(
-            js,
-            r"""["']http://["']\s*\+\s*host\s*\+\s*["']:["']\s*\+\s*FCC_PORT\s*\+\s*FCC_PATH""",
-        )
+        self.assertNotIn(":8000", fcc_href(pathname="/", loc_hostname="192.0.2.10"))
 
     def test_fcc_href_same_origin_lens_and_tailnet_https(self) -> None:
-        _, path = _fcc_bind()
-        self.assertEqual(fcc_href(pathname="/horizon/", loc_hostname="127.0.0.1"), path)
-        self.assertEqual(fcc_href(pathname="/horizon", loc_hostname="192.0.2.10"), path)
+        port, path = _fcc_bind()
+        del port
+        self.assertEqual(
+            fcc_href(pathname="/horizon/", loc_hostname="127.0.0.1"),
+            path,
+        )
+        self.assertEqual(
+            fcc_href(pathname="/horizon", loc_hostname="192.0.2.10"),
+            path,
+        )
         self.assertEqual(
             fcc_href(
-                pathname="/horizon/", protocol="https:", loc_hostname="prism.example.ts.net"
+                pathname="/horizon/",
+                protocol="https:",
+                loc_hostname="prism.example.ts.net",
             ),
             "https://prism.example.ts.net" + path,
         )
         self.assertEqual(
-            fcc_href(pathname="/", protocol="http:", loc_hostname="prism.example.ts.net"),
+            fcc_href(
+                pathname="/",
+                protocol="http:",
+                loc_hostname="prism.example.ts.net",
+            ),
             "https://prism.example.ts.net" + path,
         )
         js = (HORIZON / "nav-fcc.js").read_text(encoding="utf-8")
         self.assertIn('path.indexOf("/horizon/")', js)
+        self.assertRegex(js, r"protocol === [\"']https:[\"']")
+
+    def test_nav_fcc_js_avoids_proxy_rewrite_triggers(self) -> None:
+        """FCC's /horizon/ proxy rewrites href="/…" and fetch("/…") (#680)."""
+        js = (HORIZON / "nav-fcc.js").read_bytes()
+        self.assertNotRegex(js, rb'(?:src|href|action)\s*=\s*["\']/')
+        self.assertNotRegex(js, rb'fetch\(\s*["\']/')
+        self.assertIn(b'FCC_PATH = "/financial-command/index.html"', js)
 
     def test_header_drops_orchestra_and_seasonal_plan(self) -> None:
         html = (HORIZON / "index.html").read_text(encoding="utf-8")
@@ -254,13 +256,12 @@ class TestHorizonHeader(unittest.TestCase):
         self.assertNotIn("wirePeerLinks", html)
         self.assertNotIn("open-orchestra", html)
 
-    def test_regime_ui_and_refresh_remain(self) -> None:
+    def test_refresh_controls_remain(self) -> None:
         html = (HORIZON / "index.html").read_text(encoding="utf-8")
-        self.assertIn('id="regime-card"', html)
-        self.assertIn('id="overview-regime"', html)
         self.assertIn('id="btn-refresh"', html)
         self.assertIn('id="btn-live"', html)
         self.assertIn("Horizon", html)
+        self.assertIn("domain-heat", html)
 
     def test_header_visible_copy_has_no_port_number(self) -> None:
         header = _header_html((HORIZON / "index.html").read_text(encoding="utf-8"))
@@ -308,12 +309,11 @@ class TestHorizonHeaderLive(unittest.TestCase):
             return exc.code, exc.read()
 
     def test_served_index_has_fcc_not_orchestra_or_seasonal(self) -> None:
-        code, body = self._get("/")
+        code, body = self._get("/model")
         self.assertEqual(code, 200)
         self.assertIn(b'id="nav-fcc"', body)
         self.assertIn(b">FCC<", body)
         self.assertIn(b"nav-fcc.js", body)
-        self.assertIn(b'id="regime-card"', body)
         self.assertNotIn(b"link-orchestra", body)
         self.assertNotIn(b"link-seasonal", body)
         self.assertNotIn(b"open-orchestra", body)

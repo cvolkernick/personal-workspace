@@ -157,12 +157,7 @@ def _load_fund_manager(
     return {}
 
 
-def _treasury_roots() -> List[Path]:
-    roots = [ROOT]
-    env = (os.environ.get("FCC_WORKTREE_ROOT") or "").strip()
-    if env:
-        roots.append(Path(env).expanduser())
-    roots.append(TREASURY_WORKTREE)
+def _dedupe_roots(roots: List[Path]) -> List[Path]:
     seen: set[str] = set()
     out: List[Path] = []
     for p in roots:
@@ -174,8 +169,38 @@ def _treasury_roots() -> List[Path]:
     return out
 
 
+def _treasury_roots() -> List[Path]:
+    roots = [ROOT]
+    env = (os.environ.get("FCC_WORKTREE_ROOT") or "").strip()
+    if env:
+        roots.append(Path(env).expanduser())
+    roots.append(TREASURY_WORKTREE)
+    return _dedupe_roots(roots)
+
+
+def _policy_roots() -> List[Path]:
+    """Canonical policy JSON: this checkout, then FCC_WORKTREE_ROOT.
+
+    Do not read ~/personal-workspace-worktrees/treasury — that tree can hold
+    uncommitted local copies (#619). Git fallback is origin/work/treasury.
+    """
+    roots = [ROOT]
+    env = (os.environ.get("FCC_WORKTREE_ROOT") or "").strip()
+    if env:
+        roots.append(Path(env).expanduser())
+    return _dedupe_roots(roots)
+
+
 def _first_json(rel: str) -> Dict[str, Any]:
     for root in _treasury_roots():
+        data = _load_json(root / rel)
+        if data:
+            return data
+    return {}
+
+
+def _first_policy_json(rel: str) -> Dict[str, Any]:
+    for root in _policy_roots():
         data = _load_json(root / rel)
         if data:
             return data
@@ -282,7 +307,7 @@ def _load_policy(
 ) -> Dict[str, Any]:
     if isinstance(policy, dict):
         return policy
-    pol = _first_json("investment/fund_manager.json")
+    pol = _first_policy_json("investment/fund_manager.json")
     if _policy_usable(pol):
         return pol
     pol = _git_show_json("investment/fund_manager.json")
@@ -294,7 +319,7 @@ def _load_policy(
 def _load_watchlist(watchlist: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     if isinstance(watchlist, dict):
         return watchlist
-    wl = _first_json("investment/watchlist.json")
+    wl = _first_policy_json("investment/watchlist.json")
     if "entries" in wl:
         return wl
     git_wl = _git_show_json("investment/watchlist.json")
@@ -374,6 +399,19 @@ def _watch_entries(
     return entries
 
 
+def _book_price_missing(analysis: Dict[str, Any]) -> bool:
+    """True when a held name has no market value. Cost is not a substitute."""
+    if "missing_market_price" in str(analysis.get("valuation") or ""):
+        return True
+    for p in _as_list(analysis.get("positions")):
+        if not isinstance(p, dict) or "market_value" not in p or p.get("market_value") is not None:
+            continue
+        qty = _money(p.get("quantity"))
+        if qty and qty > 0:
+            return True
+    return False
+
+
 def _held_books(analysis: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
     positions = [p for p in _as_list(analysis.get("positions")) if isinstance(p, dict)]
     equity = _money(analysis.get("equity_market_value_usd"))
@@ -384,18 +422,34 @@ def _held_books(analysis: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
             if mv and mv > 0:
                 equity += mv
     books: Dict[str, Dict[str, Any]] = {}
-    if not equity or equity <= 0:
-        return books
     for p in positions:
         sym = _sym(p.get("symbol"))
+        if not sym:
+            continue
+        qty = _money(p.get("quantity"))
         mv = _money(p.get("market_value"))
-        if not sym or mv is None or mv <= 0:
+        if qty is not None and qty <= 0:
+            continue
+        # None is an unpriced holding. Zero is not a holding. Never use cost.
+        if mv is None:
+            if not qty or qty <= 0:
+                continue
+            books[sym] = {
+                "market_value": None,
+                "quantity": qty,
+                "book_pct": None,
+                "sleeve": str(p.get("sleeve") or ""),
+                "price_missing": True,
+            }
+            continue
+        if mv <= 0 or not equity or equity <= 0:
             continue
         books[sym] = {
             "market_value": round(mv, 4),
-            "quantity": _money(p.get("quantity")),
+            "quantity": qty,
             "book_pct": round(100.0 * mv / equity, 2),
             "sleeve": str(p.get("sleeve") or ""),
+            "price_missing": False,
         }
     return books
 
@@ -480,6 +534,7 @@ def _pins_from(value: Any) -> Dict[str, float]:
         if str(key).strip().lower() in {
             "pins",
             "reallocate",
+            "reallocate_status",
             "exclude",
             "drop",
             "notes",
@@ -494,6 +549,12 @@ def _pins_from(value: Any) -> Dict[str, float]:
             "not_for_monday_residual",
             "not_a_forced_rebalance",
             "authoritative_for_bias_pins",
+            "verified_as_of",
+            "guardrails",
+            "loop_adjustments",
+            "locked_by",
+            "locked_as_of",
+            "source",
         }:
             continue
         sym = _sym(key)
@@ -563,7 +624,7 @@ def _load_consider_share_config(
     if watchlist_injected:
         return {}
     for data in (
-        _first_json("investment/consider_share.json"),
+        _first_policy_json("investment/consider_share.json"),
         _git_show_json("investment/consider_share.json"),
     ):
         if _pins_from(data) or _reallocate_from(data):
@@ -660,6 +721,51 @@ def _apply_consider_share_stamps(
                     applied.append(dest)
     chips.sort(key=lambda c: (-float(c.get("weight_pct") or 0), str(c.get("symbol") or "")))
     return applied
+
+
+def _apply_loop_adjustments(
+    chips: List[Dict[str, Any]], config: Dict[str, Any]
+) -> None:
+    """Tilt unpinned chips after stamps. Pins and sleeve budgets stay put.
+
+    `loop_adjustments` are residual-mix points written by the #768 loop.
+    They never create pins and never rewrite 60/40 sleeve targets.
+    """
+    raw = config.get("loop_adjustments") if isinstance(config, dict) else None
+    if not isinstance(raw, dict) or not raw or not chips:
+        return
+    pins = set(_pins_from(config))
+    by_sym = {str(c.get("symbol") or ""): c for c in chips}
+    for key, val in raw.items():
+        sym = _sym(key)
+        if not sym or sym in pins or sym not in by_sym:
+            continue
+        try:
+            delta = float(val)
+        except (TypeError, ValueError):
+            continue
+        if delta == 0:
+            continue
+        chip = by_sym[sym]
+        chip["weight_pct"] = round(float(chip.get("weight_pct") or 0) + delta, 2)
+        chip["loop_adjustment"] = delta
+    pin_total = sum(
+        float(c.get("weight_pct") or 0) for c in chips if c.get("symbol") in pins
+    )
+    others = [c for c in chips if c.get("symbol") not in pins]
+    other_sum = sum(float(c.get("weight_pct") or 0) for c in others)
+    remainder = 100.0 - pin_total
+    if others and other_sum > 0 and remainder >= 0:
+        for chip in others:
+            raw_pct = float(chip.get("weight_pct") or 0) * remainder / other_sum
+            chip["weight_pct"] = round(raw_pct, 2)
+        drift = round(remainder - sum(float(c["weight_pct"]) for c in others), 2)
+        if drift and others:
+            anchor = min(
+                others, key=lambda c: (float(c["weight_pct"]), str(c.get("symbol") or ""))
+            )
+            anchor["weight_pct"] = round(float(anchor["weight_pct"]) + drift, 2)
+    chips.sort(key=lambda c: (-float(c.get("weight_pct") or 0), str(c.get("symbol") or "")))
 
 
 def _candidate_symbols(
@@ -772,9 +878,11 @@ def build_bias_spectrum(
             "status": watch.get("status"),
             "source": "policy_consider_set",
             "held": bool(held),
-            "book_pct": None if not held else held["book_pct"],
-            "market_value": None if not held else held["market_value"],
-            "quantity": None if not held else held["quantity"],
+            "book_pct": None if not held else held.get("book_pct"),
+            "market_value": None if not held else held.get("market_value"),
+            "quantity": None if not held else held.get("quantity"),
+            "price_missing": bool(held and held.get("price_missing")),
+            "value_label": "price missing" if held and held.get("price_missing") else None,
             "notes": notes,
             "deep_link": f"position.html?symbol={sym}",
         }
@@ -782,6 +890,7 @@ def build_bias_spectrum(
 
     chips.sort(key=lambda c: (-float(c["weight_pct"]), c["symbol"]))
     stamped = _apply_consider_share_stamps(chips, stamps)
+    _apply_loop_adjustments(chips, stamps)
     placed = [c for c in chips if c.get("weight_pct") is not None]
     max_pct = _axis_max(placed)
     targets = _as_dict(analysis.get("targets")) or _as_dict(pol.get("targets"))
@@ -823,6 +932,7 @@ def build_bias_spectrum(
         "equity_market_value_usd": equity,
         "sleeve_weights_deployed": _as_dict(analysis.get("weights_of_deployed")),
         "sleeve_weights_nav": _as_dict(analysis.get("weights_of_nav")),
+        "price_missing": _book_price_missing(analysis),
         "sleeve_budgets": {
             "btc_digital_credit_pct": btc_budget,
             "stocks_growth_pct": stocks_budget,

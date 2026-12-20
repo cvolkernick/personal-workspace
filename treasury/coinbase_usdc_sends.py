@@ -5,14 +5,16 @@ Ignore lend / lock / One Card / X Money. No live-money. No CDP key read.
 Rent dest is email only: nvolkern@gmail.com (casefold). status=completed only.
 Pending/failed/canceled do not book. No phone. No other dests.
 
-Standing join (Nakatoshi AC #427): first 2026-09-11 1:00 PM America/New_York,
-then every 14 days. Weekly $208 / daily $25 after 2026-08-30 / 2026-09-04
-never paint. Proof ids baa3976e and 7b8bf83b stay excluded.
+Thaís standing (Chris 2026-09-13): dest AwMH3… $900 monthly on the 10th.
+$415 biweekly is no longer the post-9/11 rule. Pre-standing dest-only $895
+(2026-08-10) and name-on-address still join — #431/#432 August must not blank.
+Weekly $208 / daily $25 after 2026-08-30 / 2026-09-04 never paint.
+Proof ids baa3976e and 7b8bf83b stay excluded.
 
-Thaís dest is the painted Solana address. Dest $415 is 2026-09-11+ only.
-Pre-9/11 dest-only $895 (2026-08-10) and name-on-address still join —
-#431 dest rewrite must not blank August. Rent planned stays sheet monthly —
-never rewrite to $25 * days or 14×$25. JR self-send is not Rent / Thaís / mint.
+Rent standing stays $350 one row every 14d from 2026-09-11 1:00 PM ET.
+Own-wallet Solana self-sends are never Rent / Thaís.
+Rent planned stays sheet monthly — never rewrite to $25 * days or 14×$25.
+JR-strcUSX Friday $35 self-send retired 2026-10-10 (Solstice wound down).
 
 No Transfer key. No sender code. Key lives only on prism.
 Tests use fixtures only. This module never copies or logs the CDP key.
@@ -27,7 +29,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 from zoneinfo import ZoneInfo
 
-from treasury.adapters import SNAPSHOTS_DIR
+from treasury.adapters import SNAPSHOTS_DIR, save_json
 
 SEND_TYPE = "send"
 IGNORE_TYPES = frozenset(
@@ -42,16 +44,19 @@ SNAPSHOT_NAME = "coinbase_usdc_sends.json"
 # Prism-only. Never commit, never read into git, never copy off prism.
 PRISM_KEY_PATH = Path.home() / ".config" / "coinbase" / "cdp-api-key.json"
 
-# Standing dest/cadence painted on #427. Do not invent other dests.
+# Standing dest/cadence. Do not invent other dests.
 _THAIS_NAME_NEEDLES = frozenset({"thais", "thaís"})
 THAIS_DEST = "AwMH3PDTmQBHC7QmMbtw3hmpxvobuXSYTzf25JQpcAVm"
 THAIS_DEST_FINGERPRINTS: frozenset[str] = frozenset({THAIS_DEST})
-THAIS_STANDING_AMOUNT = 415.0
-# 2026-08-10 dest-only monthly. Dest rewrite owns $415 from 2026-09-11 only.
+THAIS_STANDING_AMOUNT = 900.0
+# Dead post-9/11 biweekly — not the standing rule after 2026-09-13.
+THAIS_BIWEEKLY_LEGACY_AMOUNT = 415.0
+# 2026-08-10 dest-only monthly. Keep so #431/#432 August paint is not blanked.
 THAIS_PRE_STANDING_AMOUNT = 895.0
 THAIS_DEAD_WEEKLY_AMOUNT = 208.0
 THAIS_NEVER_PAINT_DATE = date(2026, 9, 4)
 THAIS_NETWORK = "solana"
+THAIS_MONTHLY_DAY = 10
 
 RENT_DEST_EMAIL = "nvolkern@gmail.com"
 RENT_DEST_FINGERPRINTS: frozenset[str] = frozenset({RENT_DEST_EMAIL})
@@ -59,24 +64,25 @@ RENT_STANDING_AMOUNT = 350.0
 RENT_DAILY_AMOUNT = 25.0
 RENT_DAILY_LAST_DATE = date(2026, 8, 30)
 
-JR_SELF_SEND_DEST = "CzuRxF4H7qtcCbP37zcLu9DTgcHySmi8NcTsrS6W7bDm"
-JR_SELF_SEND_AMOUNT = 70.0
-JR_SELF_SEND_LABEL = "self-send"
-JR_SELF_SEND_NETWORK = "solana"
+# Own Solana wallet — exclude from Rent / Thaís booking (not a payee).
+SOLANA_SELF_WALLET = "CzuRxF4H7qtcCbP37zcLu9DTgcHySmi8NcTsrS6W7bDm"
 
 PAY_FRIDAY_TZ_NAME = "America/New_York"
 PAY_FRIDAY_TZ = ZoneInfo(PAY_FRIDAY_TZ_NAME)
 PAY_FRIDAY_FIRST = datetime(2026, 9, 11, 13, 0, 0, tzinfo=PAY_FRIDAY_TZ)
 PAY_FRIDAY_CADENCE_DAYS = 14
 STANDING_FIRST_DATE = PAY_FRIDAY_FIRST.date()
+# Thaís monthly standing starts 2026-09-10 (not the Rent pay-Friday grid).
+THAIS_STANDING_FIRST = datetime(2026, 9, 10, 13, 0, 0, tzinfo=PAY_FRIDAY_TZ)
+THAIS_STANDING_FIRST_DATE = THAIS_STANDING_FIRST.date()
 
 # Proof / dest-test ids. Prefix match — issue paints the leading hex, not a new UUID.
 THAIS_PROOF_ID_PREFIX = "baa3976e"
-JR_DEST_TEST_ID_PREFIX = "7b8bf83b"
+DEST_TEST_ID_PREFIX = "7b8bf83b"  # 2026-08-30 $5 dest-test (retired JR path)
 EXCLUDED_SEND_ID_PREFIXES = frozenset(
     {
         THAIS_PROOF_ID_PREFIX,  # 2026-08-27 $1 Thaís Solana proof
-        JR_DEST_TEST_ID_PREFIX,  # 2026-08-30 $5 JR dest-test
+        DEST_TEST_ID_PREFIX,
     }
 )
 THAIS_EXCLUDED_SEND_IDS = frozenset(
@@ -84,9 +90,9 @@ THAIS_EXCLUDED_SEND_IDS = frozenset(
         "baa3976e-3304-53f7-b168-e35f16325653",  # 2026-08-27 $1 Solana proof
     }
 )
-JR_EXCLUDED_SEND_IDS = frozenset(
+DEST_TEST_EXCLUDED_SEND_IDS = frozenset(
     {
-        JR_DEST_TEST_ID_PREFIX,
+        DEST_TEST_ID_PREFIX,
     }
 )
 
@@ -231,13 +237,24 @@ def dest_matches_address(tx: Dict[str, Any], expected: str) -> bool:
     return bool(got) and got == want
 
 
+def _network_label(raw: Any) -> str:
+    """String network name. Coinbase v2 often sends a dict, not a string."""
+    if isinstance(raw, dict):
+        for key in ("network_name", "name", "network"):
+            val = raw.get(key)
+            if isinstance(val, str) and val.strip():
+                return val.strip().casefold()
+        return ""
+    return str(raw or "").strip().casefold()
+
+
 def tx_network(tx: Dict[str, Any]) -> str:
     dest = tx.get("to") or {}
     if isinstance(dest, dict):
-        raw = dest.get("network") or dest.get("chain")
-        if raw:
-            return str(raw).strip().casefold()
-    return str(tx.get("network") or tx.get("chain") or "").strip().casefold()
+        label = _network_label(dest.get("network") or dest.get("chain"))
+        if label:
+            return label
+    return _network_label(tx.get("network") or tx.get("chain"))
 
 
 def network_ok(tx: Dict[str, Any], expected: str) -> bool:
@@ -286,14 +303,15 @@ def _thais_dest_hit(tx: Dict[str, Any]) -> bool:
 
 
 def matches_thais(tx: Dict[str, Any]) -> bool:
-    """Thaís = dest AwMH3… $415 from 2026-09-11, else pre-9/11 dest/named monthly.
+    """Thaís = dest AwMH3… $900 monthly on the 10th, else pre-standing dest/named.
 
-    Dest $415 is 2026-09-11+ only. August dest-only $895 still joins (#432).
-    Weekly $208 never paints. 2026-09-04 never paints. Proof id excluded.
+    Dest ~$900 (incl. 2026-09-10) joins. $415 biweekly is not the post-9/11 rule.
+    August dest-only $895 still joins (#432). Weekly $208 never paints.
+    2026-09-04 never paints. Proof id excluded.
     """
     if is_excluded_send_id(tx):
         return False
-    if dest_matches_address(tx, JR_SELF_SEND_DEST):
+    if dest_matches_address(tx, SOLANA_SELF_WALLET):
         return False
     d = tx_date(tx)
     if d == THAIS_NEVER_PAINT_DATE:
@@ -302,18 +320,19 @@ def matches_thais(tx: Dict[str, Any]) -> bool:
     if _near_amount(amt, THAIS_DEAD_WEEKLY_AMOUNT):
         return False
     dest_hit = _thais_dest_hit(tx)
-    # Standing $415 dest is 2026-09-11+ only. Do not rewrite August 895.
+    # $415 biweekly is no longer the post-9/11 standing rule.
+    if dest_hit and _near_amount(amt, THAIS_BIWEEKLY_LEGACY_AMOUNT):
+        return False
+    # Standing monthly $900 dest. Sep 10 2026 must join.
     if dest_hit and _near_amount(amt, THAIS_STANDING_AMOUNT):
         if not network_ok(tx, THAIS_NETWORK):
             return False
-        return d is None or d >= STANDING_FIRST_DATE
-    # Dest rewrite owns 9/11+ (415 path above). Pre-9/11 monthly stays.
-    if d is not None and d >= STANDING_FIRST_DATE:
-        return False
-    # Dest-only August 895 after dest rewrite has dest but no name blob.
-    # Do not require solana here — dest rewrite owns that gate for $415.
-    if dest_hit and _near_amount(amt, THAIS_PRE_STANDING_AMOUNT):
         return True
+    # Pre-standing dest-only August 895. Do not paint $895 as Sep monthly.
+    if dest_hit and _near_amount(amt, THAIS_PRE_STANDING_AMOUNT):
+        return d is None or d < THAIS_STANDING_FIRST_DATE
+    if d is not None and d >= THAIS_STANDING_FIRST_DATE:
+        return False
     return _thais_name_hit(tx)
 
 
@@ -321,7 +340,7 @@ def matches_rent(tx: Dict[str, Any]) -> bool:
     """Rent = completed v2 USDC type=send to nvolkern@gmail.com only. Email only.
 
     Daily $25 books through 2026-08-30 only. 8/31–9/10 $25 do not paint.
-    Standing $350 is one row from 2026-09-11. JR / Thaís dests never book as Rent.
+    Standing $350 is one row from 2026-09-11. Own-wallet / Thaís dests never book as Rent.
     """
     if tx_type(tx) != SEND_TYPE:
         return False
@@ -329,7 +348,7 @@ def matches_rent(tx: Dict[str, Any]) -> bool:
         return False
     if is_excluded_send_id(tx):
         return False
-    if dest_matches_address(tx, JR_SELF_SEND_DEST):
+    if dest_matches_address(tx, SOLANA_SELF_WALLET):
         return False
     if dest_matches_address(tx, THAIS_DEST):
         return False
@@ -346,25 +365,6 @@ def matches_rent(tx: Dict[str, Any]) -> bool:
     if _near_amount(amt, RENT_DAILY_AMOUNT):
         return d is not None and d <= RENT_DAILY_LAST_DATE
     return False
-
-
-def matches_jr_self_send(tx: Dict[str, Any]) -> bool:
-    """JR self-send = dest CzuRx… standing 70 from 2026-09-11. Not Rent / Thaís / mint."""
-    if is_excluded_send_id(tx):
-        return False
-    if dest_matches_address(tx, THAIS_DEST):
-        return False
-    if dest_email(tx) and dest_email(tx) in {_fold(x) for x in RENT_DEST_FINGERPRINTS}:
-        return False
-    if not dest_matches_address(tx, JR_SELF_SEND_DEST):
-        return False
-    if not network_ok(tx, JR_SELF_SEND_NETWORK):
-        return False
-    amt = send_spend_amount(tx)
-    if not _near_amount(amt, JR_SELF_SEND_AMOUNT):
-        return False
-    d = tx_date(tx)
-    return d is None or d >= STANDING_FIRST_DATE
 
 
 def extract_raw_txs(payload: Any) -> List[Dict[str, Any]]:
@@ -511,11 +511,27 @@ def next_pay_friday(as_of: Any = None) -> datetime:
     return candidate + step
 
 
+def next_thais_monthly(as_of: Any = None) -> datetime:
+    """Next Thaís $900 monthly on the 10th at 1:00 PM ET."""
+    now = _as_et(as_of)
+    if now <= THAIS_STANDING_FIRST:
+        return THAIS_STANDING_FIRST
+    candidate = datetime(
+        now.year, now.month, THAIS_MONTHLY_DAY, 13, 0, 0, tzinfo=PAY_FRIDAY_TZ
+    )
+    if now <= candidate:
+        return candidate
+    if now.month == 12:
+        return datetime(now.year + 1, 1, THAIS_MONTHLY_DAY, 13, 0, 0, tzinfo=PAY_FRIDAY_TZ)
+    return datetime(now.year, now.month + 1, THAIS_MONTHLY_DAY, 13, 0, 0, tzinfo=PAY_FRIDAY_TZ)
+
+
+
 def standing_send_defs() -> Tuple[Dict[str, Any], ...]:
     """Merge-only standing join rows. Not completed txs. Not live-money."""
     return (
         {
-            "id": "standing-thais-415",
+            "id": "standing-thais-900",
             "kind": "thais",
             "label": "Thaís",
             "type": SEND_TYPE,
@@ -523,8 +539,9 @@ def standing_send_defs() -> Tuple[Dict[str, Any], ...]:
             "amount": THAIS_STANDING_AMOUNT,
             "dest": THAIS_DEST,
             "network": THAIS_NETWORK,
-            "cadence_days": PAY_FRIDAY_CADENCE_DAYS,
-            "first_at": PAY_FRIDAY_FIRST.isoformat(),
+            "cadence": "monthly_on_10th",
+            "cadence_days": None,
+            "first_at": THAIS_STANDING_FIRST.isoformat(),
             "tz": PAY_FRIDAY_TZ_NAME,
             "book_as": "thais",
         },
@@ -543,29 +560,21 @@ def standing_send_defs() -> Tuple[Dict[str, Any], ...]:
             "book_as": "rent",
             "book_shape": "one_row",
         },
-        {
-            "id": "standing-jr-self-send-70",
-            "kind": "jr_self_send",
-            "label": JR_SELF_SEND_LABEL,
-            "type": SEND_TYPE,
-            "currency": USDC,
-            "amount": JR_SELF_SEND_AMOUNT,
-            "dest": JR_SELF_SEND_DEST,
-            "network": JR_SELF_SEND_NETWORK,
-            "cadence_days": PAY_FRIDAY_CADENCE_DAYS,
-            "first_at": PAY_FRIDAY_FIRST.isoformat(),
-            "tz": PAY_FRIDAY_TZ_NAME,
-            "book_as": "jr_self_send",
-            "not": ("rent", "thais", "mint"),
-        },
     )
 
 
+def _next_for_standing(row: Dict[str, Any], as_of: Any = None) -> datetime:
+    kind = str(row.get("kind") or "")
+    if kind == "thais":
+        return next_thais_monthly(as_of)
+    return next_pay_friday(as_of)
+
+
 def next_standing_sends(as_of: Any = None) -> List[Dict[str, Any]]:
-    nxt = next_pay_friday(as_of)
     out: List[Dict[str, Any]] = []
     for row in standing_send_defs():
         rec = dict(row)
+        nxt = _next_for_standing(rec, as_of)
         rec["next_at"] = nxt.isoformat()
         rec["next_date"] = nxt.date().isoformat()
         out.append(rec)
@@ -602,8 +611,6 @@ def item_sends_for_month(
             matched.append(tx)
         elif key == "rent" and matches_rent(tx):
             matched.append(tx)
-        elif key in {"jr", "self-send", "selfsend"} and matches_jr_self_send(tx):
-            matched.append(tx)
     return matched
 
 
@@ -631,6 +638,5 @@ def write_send_book(payload: Any, dest: Path) -> Dict[str, Any]:
             ),
         }
     )
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_text(json.dumps(book, indent=2) + "\n", encoding="utf-8")
+    save_json(dest, book)
     return book
