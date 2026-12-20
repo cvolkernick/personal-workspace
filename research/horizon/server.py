@@ -34,6 +34,7 @@ ROOT = HORIZON_DIR.parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from research.daily_brief.render import route as daily_brief_route  # noqa: E402
 from research.horizon.gfs import ensure_gfs_packet  # noqa: E402
 from research.horizon.nodes import build_nodes_payload  # noqa: E402
 from research.horizon.packets import validate_packet  # noqa: E402
@@ -187,7 +188,29 @@ class HorizonHandler(SimpleHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
         self.end_headers()
 
+    def _maybe_serve_daily_brief(self) -> bool:
+        res = daily_brief_route(urlparse(self.path).path)
+        if res is None:
+            return False
+        code, ctype, body = res
+        raw = body.encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(raw)
+        return True
+
+    def do_HEAD(self) -> None:  # noqa: N802
+        if self._maybe_serve_daily_brief():
+            return
+        return super().do_HEAD()
+
     def do_GET(self) -> None:  # noqa: N802
+        if self._maybe_serve_daily_brief():
+            return
         parsed = urlparse(self.path)
         path = parsed.path
 
