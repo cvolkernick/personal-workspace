@@ -548,14 +548,12 @@ class AutoFleetServerTests(unittest.TestCase):
                 except subprocess.TimeoutExpired:
                     proc.kill()
 
-    def test_financial_command_has_no_fleet_surface(self) -> None:
+    def test_financial_command_embeds_auto_fleet_surface(self) -> None:
+        """FCC embeds the Auto Fleet tab since #1464/#1465."""
         fcc = ROOT / "financial-command" / "index.html"
         html = fcc.read_text(encoding="utf-8")
-        lowered = html.lower()
-        self.assertNotIn("auto-fleet", lowered)
-        self.assertNotIn("/api/fleet", html)
-        self.assertNotIn('id="fleet"', lowered)
-        self.assertNotIn("data-tab=\"fleet\"", lowered)
+        self.assertIn("nav-auto-fleet", html)
+        self.assertIn("auto-fleet-panel", html)
 
     @staticmethod
     def _http_text(url: str) -> tuple[int, str]:

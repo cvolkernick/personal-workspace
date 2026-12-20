@@ -886,6 +886,10 @@ class RhNotifyAc4Tests(unittest.TestCase):
                 fm,
                 "load_config",
                 return_value={"notifications": {"enabled": True, "stale_rh_cooldown_hours": 6}},
+            ), mock.patch.dict(
+                os.environ,
+                {"GITHUB_TOKEN": "ghs_test", "PI_OPS_ALERT_ISSUE": "701"},
+                clear=False,
             ), mock.patch("urllib.request.urlopen") as urlopen:
                 resp = mock.MagicMock()
                 resp.status = 200

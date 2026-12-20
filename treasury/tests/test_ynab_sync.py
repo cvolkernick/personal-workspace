@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from datetime import date, timedelta
 import unittest
 from pathlib import Path
 
@@ -214,21 +215,21 @@ class TestNormalize(unittest.TestCase):
         txs = [
             {
                 "id": "t1",
-                "date": "2026-07-17",
+                "date": date.today().isoformat(),
                 "payee_name": "Starting Balance",
                 "amount": -465870,
                 "deleted": False,
             },
             {
                 "id": "t2",
-                "date": "2026-07-17",
+                "date": date.today().isoformat(),
                 "payee_name": "Payment",
                 "amount": 47320,
                 "deleted": False,
             },
             {
                 "id": "t3",
-                "date": "2026-07-10",
+                "date": (date.today() - timedelta(days=7)).isoformat(),
                 "payee_name": "Coffee Shop",
                 "amount": -12500,
                 "deleted": False,
@@ -276,14 +277,14 @@ class TestNormalizeChecking(unittest.TestCase):
         txs = [
             {
                 "id": "t1",
-                "date": "2026-07-10",
+                "date": (date.today() - timedelta(days=7)).isoformat(),
                 "payee_name": "GM Financial",
                 "amount": -50000,
                 "deleted": False,
             },
             {
                 "id": "t2",
-                "date": "2026-07-12",
+                "date": (date.today() - timedelta(days=5)).isoformat(),
                 "payee_name": "Transfer In",
                 "amount": 100000,
                 "deleted": False,
@@ -402,7 +403,9 @@ class TestPolicyUsesOneCard(unittest.TestCase):
         self.assertAlmostEqual(ev["inputs"]["bill_pay_cash"], 2.43)
         self.assertNotIn("card_balance", ev["data_quality"]["missing_manual_fields"])
         kinds = [a["kind"] for a in ev["actions"]]
-        self.assertIn("cash_stack", kinds)
+        self.assertIn("card_refinance", kinds)
+        self.assertIn("ltv_buffer_stack", kinds)
+        self.assertNotIn("cash_stack", kinds)
 
 
 if __name__ == "__main__":

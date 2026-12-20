@@ -378,12 +378,19 @@ DEPLOY_MODE_UNDERWEIGHT = "underweight_first"
 DEPLOY_MODE_DYNAMIC_WATERFALL = "dynamic_waterfall"
 
 _THEME_TO_SUB_SLEEVE: Dict[str, str] = {
-    "autonomy": "autonomy",
-    "space": "space",
-    "space_economy": "space",
-    "pure_ai": "pure_ai",
-    "ai_stack": "pure_ai",
-    "ai_defense": "ai_defense",
+    # Chris 2026-12-20 locked sleeves: autonomy_robotics 20 / ai_infra 20 /
+    # cybersecurity 10 / energy 10. Legacy keys and themes map to the new pools.
+    "autonomy_robotics": "autonomy_robotics",
+    "autonomy": "autonomy_robotics",
+    "robotics": "autonomy_robotics",
+    "pure_ai": "ai_infra",
+    "space": "ai_infra",
+    "space_economy": "ai_infra",
+    "ai_infra": "ai_infra",
+    "ai_infrastructure": "ai_infra",
+    "ai_stack": "ai_infra",
+    "cybersecurity": "cybersecurity",
+    "ai_defense": "cybersecurity",
     "energy": "energy",
     "nuclear": "energy",
     "ai_power": "energy",
@@ -413,7 +420,9 @@ def _entry_sub_sleeve(entry: Dict[str, Any]) -> Optional[str]:
     explicit = entry.get("sub_sleeve")
     if explicit is not None:
         val = str(explicit).strip().lower()
-        return val or None
+        if not val:
+            return None
+        return _THEME_TO_SUB_SLEEVE.get(val, val)
     theme = str(entry.get("theme") or "").strip().lower()
     if theme in _THEME_TO_SUB_SLEEVE:
         return _THEME_TO_SUB_SLEEVE[theme]

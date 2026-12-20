@@ -57,7 +57,7 @@ def led(**used):
     return gate.SpendLedger(Path("/nonexistent/spend.json"), persist=False)
 
 
-def pol(live=False, allowed=("buy",), blocked=("BE",), guard=True):
+def pol(live=False, allowed=("buy",), blocked=("ZZBLOCK",), guard=True):
     return gate.GatePolicy(True, "", tuple(allowed), tuple(blocked), live=live, min_trade_usd=1.0)
 
 
@@ -652,7 +652,7 @@ class TestBuysUnaffected(unittest.TestCase):
         self.assertEqual(gate.evaluate_intent(buy(), policy=pol(), deployable_cash=None, now=NOW).code, gate.R_CASH_UNKNOWN)
         self.assertEqual(gate.evaluate_intent(buy(), policy=pol(), deployable_cash=0.18, now=NOW).code, gate.R_OVER_CASH)
         self.assertEqual(gate.evaluate_intent(buy(usd=-1), policy=pol(), deployable_cash=9, now=NOW).code, gate.R_BAD_AMOUNT)
-        self.assertEqual(gate.evaluate_intent(buy(sym="BE"), policy=pol(), deployable_cash=9, now=NOW).code, gate.R_BLOCKED_SYMBOL)
+        self.assertEqual(gate.evaluate_intent(buy(sym="ZZBLOCK"), policy=pol(), deployable_cash=9, now=NOW).code, gate.R_BLOCKED_SYMBOL)
 
     def test_allocate_new_cash_is_buy_only_and_raises_not_asserts(self):
         sleeve = json.loads(POLICY_FILE.read_text(encoding="utf-8"))["sleeves"]["btc_digital_credit"]

@@ -330,7 +330,7 @@ class TestPinsSoT(unittest.TestCase):
         )
         self.assertEqual(
             sorted(pins_from(live)),
-            ["CCJ", "CRWD", "GEV", "MARA", "OKLO", "PLTR", "S", "SPCX", "TSLA", "VRT"],
+            ["CCJ", "CRWD", "GEV", "MARA", "NVDA", "OKLO", "PLTR", "S", "SPCX", "TSLA", "VRT"],
         )
         self.assertIn("MARA", pins_from(live))
         g = live.get("guardrails") or {}
