@@ -67,4 +67,4 @@ def test_node_list_from_file(tmp_path):
 
 def test_index_has_nodes_card():
     html = (ROOT / "research/horizon/index.html").read_text(encoding="utf-8")
-    assert 'id="nodes-card"' in html and "api/nodes" in html
+    assert 'id="nodes-card"' in html and "/api/nodes" in html

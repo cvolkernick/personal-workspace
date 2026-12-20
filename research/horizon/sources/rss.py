@@ -12,8 +12,12 @@ from urllib.request import Request, urlopen
 
 from research.horizon import REQUIRED_DOMAINS
 
-# High-credibility public feeds (titles only; domain inferred heuristically)
+# High-credibility official / primary feeds (titles only; domain inferred heuristically).
+# Prefer government and multilaterals over wire narrative. Social excluded by design.
+# HTTP probe 2026-08-05 (HorizonMacroBot/0.1): keep 200s; drop 404/timeout; IMF 403 best-effort.
+# See docs/SOURCE_CATALOG.md for deferred / dead URLs.
 DEFAULT_FEEDS: list[dict[str, str]] = [
+    # --- Monetary / rates ---
     {
         "name": "Federal Reserve Press",
         "url": "https://www.federalreserve.gov/feeds/press_all.xml",
@@ -21,10 +25,74 @@ DEFAULT_FEEDS: list[dict[str, str]] = [
         "tags": "rates,fed,monetary-policy",
     },
     {
+        "name": "ECB Press",
+        "url": "https://www.ecb.europa.eu/rss/press.html",
+        "domain": "macroeconomics",
+        "tags": "rates,ecb,monetary-policy,europe",
+    },
+    {
+        "name": "Bank of England News",
+        "url": "https://www.bankofengland.co.uk/rss/news",
+        "domain": "macroeconomics",
+        "tags": "rates,boe,monetary-policy,uk",
+    },
+    {
+        "name": "BIS Publications",
+        "url": "https://www.bis.org/doclist/rss_all_categories.rss",
+        "domain": "macroeconomics",
+        "tags": "bis,rates,liquidity,banking",
+    },
+    # --- Growth / labor / prices (US official) ---
+    {
+        "name": "BLS News Releases",
+        "url": "https://www.bls.gov/feed/bls_latest.rss",
+        "domain": "macroeconomics",
+        "tags": "labor,cpi,payroll,inflation,bls",
+    },
+    {
+        "name": "BEA News",
+        "url": "https://apps.bea.gov/rss/rss.xml",
+        "domain": "macroeconomics",
+        "tags": "gdp,bea,growth,pce",
+    },
+    # --- Energy ---
+    {
         "name": "EIA Today in Energy",
         "url": "https://www.eia.gov/rss/todayinenergy.xml",
         "domain": "energy",
         "tags": "energy,oil,gas,power",
+    },
+    # --- Multilateral (best-effort; may 403 depending on edge) ---
+    {
+        "name": "IMF News",
+        "url": "https://www.imf.org/en/News/RSS",
+        "domain": "macroeconomics",
+        "tags": "imf,sovereign,emerging-markets,fiscal",
+    },
+    # --- Geopolitics / security / markets (official US) ---
+    {
+        "name": "US State Department Press",
+        "url": "https://www.state.gov/rss-feed/press-releases/feed/",
+        "domain": "geopolitics",
+        "tags": "diplomacy,sanctions,geopolitics,us",
+    },
+    {
+        "name": "US DoD News",
+        "url": "https://www.defense.gov/DesktopModules/ArticleCS/RSS.ashx?ContentType=1&Site=945&max=10",
+        "domain": "military",
+        "tags": "defense,military,indo-pacific",
+    },
+    {
+        "name": "White House News",
+        "url": "https://www.whitehouse.gov/news/feed/",
+        "domain": "geopolitics",
+        "tags": "fiscal,policy,white-house,us",
+    },
+    {
+        "name": "SEC Press Releases",
+        "url": "https://www.sec.gov/news/pressreleases.rss",
+        "domain": "capital_flows",
+        "tags": "regulation,sec,markets,crypto",
     },
 ]
 

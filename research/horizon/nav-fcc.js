@@ -1,8 +1,8 @@
 /**
  * Deep-link Horizon Macro → FCC.
  *
- * FCC listens on 127.0.0.1:8000 unless FCC_BIND_HOST=0.0.0.0 (that restores
- * the old all-interfaces bind). Path /financial-command/index.html matches
+ * FCC listens on 127.0.0.1:8000 unless bound to 0.0.0.0 (FCC_BIND_HOST on
+ * work/treasury, --host on master). Path /financial-command/index.html matches
  * financial-command/server.py. Do not invent a different port.
  *
  * Access paths:
@@ -13,7 +13,7 @@
  * 4. Any other page host → the same-origin FCC path. Do not build
  *    http://<page-host>:8000; FCC is not listening there.
  *
- * Direct LAN :8795 needs HORIZON_BIND_HOST=0.0.0.0.
+ * Direct LAN :8795 needs Horizon bound to 0.0.0.0.
  *
  * Do not write root-absolute href or fetch strings here: FCC's /horizon/
  * proxy rewrites those and would trap the back-link under the lens prefix.

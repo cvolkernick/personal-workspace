@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Optional
 
+from research.horizon.packets import publish_l0_packet
+from research.horizon.regime import attach_regime
 from research.horizon.sources.fixture import FixtureSource
 from research.horizon.sources.rss import RssSource
 from research.horizon.store import (
@@ -92,7 +94,11 @@ def run_pipeline(
             version_id=version_id,
             source_modes=modes,
         )
-        save_world_state(state, data_dir)
+
+    # Regime assessment always recomputed from current nodes (product layer)
+    state = attach_regime(state)
+    regime = state.get("regime") or {}
+    save_world_state(state, data_dir)
 
     strategy = load_strategy(workspace)
     linkages = link_world_to_strategy(state, strategy)
@@ -100,9 +106,10 @@ def run_pipeline(
     markdown = render_markdown(brief)
     brief_paths = save_brief(brief, markdown, data_dir)
 
-    if link_only:
-        # Persist world-state version stamp for audit of link-only runs
-        save_world_state(state, data_dir)
+    # L0 implication packet (#49) — producer-owned latest.json + history
+    packet_pub = publish_l0_packet(state, brief, data_dir=data_dir)
+    packet = packet_pub["packet"]
+    packet_paths = packet_pub["paths"]
 
     return {
         "ok": True,
@@ -112,6 +119,12 @@ def run_pipeline(
         "source_modes": modes,
         "node_total": (state.get("meta") or {}).get("node_total"),
         "linkage_count": len(linkages),
+        "regime_primary": (regime.get("primary") or {}).get("label")
+        or (regime.get("primary") or {}).get("scenario_id")
+        or (regime.get("primary") or {}).get("id"),
+        "regime_confidence": regime.get("confidence_overall")
+        if regime.get("confidence_overall") is not None
+        else regime.get("confidence"),
         "strategy_paths_exist": strategy.get("paths_exist"),
         "paths": {
             "data_dir": str(data_dir),
@@ -119,6 +132,8 @@ def run_pipeline(
             "brief_latest_json": str(brief_paths["latest_json"]),
             "brief_latest_md": str(brief_paths["latest_md"]),
             "brief_version_json": str(brief_paths["version_json"]),
+            "packet_latest": str(packet_paths["latest"]),
+            "packet_history": str(packet_paths["history"]),
         },
         "sections": {
             "executive_brief_items": len(
@@ -131,9 +146,13 @@ def run_pipeline(
                 (brief.get("implications_for_my_strategy") or {}).get("sections") or []
             ),
             "watchlist_items": len((brief.get("watchlist") or {}).get("items") or []),
+            "packet_nodes": len(packet.get("nodes") or []),
+            "packet_implications": len(packet.get("implications_for_l4") or []),
         },
         "brief": brief,
         "state": state,
+        "regime": regime,
+        "packet": packet,
         "strategy": strategy,
         "linkages": linkages,
         "markdown": markdown,
