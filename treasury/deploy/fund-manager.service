@@ -1,0 +1,22 @@
+[Unit]
+Description=Agentic fund manager daily review (prism/Pi SoT, #729)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=prism-agent
+Group=prism-agent
+WorkingDirectory=/home/prism-agent/personal-workspace
+ExecStart=/home/prism-agent/personal-workspace/treasury/fund_manager_daily.sh
+Nice=10
+TimeoutStartSec=2h
+Environment=HOME=/home/prism-agent
+Environment=FCC_HOST_TAG=prism
+Environment=FCC_LIVE_TREE=main
+Environment=FM_JOURNAL_BRANCH=work/treasury
+Environment=PATH=/home/prism-agent/.grok/bin:/home/prism-agent/.local/bin:/usr/local/bin:/usr/bin:/bin
+# Live agentic path: grok --yolo may place Robinhood orders. Alerts → GitHub #701.
+
+[Install]
+WantedBy=multi-user.target

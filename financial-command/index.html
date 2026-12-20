@@ -140,6 +140,20 @@
     }
     .card.compact-metrics .metric { margin: 0.15rem 0; }
     .card.compact-metrics .hint { margin: 0.1rem 0 0.3rem; }
+    .cash-credit-more { margin-top: 0.45rem; }
+    .cash-credit-more > summary {
+      cursor: pointer;
+      list-style: none;
+      font-weight: 650;
+      color: var(--muted);
+      font-size: 0.85rem;
+      padding: 0.35rem 0;
+      user-select: none;
+    }
+    .cash-credit-more > summary::-webkit-details-marker { display: none; }
+    .cash-credit-more > summary::before { content: "▸ "; color: var(--accent); }
+    .cash-credit-more[open] > summary::before { content: "▾ "; }
+    .cash-credit-more .cash-credit-stats { margin-top: 0.15rem; }
     .status-why {
       font-size: 0.88rem;
       color: var(--text);
@@ -177,18 +191,33 @@
       max-width: 100%;
       min-width: 0;
     }
-    .kpi-pair {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 0.25rem;
-      min-width: 0;
+    .kpi-grid.x-money-row {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      margin-top: 0.35rem;
     }
-    .kpi-pair .kpi {
-      padding: 0.32rem 0.32rem 0.36rem;
+    .x-money-row .kpi .k {
+      white-space: normal;
+      text-overflow: unset;
     }
-    .kpi-pair .kpi .k { font-size: 0.52rem; }
-    .kpi-pair .kpi .v { font-size: 0.78rem; }
-    .kpi-pair .kpi .s { font-size: 0.56rem; }
+    .x-money-row-note {
+      font-size: 0.72rem;
+      color: var(--muted);
+      margin: 0.35rem 0 0;
+      line-height: 1.35;
+    }
+    .x-money-row-note:empty { display: none; }
+    .x-money-row-note.stale,
+    .x-money-row-note.warn { color: var(--yellow); }
+    .x-money-kpi-row.is-stale .kpi { border-color: #5a4a1a; }
+    .expenses-stale {
+      color: var(--yellow);
+      border: 1px solid #5a4a1a;
+      border-radius: 6px;
+      padding: 0.35rem 0.5rem;
+      margin: 0.35rem 0 0;
+      font-size: 0.8rem;
+    }
+    .expenses-stale[hidden] { display: none; }
     #at-a-glance {
       overflow: visible;
       width: 100%;
@@ -407,6 +436,8 @@
     }
     @media (max-width: 560px) {
       .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      /* Odd count: last chip fills the row instead of sitting alone at half width. */
+      .kpi-grid > .kpi:last-child:nth-child(odd) { grid-column: span 2; }
     }
     .kpi {
       background: var(--panel);
@@ -423,9 +454,9 @@
       color: var(--muted);
       text-transform: uppercase;
       letter-spacing: 0.03em;
-      white-space: normal;
+      white-space: nowrap;
       overflow: hidden;
-      line-height: 1.15;
+      text-overflow: ellipsis;
     }
     .kpi .v {
       font-size: 0.88rem;
@@ -436,6 +467,11 @@
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+    }
+    .kpi .v.v-wrap {
+      white-space: normal;
+      font-size: 0.74rem;
+      line-height: 1.2;
     }
     .kpi .s {
       font-size: 0.62rem;
@@ -514,48 +550,6 @@
     .kpi.tone-orange .kpi-tip .tip-tone { color: var(--orange); }
     .kpi.tone-yellow .kpi-tip .tip-tone { color: var(--yellow); }
     .kpi.tone-green .kpi-tip .tip-tone { color: var(--green); }
-    .ltv-liq-baro {
-      margin-top: 0.38rem;
-      padding-top: 0.3rem;
-      border-top: 1px solid rgba(30, 42, 54, 0.9);
-    }
-    .ltv-liq-baro-track {
-      position: relative;
-      height: 7px;
-      background: #1a2430;
-      border-radius: 4px;
-      margin: 0.28rem 0 0.22rem;
-    }
-    .ltv-liq-baro-span {
-      position: absolute;
-      top: 0;
-      height: 100%;
-      background: linear-gradient(90deg, #6b2e2e 0%, #1e4a32 100%);
-      border-radius: 4px;
-      opacity: 0.85;
-    }
-    .ltv-liq-baro-mark {
-      position: absolute;
-      top: -2px;
-      width: 3px;
-      height: 11px;
-      border-radius: 1px;
-      transform: translateX(-50%);
-    }
-    .ltv-liq-baro-mark.liq { background: var(--red); }
-    .ltv-liq-baro-mark.spot { background: var(--accent); }
-    .ltv-liq-baro-lab {
-      display: flex;
-      justify-content: space-between;
-      gap: 0.25rem;
-      font-size: 0.52rem;
-      color: var(--muted);
-      font-variant-numeric: tabular-nums;
-      line-height: 1.2;
-    }
-    .ltv-liq-baro-lab .liq { color: var(--red); }
-    .ltv-liq-baro-lab .spot { color: var(--accent); }
-    .ltv-liq-baro-lab .cushion { color: var(--text); font-weight: 650; }
     .kpi:hover .kpi-tip,
     .kpi:focus-visible .kpi-tip {
       opacity: 1;
@@ -607,47 +601,16 @@
       gap: 0.75rem;
     }
     .metric {
-      display: grid;
-      grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr);
-      gap: 0.55rem;
-      align-items: baseline;
-      padding: 0.32rem 0;
+      display: flex;
+      justify-content: space-between;
+      gap: 0.6rem;
+      padding: 0.28rem 0;
       border-bottom: 1px solid #1a2430;
       font-size: 0.88rem;
     }
     .metric:last-child { border-bottom: 0; }
-    .metric .label { color: var(--muted); min-width: 0; }
-    .metric .val {
-      font-variant-numeric: tabular-nums;
-      font-weight: 600;
-      text-align: right;
-      min-width: 0;
-      overflow-wrap: anywhere;
-    }
-    .tx-table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
-    .tx-table th {
-      text-align: left;
-      color: var(--muted);
-      font-weight: 600;
-      font-size: 0.7rem;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-      padding: 0.25rem 0.35rem 0.3rem 0;
-      border-bottom: 1px solid #243040;
-    }
-    .tx-table td {
-      padding: 0.32rem 0.35rem 0.32rem 0;
-      border-bottom: 1px solid #1a2430;
-      vertical-align: top;
-    }
-    .tx-table td.amt {
-      text-align: right;
-      font-variant-numeric: tabular-nums;
-      font-weight: 650;
-      white-space: nowrap;
-    }
-    .tx-table td.when { color: var(--muted); white-space: nowrap; width: 1%; }
-    .tx-table tr:last-child td { border-bottom: 0; }
+    .metric .label { color: var(--muted); }
+    .metric .val { font-variant-numeric: tabular-nums; font-weight: 600; text-align: right; }
     .actions { display: flex; flex-direction: column; gap: 0.5rem; }
     /* Do now — single-slide carousel */
     #actions-card .card-head {
@@ -797,46 +760,6 @@
     }
     .sleeve .bar.gap > i { background: var(--red); }
     .sleeve .gap { font-size: 0.72rem; color: var(--red); margin-top: 0.2rem; }
-    .cash-fold {
-      margin-top: 0.55rem;
-      display: grid;
-      gap: 0.4rem;
-    }
-    .cash-fold-working {
-      background: #0e151c;
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 0.5rem 0.55rem 0.55rem;
-    }
-    .cash-fold-working .sum-cap {
-      font-size: 0.68rem;
-      color: var(--muted);
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-      font-weight: 650;
-      margin-bottom: 0.35rem;
-    }
-    .cash-fold-working .sum-cap .n {
-      margin-left: 0.4rem;
-      color: var(--text);
-      font-variant-numeric: tabular-nums;
-      font-weight: 700;
-      text-transform: none;
-      letter-spacing: 0;
-      font-size: 0.82rem;
-    }
-    .cash-fold-row {
-      display: grid;
-      grid-template-columns: minmax(0, 1.45fr) minmax(0, 0.75fr);
-      gap: 0.35rem;
-    }
-    .cash-fold-row.solo {
-      grid-template-columns: minmax(0, 14rem);
-    }
-    .cash-fold .kpi { cursor: default; }
-    .cash-fold-row .kpi:last-child .k { font-size: 0.52rem; }
-    .cash-fold-row .kpi:last-child .v { font-size: 0.78rem; }
-    .cash-fold-row .kpi:last-child .s { font-size: 0.56rem; }
     .hint { color: var(--muted); font-size: 0.8rem; margin: 0.35rem 0; }
     .error {
       background: #2a1515;
@@ -880,37 +803,6 @@
       color: var(--muted);
       font-size: 0.75rem;
     }
-    button.grok-login,
-    .grok-login {
-      background: none;
-      border: none;
-      color: var(--muted);
-      font: inherit;
-      font-size: inherit;
-      font-weight: 500;
-      padding: 0;
-      margin: 0;
-      border-radius: 0;
-      display: inline;
-      text-decoration: underline;
-      text-underline-offset: 2px;
-      cursor: pointer;
-    }
-    button.grok-login:hover,
-    .grok-login:hover {
-      color: var(--accent);
-      filter: none;
-    }
-    button.grok-login:disabled {
-      opacity: 0.65;
-      cursor: wait;
-    }
-    .grok-login-status {
-      color: var(--muted);
-      font-size: inherit;
-    }
-    .grok-login-status.fail { color: var(--yellow); }
-    .grok-login-status.ok { color: var(--green); }
     a { color: var(--accent); }
     .hidden { display: none !important; }
 
@@ -985,14 +877,16 @@
       flex-direction: column;
       gap: 0.4rem;
     }
-    /* Coach split: left pay-plan scrolls to match right pay-from height */
+    /* Coach split: left pay-plan has its own bounded scroll (#844).
+       Do not use height:0 / min-height:100% — the right column does not
+       size the row, so desktop collapsed the bills list to 0px. */
     .coach-split {
       align-items: stretch;
     }
     .coach-pay-plan {
-      /* Don't let long bill list size the row — right column sets height */
-      height: 0;
-      min-height: 100%;
+      height: auto;
+      min-height: 0;
+      max-height: 28rem;
       display: flex;
       flex-direction: column;
       min-width: 0;
@@ -1005,6 +899,7 @@
     .coach-pay-plan .bill-list-scroll {
       flex: 1 1 auto;
       min-height: 0;
+      max-height: 26rem;
       overflow-y: auto;
       overflow-x: hidden;
       padding-right: 0.25rem;
@@ -1023,7 +918,6 @@
       min-width: 0;
     }
     @media (max-width: 700px) {
-      /* Stacked layout: give pay plan a bounded scroll instead of zero-height trick */
       .coach-pay-plan {
         height: auto;
         min-height: 0;
@@ -1165,52 +1059,6 @@
       margin-bottom: 0.15rem;
     }
     .bill-section-head .hint { margin: 0; }
-    .pa-strip {
-      display: grid;
-      gap: 0.35rem;
-    }
-    .pa-row {
-      display: grid;
-      grid-template-columns: 1fr auto auto auto;
-      gap: 0.45rem 0.65rem;
-      align-items: center;
-      padding: 0.4rem 0.55rem;
-      border-radius: 8px;
-      border: 1px solid var(--border);
-      background: #0e151c;
-    }
-    .pa-row .name { font-weight: 600; font-size: 0.85rem; min-width: 0; word-break: break-word; }
-    .pa-row .meta { font-size: 0.68rem; color: var(--muted); margin-top: 0.12rem; }
-    .pa-row .amt {
-      font-variant-numeric: tabular-nums;
-      font-weight: 650;
-      font-size: 0.8rem;
-      text-align: right;
-      white-space: nowrap;
-    }
-    .pa-row .amt .lab { display: block; font-size: 0.62rem; font-weight: 600; color: var(--muted); }
-    .pa-flag {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      padding: 0.12rem 0.42rem;
-      border-radius: 999px;
-      font-size: 0.62rem;
-      font-weight: 750;
-      letter-spacing: 0.02em;
-      border: 1px solid var(--border);
-      white-space: nowrap;
-    }
-    .pa-flag.flag-on { color: var(--green); border-color: #1e4a32; background: rgba(61, 214, 140, 0.08); }
-    .pa-flag.flag-not-yet { color: var(--muted); border-color: #3a4a5a; background: #151c24; }
-    .pa-flag.flag-two-charge,
-    .pa-flag.flag-cadence-lump { color: var(--accent); border-color: #2a4a6a; background: rgba(91, 159, 212, 0.1); }
-    .pa-flag.flag-off-book,
-    .pa-flag.flag-payment-shaped { color: #c4b07a; border-color: #4a4030; background: rgba(196, 176, 122, 0.08); }
-    @media (max-width: 700px) {
-      .pa-row { grid-template-columns: 1fr auto; }
-      .pa-row .amt { justify-self: end; }
-    }
     .pay-from-bar {
       display: flex;
       height: 8px;
@@ -1240,6 +1088,36 @@
     .src-metric .dot.cb { background: #5b9fd4; }
     .src-metric .dot.rh { background: #3dd68c; }
     .src-metric .dot.other { background: #6a7a8a; }
+    /* Coach Pay-from · buffers (#846): single-line rows. Do not change
+       .coach-pay-plan height (zero-height trick is #844). */
+    #expenses-by-source .metric,
+    #expense-kpis .metric {
+      flex-wrap: nowrap;
+      align-items: baseline;
+      gap: 0.4rem;
+      padding: 0.08rem 0;
+      margin: 0;
+      min-width: 0;
+      white-space: nowrap;
+    }
+    #expenses-by-source .metric .label,
+    #expense-kpis .metric .label {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #expenses-by-source .metric .val,
+    #expense-kpis .metric .val {
+      width: auto;
+      flex: 0 0 auto;
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+    #expense-kpis.grid-2 {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.05rem 0.7rem;
+      margin-top: 0.25rem;
+    }
 
     /* Fund manager — first-class glass box */
     .fm-hero {
@@ -1255,6 +1133,412 @@
       display: flex;
       flex-direction: column;
       gap: 0.55rem;
+    }
+    .fm-pies, .cc-pies {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 0.85rem;
+      margin-top: 0.85rem;
+    }
+    @media (max-width: 720px) {
+      .fm-pies, .cc-pies { grid-template-columns: 1fr; }
+    }
+    .pie-card {
+      background: #0e151c;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 0.6rem 0.7rem;
+    }
+    .pie-card .pie-title { font-size: 0.72rem; color: var(--muted); margin-bottom: 0.4rem; }
+    .pie-wrap { display: flex; gap: 0.7rem; align-items: center; }
+    .pie { width: 104px; height: 104px; flex: 0 0 auto; }
+    .pie-legend { list-style: none; margin: 0; padding: 0; font-size: 0.72rem; flex: 1 1 auto; min-width: 0; }
+    .pie-legend li {
+      display: flex; align-items: center; gap: 0.4rem;
+      padding: 0.1rem 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .pie-legend .dot { width: 0.6rem; height: 0.6rem; border-radius: 2px; flex: 0 0 auto; }
+    .pie-legend .pct { color: var(--muted); margin-left: auto; padding-left: 0.5rem; }
+    .pie-breakdown { margin-top: 0.5rem; font-size: 0.75rem; }
+    .pie-breakdown th:nth-child(2),
+    .pie-breakdown td:nth-child(2),
+    .pie-breakdown th:nth-child(3),
+    .pie-breakdown td:nth-child(3) { text-align: right; }
+
+    /* Agentic Fund 3-level dynamic allocation waterfall */
+    .fm-waterfall {
+      margin-top: 0.9rem;
+      background: #0b1118;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 0.85rem 0.95rem 0.95rem;
+    }
+    .wf-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.45rem 0.75rem;
+      margin-bottom: 0.75rem;
+    }
+    .wf-head-title {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+    }
+    .wf-head h3 {
+      margin: 0;
+      font-size: 0.88rem;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+      color: var(--text);
+    }
+    .wf-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.35rem;
+      align-items: center;
+    }
+    .wf-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.25rem;
+      font-size: 0.68rem;
+      font-weight: 600;
+      padding: 0.16rem 0.5rem;
+      border-radius: 999px;
+      background: #131d28;
+      border: 1px solid var(--border);
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .wf-pill.green {
+      background: rgba(61, 214, 140, 0.1);
+      border-color: rgba(61, 214, 140, 0.35);
+      color: var(--green);
+    }
+    .wf-pill.blue {
+      background: rgba(91, 159, 212, 0.12);
+      border-color: rgba(91, 159, 212, 0.35);
+      color: #8cc4f0;
+    }
+    .wf-pill.gold {
+      background: rgba(245, 197, 66, 0.1);
+      border-color: rgba(245, 197, 66, 0.35);
+      color: var(--yellow);
+    }
+    .wf-pill.red {
+      background: rgba(255, 107, 107, 0.12);
+      border-color: rgba(255, 107, 107, 0.38);
+      color: var(--red);
+    }
+    .wf-flow {
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 0;
+    }
+    .wf-entry {
+      background: linear-gradient(135deg, #101b28 0%, #0e151c 100%);
+      border: 1px solid #294158;
+      border-radius: 10px;
+      padding: 0.6rem 0.85rem;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.45rem 0.75rem;
+    }
+    .wf-entry-main {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+    }
+    .wf-entry-badge {
+      font-size: 0.66rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      padding: 0.15rem 0.45rem;
+      border-radius: 6px;
+      background: rgba(61, 214, 140, 0.14);
+      border: 1px solid rgba(61, 214, 140, 0.4);
+      color: var(--green);
+    }
+    .wf-entry-title {
+      font-size: 0.86rem;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .wf-entry-sub {
+      font-size: 0.74rem;
+      color: var(--muted);
+    }
+    .wf-connector {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 22px;
+      color: #46617b;
+    }
+    .wf-connector svg {
+      display: block;
+    }
+    .wf-stage {
+      background: #0e151c;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 0.68rem 0.8rem 0.78rem;
+    }
+    .wf-stage-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.35rem 0.65rem;
+      margin-bottom: 0.55rem;
+    }
+    .wf-stage-label {
+      font-size: 0.68rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+    }
+    .wf-stage-rule {
+      font-size: 0.71rem;
+      color: #9cb4ca;
+    }
+    .wf-l1-grid {
+      display: grid;
+      grid-template-columns: 1.45fr 1fr;
+      gap: 0.65rem;
+    }
+    @media (max-width: 780px) {
+      .wf-l1-grid { grid-template-columns: 1fr; }
+    }
+    .wf-macro {
+      border-radius: 9px;
+      padding: 0.6rem 0.75rem;
+      border: 1px solid var(--border);
+      background: #111a24;
+    }
+    .wf-macro.stocks {
+      border-color: #27425e;
+      background: linear-gradient(180deg, rgba(26, 48, 74, 0.55) 0%, #101822 100%);
+    }
+    .wf-macro.sound {
+      border-color: #5b4b1e;
+      background: linear-gradient(180deg, rgba(64, 48, 18, 0.5) 0%, #14171c 100%);
+    }
+    .wf-macro-top {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 0.5rem;
+    }
+    .wf-macro-name {
+      font-size: 0.84rem;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .wf-macro-pct {
+      font-size: 1.05rem;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+    }
+    .wf-macro.stocks .wf-macro-pct { color: #8cc4f0; }
+    .wf-macro.sound .wf-macro-pct { color: var(--yellow); }
+    .wf-macro-bar {
+      height: 5px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.06);
+      margin-top: 0.42rem;
+      overflow: hidden;
+    }
+    .wf-macro-bar > span {
+      display: block;
+      height: 100%;
+      border-radius: 999px;
+    }
+    .wf-macro.stocks .wf-macro-bar > span { background: #5b9fd4; }
+    .wf-macro.sound .wf-macro-bar > span { background: #f5c542; }
+    .wf-macro-meta {
+      margin-top: 0.35rem;
+      font-size: 0.7rem;
+      color: var(--muted);
+    }
+    .wf-l2-cols {
+      display: grid;
+      grid-template-columns: 1.45fr 1fr;
+      gap: 0.7rem;
+      align-items: start;
+    }
+    @media (max-width: 860px) {
+      .wf-l2-cols { grid-template-columns: 1fr; }
+    }
+    .wf-l2-group {
+      display: flex;
+      flex-direction: column;
+      gap: 0.48rem;
+      min-width: 0;
+    }
+    .wf-l2-group-head {
+      font-size: 0.71rem;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 0.1rem;
+    }
+    .wf-l2-group-head.stocks { color: #8cc4f0; }
+    .wf-l2-group-head.sound { color: var(--yellow); }
+    .wf-sub-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.55rem;
+    }
+    .wf-sub-grid.single {
+      grid-template-columns: 1fr;
+    }
+    @media (max-width: 560px) {
+      .wf-sub-grid { grid-template-columns: 1fr; }
+    }
+    .wf-sub {
+      background: #101822;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 0.55rem 0.65rem;
+      min-width: 0;
+    }
+    .wf-sub.stocks { border-top: 2px solid #4d8ec2; }
+    .wf-sub.sound { border-top: 2px solid #d9ad36; }
+    .wf-sub-top {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 0.4rem;
+      margin-bottom: 0.25rem;
+    }
+    .wf-sub-name {
+      font-size: 0.8rem;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .wf-sub-pct {
+      font-size: 0.82rem;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .wf-sub.stocks .wf-sub-pct { color: #8cc4f0; }
+    .wf-sub.sound .wf-sub-pct { color: var(--yellow); }
+    .wf-sub-mode {
+      font-size: 0.66rem;
+      color: var(--muted);
+      margin-bottom: 0.42rem;
+    }
+    .wf-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.28rem;
+    }
+    .wf-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.22rem;
+      font-size: 0.69rem;
+      font-weight: 600;
+      padding: 0.14rem 0.42rem;
+      border-radius: 6px;
+      background: #172331;
+      border: 1px solid #26394e;
+      color: #d7e7f5;
+      font-variant-numeric: tabular-nums;
+      line-height: 1.25;
+    }
+    .wf-chip.sound {
+      background: #28200f;
+      border-color: #55451d;
+      color: #f6dc8b;
+    }
+    .wf-chip .wt {
+      font-weight: 500;
+      color: var(--muted);
+      font-size: 0.64rem;
+    }
+    .wf-chip.sound .wt { color: #cbb574; }
+    .wf-chip.no-new {
+      background: rgba(240, 138, 60, 0.1);
+      border: 1px dashed rgba(240, 138, 60, 0.5);
+      color: var(--orange);
+    }
+    .wf-chip.excluded {
+      background: rgba(255, 107, 107, 0.1);
+      border: 1px dashed rgba(255, 107, 107, 0.45);
+      color: var(--red);
+      text-decoration: line-through;
+    }
+    .wf-sub-note {
+      margin-top: 0.38rem;
+      font-size: 0.67rem;
+      color: var(--muted);
+      line-height: 1.35;
+    }
+    .wf-l3-pipe {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr auto 1fr auto 1.15fr;
+      gap: 0.4rem;
+      align-items: stretch;
+    }
+    @media (max-width: 920px) {
+      .wf-l3-pipe {
+        grid-template-columns: 1fr;
+      }
+      .wf-l3-arrow {
+        transform: rotate(90deg);
+        margin: -0.1rem auto;
+      }
+    }
+    .wf-l3-step {
+      background: #101822;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 0.55rem 0.65rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.25rem;
+    }
+    .wf-l3-step.exec {
+      border-color: rgba(61, 214, 140, 0.4);
+      background: linear-gradient(180deg, rgba(61, 214, 140, 0.08) 0%, #101822 100%);
+    }
+    .wf-l3-kicker {
+      font-size: 0.64rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: #7eb8e8;
+    }
+    .wf-l3-step.exec .wf-l3-kicker { color: var(--green); }
+    .wf-l3-title {
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .wf-l3-body {
+      font-size: 0.7rem;
+      color: var(--muted);
+      line-height: 1.38;
+    }
+    .wf-l3-arrow {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #46617b;
     }
     .alloc-row {
       background: #0e151c;
@@ -1819,6 +2103,96 @@
     @media (min-width: 721px) {
       .btc-net-charts { grid-template-columns: 1fr 1fr; }
     }
+    @media (min-width: 1100px) {
+      .btc-net-charts { grid-template-columns: 1fr 1fr 1fr; }
+    }
+    .btc-miner-signal {
+      margin-top: 0.7rem;
+      padding: 0.55rem 0.65rem 0.6rem;
+      background: #0e1620;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+    .btc-signal-top {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.45rem 0.85rem;
+      align-items: baseline;
+      margin-bottom: 0.35rem;
+    }
+    .btc-signal-badge {
+      display: inline-block;
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      padding: 0.12rem 0.45rem;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      text-transform: uppercase;
+    }
+    .btc-signal-badge.level-good-time-to-buy { background: #14331f; border-color: #2e8a4a; color: #8ee0a8; }
+    .btc-signal-badge.level-neutral { background: #1b2430; border-color: #4a5d73; color: #c5d2e0; }
+    .btc-signal-badge.level-poor-time-to-buy { background: #3a1518; border-color: #c45b5b; color: #f0a0a0; }
+    .btc-signal-reading {
+      margin: 0.15rem 0 0.35rem;
+      font-size: 0.84rem;
+      line-height: 1.35;
+      color: var(--text);
+    }
+    .btc-signal-info, .btc-signal-note, .btc-signal-assumed {
+      margin: 0.2rem 0 0;
+      font-size: 0.75rem;
+      color: var(--muted);
+    }
+    .btc-rent-vs-own {
+      margin-top: 0.55rem;
+      padding: 0.55rem 0.65rem 0.6rem;
+      background: #0e1620;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+    .btc-rvo-top {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.35rem 0.7rem;
+      align-items: baseline;
+      margin-bottom: 0.3rem;
+    }
+    .btc-rvo-title { font-size: 0.8rem; font-weight: 650; color: var(--text); }
+    .btc-rvo-tag {
+      font-size: 0.68rem;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 0.08rem 0.4rem;
+    }
+    .btc-rvo-badge {
+      display: inline-block;
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      padding: 0.12rem 0.45rem;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      text-transform: uppercase;
+    }
+    .btc-rvo-badge.verdict-rent { background: #14331f; border-color: #2e8a4a; color: #8ee0a8; }
+    .btc-rvo-badge.verdict-own { background: #1b2430; border-color: #4a5d73; color: #c5d2e0; }
+    .btc-rvo-badge.verdict-unavailable { background: #2a2418; border-color: #8a7a3e; color: #e0d08e; }
+    .btc-rvo-line {
+      margin: 0.15rem 0 0.2rem;
+      font-size: 0.84rem;
+      line-height: 1.35;
+      color: var(--text);
+      font-variant-numeric: tabular-nums;
+    }
+    .btc-rvo-info {
+      margin: 0.2rem 0 0;
+      font-size: 0.75rem;
+      color: var(--muted);
+    }
     .btc-chart {
       background: #0e1620;
       border: 1px solid var(--border);
@@ -1854,7 +2228,7 @@
       padding-bottom: env(safe-area-inset-bottom, 0);
     }
     /* Touch targets + remove 300ms delay feel */
-    button, .btn, a.btn, .carousel-nav, summary {
+    button, .btn, a.btn, .tab-btn, .carousel-nav, summary {
       touch-action: manipulation;
       -webkit-tap-highlight-color: rgba(91, 159, 212, 0.25);
     }
@@ -1869,6 +2243,7 @@
     }
 
     @media (max-width: 720px) {
+      .kpi-grid.x-money-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       body { font-size: 14px; }
       html, body {
         max-width: 100%;
@@ -1879,9 +2254,6 @@
         padding-top: max(0.55rem, env(safe-area-inset-top, 0px));
         max-width: 100%;
         overflow-x: hidden;
-      }
-      .broker-links {
-        margin-bottom: 0.3rem;
       }
       .sticky-top .row {
         flex-direction: column;
@@ -1946,13 +2318,8 @@
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 0.35rem;
       }
-      .kpi-pair {
-        grid-column: 1 / -1;
-      }
-      .kpi-pair .kpi .v { font-size: 0.9rem; }
-      .cash-fold-row {
-        grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.9fr);
-      }
+      /* Same odd-count fill as the 560px query. This block is the 2-col rule that wins through 720px. */
+      .kpi-grid > .kpi:last-child:nth-child(odd) { grid-column: span 2; }
       .kpi {
         min-width: 0;
         max-width: 100%;
@@ -1987,12 +2354,26 @@
         min-width: 0;
       }
       .metric {
-        grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+        flex-wrap: wrap;
         font-size: 0.84rem;
       }
       .metric .val {
-        text-align: right;
+        text-align: left;
+        width: 100%;
+      }
+      /* #846: Coach pay-from rows stay one line when other .metric wrap */
+      #expenses-by-source .metric,
+      #expense-kpis .metric {
+        flex-wrap: nowrap;
+        font-size: 0.8rem;
+      }
+      #expenses-by-source .metric .val,
+      #expense-kpis .metric .val {
         width: auto;
+        text-align: right;
+      }
+      #expense-kpis.grid-2 {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
       }
       .manual-form.grid-2 {
         grid-template-columns: 1fr;
@@ -2035,16 +2416,21 @@
       /* Hide secondary nav links on very tight chrome; keep Refresh + status */
       #nav-horizon,
       #nav-capital-flows,
+      #nav-cash-streams,
+      #nav-runway,
       #nav-interest-spectrum,
       #nav-bias-spectrum,
       #nav-fleet,
-      #nav-lead-queue {
+      #nav-auto-fleet {
         display: none;
       }
     }
 
     @media (max-width: 400px) {
       .kpi-grid { grid-template-columns: 1fr 1fr; }
+      #expense-kpis.grid-2 {
+        grid-template-columns: 1fr;
+      }
       /* Keep Watchlist | Refresh equal pair even on tiny phones */
       .sticky-top .controls {
         grid-template-columns: 1fr 1fr;
@@ -2062,12 +2448,16 @@
     /* Optional body class set by JS when narrow / touch */
     body.is-mobile .sticky-top .sub { display: none; }
 
-    /* ── Tab shell (Glance / Cash / Bitcoin / Coach / More) — all viewports ── */
+    /* ── Tab shell (Glance / Cash / Bitcoin / Coach / Auto Fleet / More / Money) — all viewports ── */
     .mobile-tabbar {
       display: none;
     }
     body.m-shell .mobile-tabbar {
       display: flex;
+      flex-wrap: nowrap;
+      width: 100%;
+      box-sizing: border-box;
+      overflow-x: hidden;
     }
     body.m-shell .mobile-tabbar[hidden] {
       display: none !important;
@@ -2079,21 +2469,36 @@
       align-items: center;
       justify-content: center;
       gap: 0.1rem;
+      min-width: 0;
+      max-width: 100%;
       min-height: 44px;
-      padding: 0.35rem 0.4rem;
+      padding: 0.35rem 0.2rem;
       border: none;
       background: transparent;
       color: var(--muted);
       border-radius: 12px;
       font-size: 0.7rem;
       font-weight: 650;
-      letter-spacing: 0.02em;
+      letter-spacing: 0.01em;
       cursor: pointer;
       font-family: inherit;
+      text-decoration: none;
+      overflow: hidden;
+      white-space: nowrap;
     }
     .mobile-tabbar .tab-btn .tab-ico {
       font-size: 1.05rem;
       line-height: 1;
+      flex: 0 0 auto;
+    }
+    .mobile-tabbar .tab-btn .tab-lbl {
+      display: block;
+      max-width: 100%;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      line-height: 1.15;
     }
     .mobile-tabbar .tab-btn.active {
       color: var(--text);
@@ -2107,6 +2512,7 @@
     body.m-shell[data-m-active="cash"] [data-m-panel="cash"],
     body.m-shell[data-m-active="mining"] [data-m-panel="mining"],
     body.m-shell[data-m-active="coach"] [data-m-panel="coach"],
+    body.m-shell[data-m-active="auto-fleet"] [data-m-panel="auto-fleet"],
     body.m-shell[data-m-active="more"] [data-m-panel="more"] {
       display: block !important;
     }
@@ -2158,10 +2564,10 @@
         bottom: 0;
         top: auto;
         z-index: 50;
-        gap: 0.15rem;
+        gap: 0;
         margin: 0;
         max-width: none;
-        padding: 0.35rem 0.35rem calc(0.35rem + env(safe-area-inset-bottom, 0px));
+        padding: 0.28rem 0.12rem calc(0.28rem + env(safe-area-inset-bottom, 0px));
         background: rgba(11, 15, 20, 0.96);
         border: none;
         border-top: 1px solid var(--border);
@@ -2171,9 +2577,33 @@
       body.m-shell .mobile-tabbar .tab-btn {
         flex-direction: column;
         min-height: 48px;
-        padding: 0.35rem 0.15rem;
-        font-size: 0.65rem;
+        min-width: 0;
+        padding: 0.28rem 0;
+        /* ~0.62rem keeps all 7 labels (incl. "Auto Fleet") on one line. */
+        font-size: 0.62rem;
+        letter-spacing: -0.02em;
         border: none;
+        white-space: nowrap;
+      }
+      body.m-shell .mobile-tabbar .tab-btn .tab-ico {
+        font-size: 0.95rem;
+      }
+    }
+    /* 360–430px: tighten tracking so "Auto Fleet" does not clip or wrap. */
+    @media (max-width: 430px) {
+      body.m-shell .mobile-tabbar {
+        gap: 0;
+        padding-left: 0.08rem;
+        padding-right: 0.08rem;
+      }
+      body.m-shell .mobile-tabbar .tab-btn {
+        padding: 0.26rem 0;
+        font-size: 0.62rem;
+        letter-spacing: -0.03em;
+        gap: 0.02rem;
+      }
+      body.m-shell .mobile-tabbar .tab-btn .tab-ico {
+        font-size: 0.88rem;
       }
     }
 
@@ -2182,10 +2612,10 @@
         position: sticky;
         top: 0;
         z-index: 35;
-        gap: 0.35rem;
+        gap: 0.2rem;
         max-width: 1000px;
         margin: 0 auto;
-        padding: 0.45rem 1.25rem 0.55rem;
+        padding: 0.45rem 0.75rem 0.55rem;
         background: rgba(11, 15, 20, 0.94);
         border-bottom: 1px solid var(--border);
         backdrop-filter: blur(12px);
@@ -2203,11 +2633,14 @@
       }
       body.m-shell .mobile-tabbar .tab-btn {
         flex-direction: row;
-        gap: 0.4rem;
+        gap: 0.28rem;
         min-height: 2.35rem;
-        padding: 0.4rem 0.85rem;
-        font-size: 0.82rem;
+        min-width: 0;
+        padding: 0.35rem 0.28rem;
+        font-size: 0.74rem;
+        letter-spacing: 0;
         border: 1px solid transparent;
+        white-space: nowrap;
       }
       body.m-shell .mobile-tabbar .tab-btn.active {
         border-color: rgba(91, 159, 212, 0.45);
@@ -2216,6 +2649,150 @@
       body.m-shell .mobile-tabbar .tab-btn .tab-ico {
         font-size: 0.95rem;
       }
+    }
+
+    /* Inline Auto Fleet tab — same dark cards as the rest of FCC. */
+    #auto-fleet-panel .af-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.45rem 0.75rem;
+      margin-bottom: 0.55rem;
+    }
+    #auto-fleet-panel .af-head h2 {
+      margin: 0;
+      text-transform: none;
+      letter-spacing: -0.02em;
+      font-size: 0.98rem;
+      color: var(--text);
+      font-weight: 650;
+    }
+    #auto-fleet-panel .af-head-side {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.4rem;
+    }
+    #auto-fleet-panel .af-head-side .btn {
+      font-size: 0.75rem;
+      padding: 0.28rem 0.55rem;
+    }
+    #auto-fleet-panel .af-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 0.15rem 0.55rem;
+      font-size: 0.72rem;
+      font-weight: 650;
+      color: var(--muted);
+      max-width: 100%;
+    }
+    #auto-fleet-panel .af-badge .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: currentColor;
+      flex: 0 0 auto;
+    }
+    #auto-fleet-panel .af-badge.fresh { color: var(--green); border-color: #1f5a3e; }
+    #auto-fleet-panel .af-badge.stale,
+    #auto-fleet-panel .af-badge.warn { color: var(--yellow); border-color: #6b5a1e; }
+    #auto-fleet-panel .af-warn {
+      background: #2a2410;
+      border: 1px solid #6b5a1e;
+      color: var(--yellow);
+      border-radius: 10px;
+      padding: 0.55rem 0.7rem;
+      font-size: 0.8rem;
+      font-weight: 650;
+      margin: 0 0 0.55rem;
+    }
+    #auto-fleet-panel .af-toggle {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.4rem;
+      margin: 0.1rem 0 0.65rem;
+    }
+    #auto-fleet-panel .af-toggle button {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 0.05rem;
+      text-align: center;
+      padding: 0.35rem 0.7rem;
+    }
+    #auto-fleet-panel .af-toggle button .af-period-name {
+      font-weight: 700;
+      font-size: 0.82rem;
+      line-height: 1.15;
+    }
+    #auto-fleet-panel .af-period-sub {
+      font-size: 0.68rem;
+      font-weight: 650;
+      color: var(--muted);
+      line-height: 1.15;
+    }
+    #auto-fleet-panel .af-period-sub:empty { display: none; }
+    #auto-fleet-panel .af-toggle button.active {
+      background: #1e4d7a;
+      border-color: #2a6aa3;
+    }
+    #auto-fleet-panel .af-toggle button.active .af-period-sub { color: inherit; }
+    #auto-fleet-panel .af-kpis {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 0.5rem;
+    }
+    #auto-fleet-panel .af-kpi {
+      background: #0d141c;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 0.55rem 0.65rem;
+      min-width: 0;
+    }
+    #auto-fleet-panel .af-kpi.hero { border-color: #2a6aa3; }
+    #auto-fleet-panel .af-kpi .k {
+      color: var(--muted);
+      font-size: 0.68rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #auto-fleet-panel .af-kpi .v,
+    #auto-fleet-panel .af-row .v {
+      font-variant-numeric: tabular-nums;
+      font-weight: 700;
+    }
+    #auto-fleet-panel .af-kpi .v {
+      font-size: 1.05rem;
+      margin-top: 0.12rem;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #auto-fleet-panel .pos { color: var(--green); }
+    #auto-fleet-panel .neg { color: var(--red); }
+    #auto-fleet-panel .af-rows { margin-top: 0.35rem; }
+    #auto-fleet-panel .af-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 0.75rem;
+      padding: 0.4rem 0;
+      border-top: 1px solid var(--border);
+      font-size: 0.85rem;
+    }
+    #auto-fleet-panel .af-row .k { color: var(--muted); min-width: 0; }
+    #auto-fleet-panel .af-row .v { flex: 0 0 auto; }
+    @media (max-width: 720px) {
+      #auto-fleet-panel .af-kpis { grid-template-columns: 1fr 1fr; }
+      #auto-fleet-panel .af-kpi .v { font-size: 0.95rem; }
     }
 
     /* ── Glance A2 Dark Glass (Chris pick Dec 18 2026) ──
@@ -2301,10 +2878,8 @@
   <div class="sticky-top">
     <div class="broker-links" aria-label="Broker and expense sheet">
       <a class="broker-link" href="https://www.coinbase.com/home" id="nav-coinbase" target="_blank" rel="noopener noreferrer" title="Open Coinbase">Coinbase</a>
-      <a class="broker-link" href="https://robinhood.com/" id="nav-robinhood" target="_blank" rel="noopener noreferrer" title="Open Robinhood">Robinhood</a>
       <a class="broker-link" href="https://docs.google.com/spreadsheets/d/15ZU7843pTSLSEI0U-taFZ4Qwk3bTQx6cWh2Ex0d7NJQ/edit" id="nav-expenses" target="_blank" rel="noopener noreferrer" title="Open personal expense spreadsheet">Expenses</a>
-      <a class="broker-link" href="http://127.0.0.1:8796/" id="link-fleet-chip" data-nav-fleet title="Auto Fleet ops (same host :8796)">Fleet</a>
-      <a class="broker-link" href="lead-queue.html" id="link-lead-queue" title="Marketplace leads for Chairman follow-up">Leads</a>
+      <a class="broker-link" href="/fleet/" id="link-fleet-chip" data-nav-fleet title="Auto Fleet ops (same origin)">Fleet</a>
     </div>
     <div class="row">
       <div>
@@ -2312,13 +2887,15 @@
         <div class="sub">Liquidity · fund manager · bills · spend</div>
       </div>
       <div class="controls">
-        <a class="btn" href="http://127.0.0.1:8795/" id="nav-horizon" title="Horizon macro (same host)">Horizon</a>
+        <a class="btn" href="/horizon/" id="nav-horizon" title="Horizon macro (same host)">Horizon</a>
         <a class="btn" href="capital-flows.html" id="nav-capital-flows" title="Income → channels flow map">Capital Flows</a>
+        <a class="btn" href="cash-streams.html" id="nav-cash-streams" title="Rolling 90-day income → expense Sankey">Cash Streams</a>
+        <a class="btn" href="runway.html" id="nav-runway" title="90-day forward cash-flow forecast">Runway</a>
         <a class="btn" href="interest-spectrum.html" id="nav-interest-spectrum" title="APR / APY interest spectrum">Interest Spectrum</a>
         <a class="btn" href="bias-spectrum.html" id="nav-bias-spectrum" title="New-money consider-share across core + watchlist">Bias Spectrum</a>
         <a class="btn" href="watchlist.html" id="nav-watchlist" title="Watchlist research">Watchlist</a>
-        <a class="btn" href="http://127.0.0.1:8796/" id="nav-fleet" title="Auto Fleet ops (same host :8796)">Fleet</a>
-        <a class="btn" href="lead-queue.html" id="nav-lead-queue" title="Marketplace leads for Chairman follow-up">Leads</a>
+        <a class="btn" href="auto-fleet.html" id="nav-auto-fleet" title="Panamerica Auto business financials (FCC tab)">Auto Fleet</a>
+        <a class="btn" href="/fleet/" id="nav-fleet" title="Auto Fleet ops (same origin)">Fleet</a>
         <span class="poll-note" id="poll-note" title="Local treasury JSON poll">auto 5m</span>
         <button type="button" id="btn-refresh" class="primary">Refresh</button>
         <div id="overall-pill" class="pill yellow">loading</div>
@@ -2351,13 +2928,54 @@
       <span class="tab-ico" aria-hidden="true">✓</span>
       <span class="tab-lbl">Coach</span>
     </button>
+    <button type="button" class="tab-btn" data-m-tab="auto-fleet">
+      <span class="tab-ico" aria-hidden="true">◈</span>
+      <span class="tab-lbl">Auto Fleet</span>
+    </button>
     <button type="button" class="tab-btn" data-m-tab="more">
       <span class="tab-ico" aria-hidden="true">···</span>
       <span class="tab-lbl">More</span>
     </button>
+    <a class="tab-btn" id="nav-money" href="https://prism-gateway.tailb1085a.ts.net:10003/" title="Money">
+      <span class="tab-ico" aria-hidden="true">¤</span>
+      <span class="tab-lbl">Money</span>
+    </a>
   </nav>
 
   <main>
+    <section class="card" id="auto-fleet-panel" data-m-panel="auto-fleet" aria-label="Auto Fleet Panamerica P&L">
+      <div class="af-head">
+        <h2>Auto Fleet · Panamerica P&amp;L</h2>
+        <div class="af-head-side">
+          <span class="af-badge" id="af-freshness" title="Snapshot freshness">—</span>
+          <a class="btn" href="auto-fleet.html" id="link-auto-fleet-inline">Full view →</a>
+        </div>
+      </div>
+      <div id="af-warn" class="af-warn hidden" role="status"></div>
+      <div id="af-error" class="error hidden" role="alert"></div>
+      <div class="af-toggle" id="af-period-toggle" role="group" aria-label="Period">
+        <button type="button" data-af-view="month" class="active" id="af-btn-month" aria-pressed="true">
+          <span class="af-period-name">Current Month</span>
+          <span class="af-period-sub" id="af-month-label"></span>
+        </button>
+        <button type="button" data-af-view="ytd" id="af-btn-ytd" aria-pressed="false">YTD</button>
+        <button type="button" data-af-view="all" id="af-btn-all" aria-pressed="false">All-time</button>
+      </div>
+      <div class="af-kpis" id="af-kpis">
+        <div class="af-kpi"><div class="k">Gross Revenue</div><div class="v" id="af-kpi-gross">—</div></div>
+        <div class="af-kpi"><div class="k">Manager Pay</div><div class="v" id="af-kpi-pay">—</div></div>
+        <div class="af-kpi"><div class="k" id="af-kpi-opex-k">Operating Expenses</div><div class="v" id="af-kpi-opex">—</div></div>
+        <div class="af-kpi hero"><div class="k">Net Profit</div><div class="v" id="af-kpi-net">—</div></div>
+      </div>
+      <div class="af-rows" id="af-breakdown" aria-label="Revenue and payout breakdown">
+        <div class="af-row"><span class="k">Management fees</span><span class="v" id="af-row-fees">—</span></div>
+        <div class="af-row"><span class="k">Manager pay</span><span class="v" id="af-row-pay">—</span></div>
+        <div class="af-row"><span class="k">Retained extras</span><span class="v" id="af-row-extras">—</span></div>
+        <div class="af-row"><span class="k">Renter reimbursements</span><span class="v" id="af-row-reimb">—</span></div>
+        <div class="af-row"><span class="k">Manual revenue</span><span class="v" id="af-row-manual">—</span></div>
+      </div>
+    </section>
+
     <div id="load-error" data-m-panel="glance" class="error hidden"></div>
 
     <details class="panel advisor-fold" id="advisor-card" data-m-panel="glance" aria-label="Ask Grok financial advisor">
@@ -2392,27 +3010,11 @@
 
     <section id="at-a-glance" data-m-panel="glance" aria-label="At a glance">
       <div class="kpi-grid" id="kpi-grid"></div>
-    </section>
-    <section class="card" id="next-pay-card" data-m-panel="glance" aria-label="Next to pay">
-      <div class="card-head">
-        <h2>Next to pay</h2>
-        <button type="button" class="btn" id="btn-next-pay-coach">Full plan</button>
-      </div>
-      <div id="glance-next-pay" class="bill-list"></div>
-    </section>
-    <section class="card" id="planned-actual-card" data-m-panel="glance" aria-label="Planned vs YNAB actual">
-      <div class="card-head">
-        <h2>Planned vs YNAB</h2>
-        <span class="hint" id="planned-actual-asof">display only</span>
-      </div>
-      <p class="hint" id="planned-actual-note" style="margin:0.15rem 0 0.4rem">
-        Essential (legacy Personal), Fleet, and Collateral sheet monthly vs this-month in-map spend by payee. Coinbase USDC type=send only: Thaís $415 Solana to AwMH3PDTmQBHC7QmMbtw3hmpxvobuXSYTzf25JQpcAVm, Nicole Rent $350 to nvolkern@gmail.com (one row), JR self-send $70 to CzuRxF4H7qtcCbP37zcLu9DTgcHySmi8NcTsrS6W7bDm — first 2026-09-11 1:00 PM ET then every 14 days. Weekly $208 / daily $25 after 2026-08-30 / 2026-09-04 never paint. two-charge, cadence-lump, and payment-shaped are billing shape, not lifestyle over.
-      </p>
-      <div id="planned-actual-strip" class="pa-strip">
-        <p class="hint">Loading planned vs actual…</p>
+      <div class="x-money-kpi-row" id="x-money-kpi-row">
+        <p class="x-money-row-note" id="x-money-row-note" role="status"></p>
+        <div class="kpi-grid x-money-row" id="x-money-kpi-grid" aria-label="X Money liquidity"></div>
       </div>
     </section>
-
     <section class="card" id="actions-card" data-m-panel="glance">
       <div class="card-head">
         <h2>Do now</h2>
@@ -2447,11 +3049,12 @@
         <div>
           <h2 style="margin:0">Bills &amp; cash coach</h2>
           <p class="hint" style="margin:0.2rem 0 0">
-            Overdue first · pay-from cash · advisory only
+            Overdue first · pay-from cash · advisory only<span id="coach-updated"></span>
           </p>
         </div>
         <button type="button" class="btn" id="btn-coach-refresh">Refresh</button>
       </div>
+      <div id="expenses-stale-flag" class="expenses-stale" hidden></div>
       <div id="coach-summary" class="hint">Loading pay plan…</div>
       <div id="coach-advice" style="margin-top:0.25rem"></div>
       <div class="bill-legend" aria-label="Due-date color legend">
@@ -2469,7 +3072,7 @@
           <div class="hint">Pay-from · buffers</div>
           <div id="expenses-pay-from-bar" class="pay-from-bar" hidden></div>
           <div id="expenses-by-source"></div>
-          <div class="grid-2" style="margin-top:0.4rem" id="expense-kpis"></div>
+          <div class="grid-2" style="margin-top:0.25rem" id="expense-kpis"></div>
           <div id="coach-habits" style="margin-top:0.4rem"></div>
           <div id="coach-requests" style="margin-top:0.25rem"></div>
         </div>
@@ -2487,17 +3090,16 @@
         <h2>Cash &amp; credit</h2>
       </div>
       <div class="sleeves" id="buffer-sleeves"></div>
-      <div class="cash-fold" id="cash-fold"></div>
+      <div class="cc-pies" id="cc-pies"></div>
+      <p class="hint" id="cc-pies-hint" style="margin-top:0.45rem"></p>
+      <details class="cash-credit-more" id="cash-credit-more">
+        <summary>Account details</summary>
+        <div class="grid-2 cash-credit-stats">
+          <div id="cb-metrics"></div>
+          <div id="cash-credit-side"></div>
+        </div>
+      </details>
     </section>
-
-    <details class="panel" id="panel-solana" data-m-panel="cash">
-      <summary>Solana · JR-strcUSX</summary>
-      <div class="body">
-        <p class="hint">Public RPC whitelist — SOL + USDC + JR-strcUSX. JR is DC-credit parlay, never HY / LTV defense. NFT/meme dust ignored.</p>
-        <div id="solana-metrics"></div>
-        <div id="solana-holdings" style="margin-top:0.4rem"></div>
-      </div>
-    </details>
 
     <section class="card" id="fund-manager-card" data-m-panel="cash">
       <span id="agentic-fund" hidden></span>
@@ -2507,14 +3109,18 @@
       </div>
       <div class="fm-hero">
         <div>
-          <div class="hint">60 / 40 allocation · stocks / BTC+</div>
+          <div class="hint">60 / 40 allocation · stocks / Sound Money &amp; Digital Credit</div>
           <div class="alloc-stack" id="fm-alloc"></div>
           <div id="fund-manager-metrics" style="margin-top:0.45rem"></div>
         </div>
         <div>
-          <div class="hint">Agentic holdings</div>
+          <div class="hint">Agentic holdings<span class="hint" id="fm-rh-asof"></span></div>
           <div id="fm-holdings"></div>
         </div>
+      </div>
+      <div class="fm-pies" id="fm-pies"></div>
+      <div class="fm-waterfall" id="fm-waterfall" aria-label="Agentic Fund 3-level dynamic allocation waterfall">
+        <p class="hint" style="margin:0">Loading Agentic Fund allocation waterfall…</p>
       </div>
       <details style="margin-top:0.55rem">
         <summary class="hint" style="cursor:pointer">Decision log</summary>
@@ -2522,7 +3128,7 @@
       </details>
     </section>
 
-    <section class="card" id="btc-network-card" data-m-panel="mining" aria-label="Bitcoin network hashrate and difficulty">
+    <section class="card" id="btc-network-card" data-m-panel="mining" aria-label="Bitcoin network hashrate, difficulty, and hashprice">
       <div class="card-head">
         <h2>Bitcoin network</h2>
         <span class="live-dot off" id="btc-net-dot">—</span>
@@ -2549,7 +3155,16 @@
           </div>
           <div id="btc-diff-chart"><p class="hint">Loading…</p></div>
         </div>
+        <div class="btc-chart">
+          <div class="btc-chart-head">
+            <span class="hint">Hashprice (HP7)</span>
+            <span class="now" id="btc-hp-now"></span>
+          </div>
+          <div id="btc-hp-chart"><p class="hint">Loading…</p></div>
+        </div>
       </div>
+      <div class="btc-miner-signal" id="btc-miner-signal" hidden></div>
+      <div class="btc-rent-vs-own" id="btc-rent-vs-own" hidden></div>
       <p class="hint" id="btc-net-src" style="margin:0.4rem 0 0"></p>
     </section>
 
@@ -2569,7 +3184,10 @@
           <div id="braiins-workers" class="braiins-workers-grid"></div>
           <p class="hint" style="margin:0.35rem 0 0">
             <a href="capital-flows.html">Capital Flows →</a>
+            · <a href="cash-streams.html">Cash Streams →</a>
+            · <a href="runway.html">Runway →</a>
             · <a href="interest-spectrum.html">Interest Spectrum →</a>
+            · <a href="bias-spectrum.html">Bias Spectrum →</a>
           </p>
         </div>
       </div>
@@ -2589,17 +3207,17 @@
       </div>
     </details>
 
-    <details class="panel" id="fleet-card" data-m-panel="more">
-      <summary>Fleet dashboard <a class="btn" href="http://127.0.0.1:8796/" id="link-fleet-full" data-nav-fleet style="margin-left:0.5rem;font-size:0.72rem;padding:0.2rem 0.45rem" onclick="event.stopPropagation()">Open →</a></summary>
+    <details class="panel" id="auto-fleet-card" data-m-panel="more">
+      <summary>Auto Fleet financials <a class="btn" href="auto-fleet.html" id="link-auto-fleet-full" style="margin-left:0.5rem;font-size:0.72rem;padding:0.2rem 0.45rem" onclick="event.stopPropagation()">Open →</a></summary>
       <div class="body">
-        <p class="hint">Auto Fleet ops on this host :8796. Separate service — not a tab inside FCC.</p>
+        <p class="hint">Panamerica Auto business P&amp;L (month · YTD · all-time) on the Auto Fleet tab. This link opens the full page. Car ops live under Fleet.</p>
       </div>
     </details>
 
-    <details class="panel" id="lead-queue-card" data-m-panel="more">
-      <summary>Marketplace leads <a class="btn" href="lead-queue.html" id="link-lead-queue-full" style="margin-left:0.5rem;font-size:0.72rem;padding:0.2rem 0.45rem" onclick="event.stopPropagation()">Open →</a></summary>
+    <details class="panel" id="fleet-card" data-m-panel="more">
+      <summary>Fleet dashboard <a class="btn" href="/fleet/" id="link-fleet-full" data-nav-fleet style="margin-left:0.5rem;font-size:0.72rem;padding:0.2rem 0.45rem" onclick="event.stopPropagation()">Open →</a></summary>
       <div class="body">
-        <p class="hint">No-phone Marketplace listings for Chairman follow-up. Open the listing and message the seller manually.</p>
+        <p class="hint">Auto Fleet ops on this origin. Separate service — not a tab inside FCC.</p>
       </div>
     </details>
 
@@ -2662,15 +3280,23 @@
       <summary>Settings · Morpho · floors · agent brief</summary>
       <div class="body">
         <span id="morpho" hidden></span>
-        <div class="hint">Morpho BTC loan is live from the Coinbase Borrow smart wallet (GraphQL) — not Settings. Writes (repay / add collateral) stay in the Coinbase app. HY vault balance is still Settings (different wallet). Morpho HY product chip = product_apy / settings fallback / seed 7% (vault GraphQL ≠ Coinbase One product rate); RH equity/margin → USDG Earn (live Morpho GraphQL / settings fallback / seed 7% · Gold may cancel)</div>
+        <div class="hint">Morpho loops (app-only) — CB BTC collateral → USDC vault; RH equity/margin → USDG Earn (Morpho ~7% est.)</div>
         <div id="morpho-live" class="hint"></div>
         <div class="manual-form grid-2" id="manual-form">
           <div>
+            <label>CB loan principal (USDC)</label>
+            <input id="m-principal" type="number" step="any" placeholder="from Borrow app" />
+            <label>CB collateral value (USD)</label>
+            <input id="m-collateral" type="number" step="any" placeholder="BTC collateral USD" />
+            <label>CB LTV (0–1, e.g. 0.35)</label>
+            <input id="m-ltv" type="number" step="0.01" min="0" max="2" placeholder="or leave blank if principal+collateral set" />
+            <p class="hint">Advanced Trade does not expose Borrow. Explicit principal 0 = no active loan (not “missing”). Use Mark paid off instead of leaving a stale LTV.</p>
             <label>CB High Yield vault USDC (LTV buffer)</label>
             <input id="m-vault" type="number" step="any" placeholder="Morpho HY · not card float" />
-            <label>Coinbase One Morpho HY product APY override (0–1 · blank = product_apy or seed 7%)</label>
-            <input id="m-vault-apy" type="number" step="0.001" min="0" max="1" placeholder="blank = seed 7% · not Morpho vault GraphQL" />
-            <p class="hint">Honest product_apy (Coinbase One) beats this fallback. Vault GraphQL avgNetApy is vault reference only — not the Coinbase One in-app product rate. Do not invent a One %. Blank/0 uses product_apy if present, else seed 7%.</p>
+            <label>Morpho variable APR (0–1, e.g. 0.0487)</label>
+            <input id="m-var-apr" type="number" step="0.0001" min="0" max="1" placeholder="e.g. 0.0487" />
+            <label>Morpho liquidation price (BTC USD)</label>
+            <input id="m-liq-price" type="number" step="any" placeholder="e.g. 16559.79" />
             <label>Bitcoin est. CAGR override (0–1 · blank = seed 30%)</label>
             <input id="m-btc-cagr" type="number" step="0.001" min="0" max="2" placeholder="blank = seed 30% · est. CAGR" />
             <p class="hint">Interest Spectrum Bitcoin line only. Est. CAGR — not cash APR/APY. Blank keeps the 30% seed. Do not invent a live BTC return.</p>
@@ -2678,8 +3304,8 @@
           <div>
             <label>RH USDG Earn (lent principal)</label>
             <input id="m-usdg-earn" type="number" step="any" placeholder="Robinhood Earn · Morpho USDG" />
-            <label>RH USDG Earn APY override (0–1 · blank = live or seed 7%)</label>
-            <input id="m-usdg-apy" type="number" step="0.001" min="0" max="1" placeholder="blank = Morpho GraphQL or seed 7%" />
+            <label>RH USDG Earn APY est. (0–1)</label>
+            <input id="m-usdg-apy" type="number" step="0.001" min="0" max="1" placeholder="e.g. 0.07" />
             <label>Agentic Fund est. CAGR override (0–1 · blank = seed 15%)</label>
             <input id="m-agentic-cagr" type="number" step="0.001" min="0" max="2" placeholder="blank = seed 15% · est. CAGR" />
             <p class="hint">Interest Spectrum Agentic Fund line only. Est. CAGR — not cash APR/APY. Blank keeps the 15% seed. Do not invent a live agentic return.</p>
@@ -2692,7 +3318,8 @@
             <label>RH equity collateral (USD)</label>
             <input id="m-rh-eq-coll" type="number" step="any" placeholder="optional · book backing margin" />
             <label>One Card balance override</label>
-            <input id="m-card-bal" type="number" step="any" placeholder="usually from YNAB" />
+            <input id="m-card-bal" type="number" step="any" placeholder="manual beats a disagreeing YNAB read" />
+            <p class="hint">Changing this and saving stores card_balance_source=manual with an as-of. It wins until YNAB is within $1. A stale as-of is labeled on the Card chip.</p>
             <label>One Card USDC security deposit</label>
             <input id="m-card-deposit" type="number" step="any" placeholder="e.g. 500" />
             <label>Card available credit override</label>
@@ -2701,6 +3328,7 @@
         </div>
         <div class="btn-row">
           <button class="primary" type="button" id="btn-save-config">Save to config</button>
+          <button type="button" id="btn-loan-paid-off">Mark Morpho loan paid off</button>
           <button type="button" id="btn-recompute">What-if only</button>
         </div>
         <p class="hint" id="recompute-note"></p>
@@ -2716,11 +3344,6 @@
 
         <div class="hint" style="margin-top:1rem">Stress detail</div>
         <div id="stress-grid"></div>
-
-        <p class="hint" id="grok-login-settings-row" style="margin-top:1rem">
-          <button type="button" class="grok-login" id="btn-grok-login-settings" title="Refresh SuperGrok session">Grok login</button>
-          <span class="grok-login-status" data-grok-login-status></span>
-        </p>
       </div>
     </details>
   </main>
@@ -2729,14 +3352,14 @@
     Financial Command Center ·
     <a href="watchlist.html">watchlist research</a> ·
     <a href="capital-flows.html">Capital Flows</a> ·
+    <a href="cash-streams.html">Cash Streams</a> ·
+    <a href="runway.html">Runway</a> ·
     <a href="interest-spectrum.html">Interest Spectrum</a> ·
     <a href="bias-spectrum.html">Bias Spectrum</a> ·
-    <a href="http://127.0.0.1:8796/" id="link-fleet-footer" data-nav-fleet>Fleet</a> ·
-    <a href="../investment/treasury-action-items.md">action items</a> ·
-    <a href="../research/coinbase-automation-feasibility.md">API feasibility</a>
-    ·
-    <button type="button" class="grok-login" id="btn-grok-login" title="Refresh SuperGrok session">Grok login</button>
-    <span class="grok-login-status" id="grok-login-status" data-grok-login-status hidden></span>
+    <a href="auto-fleet.html" id="link-auto-fleet-footer">Auto Fleet</a> ·
+    <a href="/fleet/" id="link-fleet-footer" data-nav-fleet>Fleet</a> ·
+    <a href="https://github.com/cvolkernick/personal-workspace/blob/work/treasury/investment/treasury-action-items.md" target="_blank" rel="noopener">action items</a> ·
+    <a href="https://github.com/cvolkernick/personal-workspace/blob/work/treasury/research/coinbase-automation-feasibility.md" target="_blank" rel="noopener">API feasibility</a>
   </footer>
 
   <script>
@@ -2751,6 +3374,7 @@
       excess_split_cb: 0.6,
       excess_split_rh: 0.4,
       bridge_max_recommend_usdc: 5000,
+      min_liquid_buffer_usd: 200, // Runway daily floor; sheet Forecast Buffer target is monthly planning
     };
 
     let actionCarouselIndex = 0;
@@ -2772,44 +3396,33 @@
       if (n == null || !Number.isFinite(Number(n))) return "—";
       return (Number(n) * 100).toFixed(1) + "%";
     }
+    // Fund sleeve weights and position dollars. Null is a missing market
+    // price, never a cost-basis fill. Other null balances stay "—".
+    function bookPriceMissing(analysis) {
+      if (!analysis || typeof analysis !== "object") return false;
+      const v = String(analysis.valuation || "");
+      if (v.indexOf("missing_market_price") !== -1) return true;
+      const rows = analysis.positions || [];
+      return rows.some(
+        (p) => p && p.market_value == null && Number(p.quantity) > 0
+      );
+    }
+    function fmStaleNote(analysis) {
+      if (!analysis || analysis.price_stale !== true) return "";
+      const when = analysis.price_as_of || "";
+      return (
+        `<p class="hint">Stale as of ${escapeHtml(String(when))}. ` +
+        `Last marks carried forward. Not valued at cost.</p>`
+      );
+    }
+    function fmPct(x, analysis) {
+      if (x == null || !Number.isFinite(Number(x))) {
+        return bookPriceMissing(analysis) ? "price missing" : "—";
+      }
+      return (Number(x) * 100).toFixed(0) + "%";
+    }
     function metric(label, val) {
       return `<div class="metric"><span class="label">${label}</span><span class="val">${val}</span></div>`;
-    }
-    function txTable(rows) {
-      if (!rows || !rows.length) return "";
-      return (
-        `<div class="table-scroll"><table class="tx-table"><thead><tr>` +
-        `<th>Date</th><th>Payee</th><th class="amt">Amt</th></tr></thead><tbody>` +
-        rows
-          .map((t) => {
-            const payee = escapeHtml(t.payee || t.item || "—");
-            const when = escapeHtml(t.date || "");
-            const amt = money(t.amount_display ?? t.amount ?? t.monthly);
-            return (
-              `<tr><td class="when">${when}</td><td>${payee}</td>` +
-              `<td class="amt">${amt}</td></tr>`
-            );
-          })
-          .join("") +
-        `</tbody></table></div>`
-      );
-    }
-    function namedAmtTable(rows, amtKey) {
-      if (!rows || !rows.length) return "";
-      const key = amtKey || "monthly";
-      return (
-        `<div class="table-scroll"><table class="tx-table"><thead><tr>` +
-        `<th>Item</th><th class="amt">Monthly</th></tr></thead><tbody>` +
-        rows
-          .map((r) => {
-            return (
-              `<tr><td>${escapeHtml(r.item || "—")}</td>` +
-              `<td class="amt">${money(r[key])}</td></tr>`
-            );
-          })
-          .join("") +
-        `</tbody></table></div>`
-      );
     }
     function btcAmt(n, digits = 8) {
       if (n == null || n === "" || !Number.isFinite(Number(n))) return "—";
@@ -2851,6 +3464,22 @@
       if (abs >= 1e9) return (n / 1e9).toFixed(1) + " B";
       return n.toLocaleString(undefined, { maximumFractionDigits: 0 });
     }
+    /** USD per PH per day. */
+    function formatHashprice(v) {
+      if (v == null || v === "" || !Number.isFinite(Number(v))) return "—";
+      return (
+        "$" +
+        Number(v).toLocaleString(undefined, {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        })
+      );
+    }
+    function formatPercentile(p) {
+      if (p == null || p === "" || !Number.isFinite(Number(p))) return "not enough history";
+      const n = Number(p);
+      return n.toFixed(n < 10 || n % 1 ? 1 : 0) + "th";
+    }
     function effectiveActor(a, apiReachable) {
       if (a === "agent") return "agent";
       if (a === "either" && apiReachable) return "either";
@@ -2876,11 +3505,80 @@
       }
       return last;
     }
-    function oneCardChipSub(owed, oc) {
-      const bits = [money(owed) + " owed", "YNAB"];
-      const last = newestTxDate(oc);
-      if (last) bits.push("tx " + last);
+    function oneCardChipSub(owed, oc, inp) {
+      inp = inp || {};
+      const bits = [];
+      if (inp.card_stale) bits.push("stale");
+      bits.push(money(owed) + " owed");
+      bits.push(inp.card_source === "manual" ? "manual" : "YNAB");
+      const asOf = inp.card_as_of || (oc && (oc.balance_as_of || oc.as_of));
+      const age = ageLabel(asOf);
+      if (age) bits.push(age);
+      else if (inp.card_stale) bits.push("no as-of");
+      if (inp.ynab_disagrees && inp.ynab_card_balance != null)
+        bits.push("YNAB " + money(inp.ynab_card_balance));
+      else {
+        const last = newestTxDate(oc);
+        if (last) bits.push("tx " + last);
+      }
       return bits.join(" · ");
+    }
+    function expensesFreshnessFromSnapshot(ex, maxH = 12) {
+      const asOf = ex && ex.as_of;
+      const t = Date.parse(asOf || "");
+      if (!Number.isFinite(t)) {
+        return {
+          stale: true,
+          as_of: asOf || null,
+          age_hours: null,
+          threshold_hours: maxH,
+          label: "Expenses snapshot stale · as-of missing",
+        };
+      }
+      const age = Math.max(0, (Date.now() - t) / 3600000);
+      const stale = age > maxH;
+      return {
+        stale: stale,
+        as_of: asOf,
+        age_hours: Math.round(age * 10) / 10,
+        threshold_hours: maxH,
+        label: stale
+          ? "Expenses snapshot stale · as of " +
+            asOf +
+            " · " +
+            age.toFixed(1) +
+            "h old (warn >" +
+            maxH +
+            "h)"
+          : null,
+      };
+    }
+    function applyExpensesStaleFlag(info) {
+      const el = document.getElementById("expenses-stale-flag");
+      if (!el || !info) return;
+      if (info.stale && info.label) {
+        el.hidden = false;
+        el.textContent = info.label;
+      } else {
+        el.hidden = true;
+        el.textContent = "";
+      }
+    }
+    function rhAsOfLabel(iso) {
+      if (!iso) return "";
+      const d = new Date(iso);
+      if (!Number.isFinite(d.getTime())) return "";
+      const hh = String(d.getHours()).padStart(2, "0");
+      const mm = String(d.getMinutes()).padStart(2, "0");
+      const clock = hh + ":" + mm;
+      const now = new Date();
+      const sameDay =
+        d.getFullYear() === now.getFullYear() &&
+        d.getMonth() === now.getMonth() &&
+        d.getDate() === now.getDate();
+      if (sameDay) return "RH as of " + clock;
+      const date = d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+      return "RH as of " + date + " " + clock;
     }
     function ageLabel(iso) {
       if (!iso) return null;
@@ -3093,14 +3791,6 @@
         return da - db || (a.item || "").localeCompare(b.item || "");
       });
     }
-    function fillGlanceNextPay(rows, htmlFn) {
-      const el = document.getElementById("glance-next-pay");
-      if (!el) return;
-      const list = (rows || []).slice(0, 5);
-      el.innerHTML = list.length
-        ? list.map(htmlFn).join("")
-        : `<p class="hint">No dated bills</p>`;
-    }
 
     function classifyLiquid(liquid, p) {
       const floors = {
@@ -3137,9 +3827,13 @@
       const rh = snapshot.robinhood || {};
       const liquid = f(cb.liquid_usdc);
       let ltv = man.ltv == null || man.ltv === "" ? null : f(man.ltv);
-      const principal = f(man.loan_principal_usdc);
+      const principalRaw = man.loan_principal_usdc;
+      const principalKnown = principalRaw != null && principalRaw !== "";
+      const principal = f(principalRaw);
       const coll = f(man.collateral_btc_usd);
-      if (ltv == null && principal > 0 && coll > 0) ltv = principal / coll;
+      const loanClosed = principalKnown && principal <= 0;
+      if (loanClosed) ltv = 0;
+      else if (ltv == null && principal > 0 && coll > 0) ltv = principal / coll;
       const buckets = classifyLiquid(liquid, p);
       const bp = f(rh.buying_power);
       const dca =
@@ -3149,7 +3843,9 @@
       const actions = [];
       const add = (priority, kind, title, actor, detail, api) =>
         actions.push({ priority, kind, title, actor, detail, api_reachable: api });
-      if (ltv == null) add(1, "ltv_check", "Confirm Morpho loan LTV from the Coinbase Borrow wallet", "human", "Wallet GraphQL miss — not Settings.", false);
+      if (loanClosed) {
+        /* explicit 0 principal: no LTV Do-Nows */
+      } else if (ltv == null) add(1, "ltv_check", "Confirm Morpho loan LTV in Coinbase app", "human", "Update config after app check.", false);
       else if (ltv >= p.cb_target_ltv_max)
         add(1, "ltv_protect", `LTV ${(ltv * 100).toFixed(1)}% at/above max — repay or add collateral`, "human", "In-app only.", false);
       if (f(man.card_balance) > 0)
@@ -3164,7 +3860,17 @@
           liquid_usdc: liquid,
           liquid_btc: f(cb.liquid_btc),
           ltv,
+          loan_principal_usdc: principalKnown ? principal : null,
+          loan_closed: loanClosed,
           card_balance: f(man.card_balance),
+          ...(man.card_balance_source
+            ? {
+                card_source: man.card_balance_source,
+                card_as_of: man.card_balance_as_of || null,
+                card_stale:
+                  man.card_balance_source === "manual" && !man.card_balance_as_of,
+              }
+            : {}),
           rh_buying_power: bp,
           rh_cash: f(rh.cash),
           rh_equity: f(rh.equity_value ?? rh.total_value),
@@ -3216,7 +3922,7 @@
         return "Do: Fund RH Checking before ACH due dates";
       if (k.includes("bridge")) return "Do: Manual transfer (recommend only)";
       if (k === "expense_burn") return "Do: Build liquid USDC / review sheet estimates";
-      if (k === "fill_manual") return "Do: Settings below (vault/card) or Coinbase app";
+      if (k === "fill_manual") return "Do: Settings below or Coinbase app → save config";
       if (a.api_reachable) return "Do: Agent can assist (API)";
       return "Do: In-app or manual";
     }
@@ -3626,7 +4332,6 @@
             statusLabel[st] || st
           )}</div>` +
           extra +
-          sparkHtml(k) +
           `</div>` +
           `<div class="ag-amt">${amtHtml(s)}</div>` +
           `<div class="ag-track"><div class="ag-fill ${fillClass(st)}" style="width:${barPct(
@@ -3640,6 +4345,73 @@
           ca.free_liquid_residual
         )}</p>`;
       root.innerHTML = html;
+    }
+
+    const X_MONEY_GLANCE_LABELS = [
+      "X Money Main",
+      "X Money Auto Fleet",
+      "X Money Collateral",
+      "X Money Utilities",
+    ];
+
+    function xMoneyStale(row) {
+      if (!row) return { stale: true, reason: "no Plaid X Money reading" };
+      if (row.ok === false || row.stale === true) {
+        return { stale: true, reason: row.stale_reason || "Plaid read failed" };
+      }
+      const hours = Number(row.stale_after_hours);
+      const limit = Number.isFinite(hours) && hours > 0 ? hours : 6;
+      const asOf = Date.parse(row.as_of || "");
+      if (!Number.isFinite(asOf)) return { stale: true, reason: "Plaid as_of missing" };
+      const ageH = (Date.now() - asOf) / 3600000;
+      if (ageH > limit) {
+        return { stale: true, reason: "balance is " + ageH.toFixed(1) + "h old" };
+      }
+      return { stale: false, reason: "" };
+    }
+
+    function renderXMoneyRow(snap) {
+      const grid = document.getElementById("x-money-kpi-grid");
+      const note = document.getElementById("x-money-row-note");
+      const wrap = document.getElementById("x-money-kpi-row");
+      if (!grid || !note || !wrap) return;
+      const row = (snap && snap.plaid_x_money) || null;
+      let accounts = row && Array.isArray(row.accounts) ? row.accounts : [];
+      let stale = xMoneyStale(row);
+      if (accounts.length !== X_MONEY_GLANCE_LABELS.length) {
+        accounts = X_MONEY_GLANCE_LABELS.map((label) => ({ label: label, current: null }));
+        stale = {
+          stale: true,
+          reason: (row && row.stale_reason) || "account set is not the four pinned X Money accounts",
+        };
+      }
+      const bits = [];
+      if (stale.stale) bits.push("Plaid stale — " + stale.reason);
+      if (row && row.warning) bits.push(String(row.warning));
+      if (row && row.follow_up) bits.push(String(row.follow_up));
+      note.textContent = bits.join(" ");
+      note.className =
+        "x-money-row-note" + (stale.stale ? " stale" : row && row.warning ? " warn" : "");
+      wrap.classList.toggle("is-stale", stale.stale);
+      grid.innerHTML = accounts
+        .map((acct) => {
+          const label = String(acct.label || "");
+          const value = stale.stale ? "—" : money(acct.current);
+          const sub = stale.stale ? "stale" : "Plaid";
+          const tone = stale.stale ? "yellow" : "muted";
+          const why = stale.stale
+            ? label + " is not live. " + stale.reason
+            : label + " Plaid current " + value;
+          return (
+            `<div class="kpi tone-${tone}" data-target="cash-credit" tabindex="0" ` +
+            `aria-label="${escapeHtml(label + ": " + why)}">` +
+            `<div class="kpi-tip" role="tooltip">${escapeHtml(why)}</div>` +
+            `<div class="k">${escapeHtml(label)}</div>` +
+            `<div class="v">${value}</div>` +
+            `<div class="s">${escapeHtml(sub)}</div></div>`
+          );
+        })
+        .join("");
     }
 
     function render(data) {
@@ -3674,7 +4446,10 @@
       let fmHealth = "yellow";
       let fmHealthLabel = "No agentic analysis";
       if (fmaEarly.ok) {
-        if (inBandB && inBandS) {
+        if (bookPriceMissing(fmaEarly) && wDepEarly.btc_digital_credit == null) {
+          fmHealth = "yellow";
+          fmHealthLabel = "price missing";
+        } else if (inBandB && inBandS) {
           fmHealth = "green";
           fmHealthLabel = "In band · ~60/40";
         } else if (wDepEarly.btc_digital_credit == null && (fmaEarly.cash_usd || 0) > 0) {
@@ -3703,7 +4478,13 @@
           `<div class="val">${escapeHtml(fmHealthLabel)}</div>` +
           `<div class="hint" style="margin:0.25rem 0 0;font-size:0.72rem">NAV ${money(
             fmaEarly.nav_usd
-          )}</div></div>`,
+          )}</div>` +
+          (fmaEarly.price_stale
+            ? `<div class="hint" style="margin:0.15rem 0 0;font-size:0.72rem">stale as of ${escapeHtml(
+                String(fmaEarly.price_as_of || "")
+              )}</div>`
+            : "") +
+          `</div>`,
       ].join("");
 
       // Feeds: compact dots (expand bad labels)
@@ -3714,7 +4495,6 @@
         ["Card", src.one_card || (snap.one_card || {}).source, (snap.one_card || {}).as_of, 6],
         ["RH✓", src.rh_checking || (snap.rh_checking || {}).source, (snap.rh_checking || {}).as_of, 6],
         ["X$", src.x_money || (snap.x_money || {}).source, (snap.x_money || {}).as_of, 6],
-        ["SOL", src.solana || (snap.solana || {}).source, (snap.solana || {}).as_of, 6],
         ["Sheet", src.expenses || (snap.expenses || {}).source, (snap.expenses || {}).as_of, 12],
         ["RH", src.robinhood || (snap.robinhood || {}).source, (snap.robinhood || {}).as_of, 6],
         [
@@ -3767,11 +4547,12 @@
       renderGlanceHero(overall, sorted, stress, snap, inp, ev);
       renderActionsCarousel(sorted, stress);
 
-      // KPIs — 5 Glance slots; USDC is Liquid + Vault sub-chips. Tone = attention shading.
+      // KPIs — 4 chips in a 4-col grid; tone = attention shading
       const oc = snap.one_card || {};
       const rhc = snap.rh_checking || {};
       const xm = snap.x_money || {};
       const ex = snap.expenses || {};
+      applyExpensesStaleFlag(expensesFreshnessFromSnapshot(ex));
       const es = ex.summary || {};
       const pol = ev.policy || DEFAULT_POLICY;
       const br = data.braiins || {};
@@ -3780,16 +4561,11 @@
       const wDepK = fmaK.weights_of_deployed || {};
 
       const workingUsdc = f(inp.working_usdc != null ? inp.working_usdc : inp.liquid_usdc);
-      const liquidUsdc = f(inp.liquid_usdc);
-      const vaultKnown = !(inp.vault_known === false || inp.vault_usdc == null);
-      const vaultUsdc = vaultKnown ? f(inp.vault_usdc) : null;
       const cardOwed = f(inp.card_balance ?? oc.balance_owed);
       const cardDeposit = f(inp.card_security_deposit_usdc);
       const rhCheck = f(inp.rh_checking_cash ?? rhc.cash);
       const xMoney = f(inp.x_money_cash ?? xm.cash);
       const agentNav = f(fmaK.nav_usd);
-      const cbBtcUsd = inp.liquid_btc_usd;
-      const cbBtcQty = inp.liquid_btc;
       const billsMo = f(
         es.upcoming_expense_monthly ?? es.personal_monthly ?? inp.expenses_upcoming_monthly
       );
@@ -3831,35 +4607,23 @@
           `${label} ${money(n)} is at a healthy cushion (≥ ${money(mod)}).`
         );
       }
-      function liquidUsdcTone() {
-        if (!Number.isFinite(liquidUsdc))
-          return toneResult("muted", "Liquid USDC not loaded.");
-        if (liquidUsdc < 1)
-          return toneResult(
-            "muted",
-            `Idle spot USDC ${money(liquidUsdc)} — often $0 by design.`
-          );
-        return cashLowTone(liquidUsdc, 40, 120, 350, "Liquid USDC");
-      }
-      function vaultUsdcTone() {
-        if (!vaultKnown)
-          return toneResult(
-            "yellow",
-            "High Yield vault USDC unknown — enter in Settings."
-          );
+      function workingUsdcTone() {
         if (stress.coinbase_liquid === "red") {
           return toneResult(
             "red",
-            `Vault USDC ${money(vaultUsdc)} is below HY LTV Buffer floor.`
+            `HY LTV Buffer ${money(workingUsdc)} is below floor (not One Card float).`
           );
         }
         if (stress.coinbase_liquid === "yellow") {
           return toneResult(
             "yellow",
-            `Vault USDC ${money(vaultUsdc)} is tight vs HY LTV Buffer.`
+            `Working USDC ${money(workingUsdc)} is tight vs buffers` +
+              (inp.vault_known === false || inp.vault_usdc == null
+                ? "; High Yield vault still unknown."
+                : ".")
           );
         }
-        return cashLowTone(vaultUsdc, 40, 120, 350, "Vault USDC");
+        return cashLowTone(workingUsdc, 40, 120, 350, "Working USDC");
       }
       function cardOwedTone(owed, deposit) {
         if (!Number.isFinite(owed))
@@ -3906,6 +4670,12 @@
         }
         if (fmK.policy_summary && fmK.policy_summary.live === false) {
           return toneResult("yellow", "Fund manager paused (live:false).");
+        }
+        if (bookPriceMissing(fmaK) && wDepK.btc_digital_credit == null) {
+          return toneResult(
+            "yellow",
+            "Sleeve weights price missing. Not valued at cost."
+          );
         }
         if (agentNav <= 0) {
           return toneResult("orange", "Agentic NAV is empty — nothing deployed.");
@@ -3967,21 +4737,21 @@
         );
       }
       function ltvTone() {
+        if (inp.loan_closed)
+          return toneResult("green", "No active Morpho loan (principal 0).");
         if (ltvVal == null || !Number.isFinite(ltvVal))
           return toneResult(
             "yellow",
-            "Morpho LTV unknown — Coinbase Borrow wallet poll missed."
+            "Morpho LTV unknown — set principal/collateral/LTV in Settings."
           );
         const lv = pct(ltvVal);
         const manSnap = (data.snapshot || {}).coinbase_manual || {};
         const apr =
-          manSnap.variable_apr != null
-            ? f(manSnap.variable_apr)
-            : manSnap.morpho_borrow_apr != null
-              ? f(manSnap.morpho_borrow_apr)
-              : inp.variable_apr != null
-                ? f(inp.variable_apr)
-                : null;
+          inp.variable_apr != null
+            ? f(inp.variable_apr)
+            : manSnap.variable_apr != null
+              ? f(manSnap.variable_apr)
+              : null;
         const liq =
           inp.liquidation_price_btc_usd != null
             ? f(inp.liquidation_price_btc_usd)
@@ -4020,78 +4790,22 @@
         );
       }
       function ltvChipSub() {
+        if (inp.loan_closed) return "paid off";
         if (ltvVal == null || !Number.isFinite(ltvVal)) return "unknown";
         if (ltvVal >= ltvMax) return "at max";
         if (ltvVal >= ltvAlert) return "above alert";
         return "under alert";
       }
-      function morphoLiqUsd() {
-        const pos = (data.snapshot || {}).morpho_position || {};
-        const manSnap = (data.snapshot || {}).coinbase_manual || {};
-        const raw =
-          inp.liquidation_price_btc_usd != null
-            ? inp.liquidation_price_btc_usd
-            : pos.liquidation_price_btc_usd != null
-              ? pos.liquidation_price_btc_usd
-              : manSnap.liquidation_price_btc_usd;
-        if (raw == null || raw === "") return null;
-        const liq = f(raw);
-        return Number.isFinite(liq) && liq > 0 ? liq : null;
-      }
-      function ltvLiqBarometerHtml(spot, liq) {
-        // Honest-empty: skip the bar when liq is null/missing/$0. Never fake a needle.
-        // Do not invent from LTV × collateral or LLTV × spot.
-        const s = spot == null || spot === "" ? NaN : Number(spot);
-        const l = liq == null || liq === "" ? NaN : Number(liq);
-        if (!Number.isFinite(l) || !(l > 0)) return "";
-        if (!Number.isFinite(s) || !(s > 0)) return "";
-        const lo = Math.min(s, l);
-        const hi = Math.max(s, l);
-        const pad = Math.max((hi - lo) * 0.08, hi * 0.01);
-        const minP = lo - pad;
-        const maxP = hi + pad;
-        const span = maxP - minP;
-        if (!(span > 0)) return "";
-        const pctAt = (v) => ((v - minP) / span) * 100;
-        const left = pctAt(lo);
-        const width = pctAt(hi) - left;
-        const liqPct = pctAt(l);
-        const spotPct = pctAt(s);
-        const cushion = s > l ? ((s - l) / s) * 100 : null;
-        const cushionLab =
-          cushion != null
-            ? cushion.toFixed(0) + "% below spot"
-            : "spot at/under liq";
-        const aria =
-          "BTC spot " +
-          money(s) +
-          " vs Morpho liq " +
-          money(l) +
-          " (" +
-          cushionLab +
-          ")";
-        return (
-          `<div class="ltv-liq-baro" role="img" aria-label="${escapeHtml(aria)}">` +
-          `<div class="ltv-liq-baro-lab">` +
-          `<span class="liq">liq ${money(l)}</span>` +
-          `<span class="cushion">${escapeHtml(cushionLab)}</span>` +
-          `<span class="spot">spot ${money(s)}</span>` +
-          `</div>` +
-          `<div class="ltv-liq-baro-track">` +
-          `<i class="ltv-liq-baro-span" style="left:${left.toFixed(2)}%;width:${Math.max(width, 1).toFixed(2)}%"></i>` +
-          `<b class="ltv-liq-baro-mark liq" style="left:${liqPct.toFixed(2)}%"></b>` +
-          `<b class="ltv-liq-baro-mark spot" style="left:${spotPct.toFixed(2)}%"></b>` +
-          `</div></div>`
-        );
-      }
       function asicHashTone() {
-        if (!br.ok)
+        if (!br.ok) {
+          const feedErr = br.error || br.payouts_error;
           return toneResult(
             "orange",
-            br.error
-              ? `Braiins sync issue: ${String(br.error).slice(0, 80)}`
-              : "Braiins data missing — run braiins_sync."
+            feedErr
+              ? `Braiins sync issue: ${String(feedErr).slice(0, 80)}`
+              : "Braiins data missing."
           );
+        }
         const hr = f(br.hash_rate_24h);
         const off = f(br.off_workers);
         const hrLabel = formatHashrate(br.hash_rate_24h, br.hash_rate_unit);
@@ -4133,46 +4847,38 @@
           `Next payout ~${days.toFixed(0)}d away (${prog}) — still filling threshold.`
         );
       }
-      function cbBtcTone() {
-        const usd =
-          cbBtcUsd == null || cbBtcUsd === "" ? NaN : Number(cbBtcUsd);
-        const qty =
-          cbBtcQty == null || cbBtcQty === "" ? NaN : Number(cbBtcQty);
-        if (!Number.isFinite(usd) && !Number.isFinite(qty))
-          return toneResult("muted", "Coinbase BTC not loaded.");
-        if (!Number.isFinite(usd))
-          return toneResult(
-            "yellow",
-            `Coinbase BTC ${btcAmt(qty, 6)} — USD price missing.`
-          );
-        if (!(usd > 0) && !(qty > 0))
-          return toneResult("muted", "No Coinbase BTC balance.");
-        return toneResult(
-          "green",
-          `Coinbase BTC ${money(usd)}` +
-            (Number.isFinite(qty) ? ` (${btcAmt(qty, 6)}).` : ".")
-        );
-      }
 
-      const tLiquid = liquidUsdcTone();
-      const tVault = vaultUsdcTone();
-      const tCard =
+      const tWorking = workingUsdcTone();
+      let tCard =
         stress.coinbase_card === "red"
           ? toneResult(
               "red",
               `One Card ${money(cardOwed)} owed is flagged critical by stress rules.`
             )
           : cardOwedTone(cardOwed, cardDeposit);
+      if (inp.card_stale) {
+        const extra = inp.card_stale_reason
+          ? " " + inp.card_stale_reason + "."
+          : " Card balance is stale.";
+        const tone =
+          tCard.tone === "green" || tCard.tone === "muted" ? "yellow" : tCard.tone;
+        tCard = toneResult(tone, ((tCard.why || "") + extra).trim());
+      } else if (inp.ynab_disagrees && inp.ynab_card_balance != null) {
+        tCard = toneResult(
+          tCard.tone,
+          ((tCard.why || "") +
+            ` YNAB reads ${money(inp.ynab_card_balance)} and is not the chip balance.`).trim()
+        );
+      }
       const tRhCheck = cashLowTone(rhCheck, 5, 25, 75, "RH Checking");
       const tXMoney = cashLowTone(xMoney, 40, 150, 400, "X Money");
       const tAgent = agenticTone();
-      const tBtc = cbBtcTone();
       const tBills = billsPressureTone();
       const tLtv = ltvTone();
       const tAsic = asicHashTone();
       const tPay = nextPayTone();
 
-      // Glance: 5 slots (SNR). USDC slot is Liquid + Vault sub-chips.
+      // Glance: USDC, Card, LTV, NAV, plus trailing-30d daily flow (#908).
       const cardUtilPct =
         cardDeposit > 0 && Number.isFinite(cardOwed)
           ? Math.round((cardOwed / cardDeposit) * 100) + "%"
@@ -4226,73 +4932,45 @@
           `<circle cx="${xy[xy.length - 1][0].toFixed(1)}" cy="${xy[xy.length - 1][1].toFixed(1)}" r="3" fill="${color}"/></svg>`
         );
       }
-      function kpiHtml(k) {
-        const tone = k.tone || "muted";
-        const word = toneWord[tone] || tone;
-        const why = (k.why || "").trim() || `${k.k}: ${word}`;
-        const extra = k.extra || "";
-        return (
-          `<div class="kpi tone-${tone}" data-target="${k.target}" tabindex="0" ` +
-          `aria-label="${escapeHtml(k.k + ": " + why)}">` +
-          `<div class="kpi-tip" role="tooltip">` +
-          `<span class="tip-tone">${escapeHtml(word)}</span>` +
-          `${escapeHtml(why)}</div>` +
-          `<div class="k">${k.k}</div>` +
-          `<div class="v">${k.v}</div>` +
-          `<div class="s">${k.s}</div>` +
-          extra +
-          `</div>`
-        );
-      }
       const kpis = [
         {
-          pair: true,
-          items: [
-            {
-              k: "Liquid USDC",
-              v: money(liquidUsdc),
-              s: "spot",
-              target: "cash-credit",
-              tone: tLiquid.tone,
-              why: tLiquid.why,
-              sparkId: "liquid-usdc", sparkValue: Number(liquidUsdc),
-            },
-            {
-              k: "Vault USDC",
-              v: vaultKnown ? money(vaultUsdc) : "—",
-              s: vaultKnown ? "HY" : "unknown",
-              target: "cash-credit",
-              tone: tVault.tone,
-              why: tVault.why,
-              sparkId: "vault-usdc", sparkValue: vaultKnown ? Number(vaultUsdc) : NaN,
-            },
-          ],
+          k: "USDC",
+          v: money(workingUsdc),
+          s:
+            inp.vault_known === false || inp.vault_usdc == null
+              ? "spot+vault?"
+              : "w/ vault",
+          target: "cash-credit",
+          tone: tWorking.tone,
+          why: tWorking.why,
+          sparkId: "working-usdc", sparkValue: Number(workingUsdc),
         },
         {
-          k: "CB ONE CARD",
+          k: "Card",
           v: cardUtilPct,
-          s: oneCardChipSub(cardOwed, oc),
+          s: oneCardChipSub(cardOwed, oc, inp),
           target: "cash-credit",
           tone: tCard.tone,
           why: tCard.why,
           sparkId: "card-util", sparkValue: cardDeposit > 0 ? (cardOwed / cardDeposit) * 100 : NaN,
         },
         {
-          k: "Morpho LTV",
-          v: pct(ltvVal),
+          k: "LTV",
+          v: inp.loan_closed ? "none" : pct(ltvVal),
           s: ltvChipSub(),
           target: "panel-settings",
           tone: tLtv.tone,
           why: tLtv.why,
           sparkId: "ltv", sparkValue: ltvVal == null ? NaN : Number(ltvVal),
-          extra: ltvLiqBarometerHtml(f(inp.btc_usd_price), morphoLiqUsd()),
         },
         {
-          k: "Agentic NAV",
+          k: "NAV",
           v: money(agentNav),
           s:
             wDepK.btc_digital_credit == null
-              ? "agentic"
+              ? bookPriceMissing(fmaK)
+                ? "price missing"
+                : "agentic"
               : Math.round((wDepK.stocks_growth || 0) * 100) +
                 "/" +
                 Math.round(wDepK.btc_digital_credit * 100),
@@ -4302,24 +4980,52 @@
           sparkId: "nav", sparkValue: Number(agentNav),
         },
         {
-          k: "BTC",
-          v: money(cbBtcUsd),
-          s: "Coinbase",
-          target: "cash-credit",
-          tone: tBtc.tone,
-          why: tBtc.why,
-          sparkId: "btc-usd", sparkValue: cbBtcUsd == null || cbBtcUsd === "" ? NaN : Number(cbBtcUsd),
+          k: "Daily flow",
+          v: dailyFlowValue(),
+          s: "30d avg",
+          target: "",
+          href: "cash-streams.html",
+          tone: dailyFlowTone(),
+          why: dailyFlowWhy(),
+          wrap: true,
+          flow: true,
+          sparkId: "daily-flow-net",
+          sparkValue:
+            dailyFlow && dailyFlow.ok && dailyFlow.days
+              ? (dailyFlow.inflow - dailyFlow.outflow) / dailyFlow.days
+              : NaN,
         },
       ];
       document.getElementById("kpi-grid").innerHTML = kpis
-        .map((k) =>
-          k.pair
-            ? `<div class="kpi-pair">${k.items.map(kpiHtml).join("")}</div>`
-            : kpiHtml(k)
-        )
+        .map((k) => {
+          const tone = k.tone || "muted";
+          const word = toneWord[tone] || tone;
+          const why = (k.why || "").trim() || `${k.k}: ${word}`;
+          const hrefAttr = k.href ? ` data-href="${escapeHtml(k.href)}"` : "";
+          const flowAttr = k.flow ? ` data-flow="daily"` : "";
+          const vClass = k.wrap ? "v v-wrap" : "v";
+          return (
+            `<div class="kpi tone-${tone}" data-target="${k.target || ""}"${hrefAttr}${flowAttr} tabindex="0" ` +
+            `aria-label="${escapeHtml(k.k + ": " + why)}">` +
+            `<div class="kpi-tip" role="tooltip">` +
+            `<span class="tip-tone">${escapeHtml(word)}</span>` +
+            `${escapeHtml(why)}</div>` +
+            `<div class="k">${escapeHtml(k.k)}</div>` +
+            `<div class="${vClass}">${k.v}</div>` +
+            `<div class="s">${escapeHtml(k.s)}</div>` +
+            sparkHtml(k) +
+            `</div>`
+          );
+        })
         .join("");
+      renderXMoneyRow(snap);
       document.querySelectorAll(".kpi").forEach((el) => {
         el.addEventListener("click", () => {
+          const href = el.getAttribute("data-href");
+          if (href) {
+            window.location.href = href;
+            return;
+          }
           const id = el.getAttribute("data-target");
           const node = document.getElementById(id);
           if (!node) return;
@@ -4372,136 +5078,244 @@
         ),
       ].join("");
 
-      // Cash fold — two sleeve bars above, then vault + idle caption → X Money → compact LTV.
-      // Recede the even-split metric dump (Solana/JR, bank blend, duplicates, BTC, APR/liq).
-      // Glance Liquid/Vault chips stay on Glance; do not re-hero them here.
-      const man = snap.coinbase_manual || {};
-      const idleByDesign = Number.isFinite(liquidUsdc) && liquidUsdc < 1;
-      const tIdleFold = idleByDesign
-        ? toneResult(
-            "muted",
-            `Idle spot USDC ${money(liquidUsdc)} — often $0 by design.`
-          )
-        : toneResult(
-            "yellow",
-            `Idle spot USDC ${money(liquidUsdc)} is not parked in HY (vault-prefer-idle).`
+      // Allocation pies (Cash & credit + Fund manager). Hand-rolled SVG, no deps.
+      const PIE_COLORS = [
+        "#7eb8e8", "#f5c542", "#7ee2a8", "#e88bb1", "#b39ddb",
+        "#ffb74d", "#80deea", "#a5d6a7", "#ef9a9a", "#90caf9",
+      ];
+      const STOCKS_RAMP = ["#7eb8e8", "#5a9bd5", "#3d7ab8", "#2c5f94", "#1e4468", "#16324e"];
+      const BTC_RAMP = ["#f5c542", "#e0a92e", "#c78f1f", "#a67417", "#856012", "#634a0e"];
+      const CASH_RAMP = ["#7ee2a8", "#5ecf90", "#3db87a", "#2a9a62", "#1e7a4e", "#165c3b", "#80deea", "#a5d6a7"];
+      const DEPOSIT_RAMP = ["#f5c542", "#e0a92e", "#b39ddb", "#7eb8e8", "#ffb74d", "#80deea", "#e88bb1", "#90caf9"];
+      const pieSVG = (slices) => {
+        const total = slices.reduce((a, s) => a + s.value, 0);
+        if (!total) return "";
+        const cx = 60, cy = 60, r = 54;
+        let ang = -Math.PI / 2;
+        return (
+          `<svg viewBox="0 0 120 120" class="pie" role="img" aria-label="allocation pie chart">` +
+          slices
+            .map((s) => {
+              const frac = s.value / total;
+              const a0 = ang, a1 = ang + frac * Math.PI * 2;
+              ang = a1;
+              const x0 = (cx + r * Math.cos(a0)).toFixed(1), y0 = (cy + r * Math.sin(a0)).toFixed(1);
+              const x1 = (cx + r * Math.cos(a1)).toFixed(1), y1 = (cy + r * Math.sin(a1)).toFixed(1);
+              return (
+                `<path d="M${cx},${cy} L${x0},${y0} A${r},${r} 0 ${frac > 0.5 ? 1 : 0},1 ${x1},${y1} Z" fill="${s.color}">` +
+                `<title>${escapeHtml(s.label)} — ${money(s.value)} (${(frac * 100).toFixed(1)}%)</title></path>`
+              );
+            })
+            .join("") +
+          `</svg>`
+        );
+      };
+      const pieCard = (title, positions, ramp, opts) => {
+        const showBreakdown = !!(opts && opts.breakdown);
+        const colors = ramp || PIE_COLORS;
+        const valued = positions
+          .filter((p) => p.market_value != null && Number(p.market_value) > 0)
+          .map((p) => ({
+            label: p.symbol || "—",
+            value: Number(p.market_value),
+          }))
+          .sort((a, b) => b.value - a.value)
+          .map((p, i) => ({ ...p, color: colors[i % colors.length] }));
+        if (!valued.length) {
+          const missing = (positions || []).some(
+            (p) => p && p.market_value == null && Number(p.quantity) > 0
           );
-      function rhFundedBillsDueSoon(tabs) {
-        const t = tabs && typeof tabs === "object" ? tabs : {};
-        return Object.keys(t).some((name) => {
-          const block = t[name] || {};
-          const rows = []
-            .concat(block.items || [])
-            .concat(block.upcoming_by_date || []);
-          return rows.some((r) => {
-            if (!r || srcTagClass(r.from) !== "rh") return false;
-            const u = dueUrgency(r.date);
-            return u.days != null && u.days <= 7;
+          const hint = missing ? "price missing" : "No valued positions";
+          return `<div class="pie-card"><div class="pie-title">${escapeHtml(title)}</div><p class="hint">${hint}</p></div>`;
+        }
+        const MAX_SLICES = 8;
+        let slices = valued;
+        if (valued.length > MAX_SLICES) {
+          const head = valued.slice(0, MAX_SLICES - 1);
+          const rest = valued.slice(MAX_SLICES - 1);
+          head.push({
+            label: "Other",
+            value: rest.reduce((a, s) => a + s.value, 0),
+            color: "#4a5568",
           });
-        });
-      }
-      const showRhCheck = rhCheck > 0 || rhFundedBillsDueSoon(ex.tabs);
-      const foldEl = document.getElementById("cash-fold");
-      if (foldEl) {
-        const vaultChip = kpiHtml({
-          k: "Vault USDC",
-          v: vaultKnown ? money(vaultUsdc) : "enter in Settings",
-          s: vaultKnown ? "HY home" : "unknown",
-          tone: tVault.tone,
-          why: tVault.why,
-        });
-        const idleChip = kpiHtml({
-          k: "Idle spot USDC",
-          v: money(liquidUsdc),
-          s: idleByDesign ? "often $0 by design" : "not in HY",
-          tone: tIdleFold.tone,
-          why: tIdleFold.why,
-        });
-        const xChip = kpiHtml({
-          k: "X Money",
-          v: money(xMoney),
-          s: "ops float",
-          tone: tXMoney.tone,
-          why: tXMoney.why,
-        });
-        const ltvChip = kpiHtml({
-          k: "Morpho LTV",
-          v: pct(ltvVal),
-          s: ltvChipSub(),
-          tone: tLtv.tone,
-          why: tLtv.why,
-        });
-        const rhHtml = showRhCheck
-          ? `<div class="cash-fold-row solo">${kpiHtml({
-              k: "RH Checking",
-              v: money(rhCheck),
-              s: "bill-pay",
-              tone: tRhCheck.tone,
-              why: tRhCheck.why,
-            })}</div>`
+          slices = head;
+        }
+        const total = valued.reduce((a, s) => a + s.value, 0);
+        const legend = slices
+          .map(
+            (s) =>
+              `<li><span class="dot" style="background:${s.color}"></span>` +
+              `<span>${escapeHtml(s.label)}</span><span class="pct">${((s.value / total) * 100).toFixed(1)}%</span></li>`
+          )
+          .join("");
+        const breakdown = showBreakdown
+          ? `<table class="pos-table pie-breakdown"><thead><tr><th>Account</th><th>$</th><th>%</th></tr></thead><tbody>` +
+            valued
+              .map(
+                (s) =>
+                  `<tr><td>${escapeHtml(s.label)}</td>` +
+                  `<td>${money(s.value)}</td>` +
+                  `<td>${((s.value / total) * 100).toFixed(1)}%</td></tr>`
+              )
+              .join("") +
+            `<tr><td><strong>Total</strong></td><td><strong>${money(total)}</strong></td><td></td></tr>` +
+            `</tbody></table>`
           : "";
-        foldEl.innerHTML =
-          `<div class="cash-fold-working">` +
-          `<div class="sum-cap">Working USDC<span class="n">${money(
-            workingUsdc
-          )}</span></div>` +
-          `<div class="kpi-pair">${vaultChip}${idleChip}</div>` +
-          `</div>` +
-          `<div class="cash-fold-row">${xChip}${ltvChip}</div>` +
-          rhHtml;
+        return (
+          `<div class="pie-card"><div class="pie-title">${escapeHtml(title)}</div>` +
+          `<div class="pie-wrap">${pieSVG(slices)}<ul class="pie-legend">${legend}</ul></div>` +
+          breakdown +
+          `</div>`
+        );
+      };
+
+      // MECE capital pools for Cash & credit pies (#756).
+      // Counted once: RH Checking, X Money main (if >0), X Money spaces,
+      // idle spot USDC, Liquid BTC USD,
+      // HY LTV Buffer (vault), USDC security deposit.
+      // Excluded (derived / overlap / not assets): working_usdc, bank_cash,
+      // bill_pay_cash, liquid_btc qty, card_available_credit,
+      // card_balance, x_money_cash aggregate when spaces are sliced,
+      // negative X Money main (liability).
+      const cashAllocationPools = () => {
+        const pool = (symbol, value) => ({
+          symbol,
+          market_value: f(value, NaN),
+        });
+        const pos = (items) =>
+          items.filter((p) => Number.isFinite(p.market_value) && p.market_value > 0);
+        const shortXm = (name) =>
+          String(name || "")
+            .replace(/\s+[–-]\s+\d{4}\s*$/, "")
+            .trim() || String(name || "space");
+        const xmSpaces = Array.isArray(xm.spaces) ? xm.spaces : [];
+        let xmPools;
+        if (xmSpaces.length) {
+          const mainVal = f(xm.main_cash);
+          xmPools = [
+            ...(mainVal > 0
+              ? [pool("X Money · " + shortXm(xm.account_name || "Main"), mainVal)]
+              : []),
+            ...xmSpaces.map((sp) =>
+              pool("X Money · " + shortXm(sp.account_name), sp.cash)
+            ),
+          ];
+        } else {
+          xmPools = [pool("X Money", inp.x_money_cash ?? xm.cash)];
+        }
+        const cashPools = pos([
+          pool("RH Checking", inp.rh_checking_cash ?? rhc.cash),
+          pool("Idle spot USDC", inp.liquid_usdc),
+          ...xmPools,
+        ]);
+        const cryptoPools = pos([
+          pool("Liquid BTC", inp.liquid_btc_usd),
+          pool("HY LTV Buffer", inp.vault_usdc),
+          pool("USDC security deposit", inp.card_security_deposit_usdc),
+        ]);
+        return { cashPools, cryptoPools, allPools: cashPools.concat(cryptoPools) };
+      };
+
+      const ccPiesEl = document.getElementById("cc-pies");
+      const ccHintEl = document.getElementById("cc-pies-hint");
+      if (ccPiesEl) {
+        const { cashPools, cryptoPools, allPools } = cashAllocationPools();
+        ccPiesEl.innerHTML =
+          pieCard("Capital allocation", allPools, null, { breakdown: true }) +
+          pieCard("Cash accounts", cashPools, CASH_RAMP, { breakdown: true }) +
+          pieCard("Crypto & deposits", cryptoPools, DEPOSIT_RAMP, { breakdown: true });
+        if (ccHintEl) {
+          const tot = allPools.reduce((a, p) => a + p.market_value, 0);
+          ccHintEl.textContent =
+            "Assets only · " +
+            money(tot) +
+            " across " +
+            allPools.length +
+            " pools · each dollar once · One Card owed and X Money overdraft excluded";
+        }
       }
 
-      const solSnap = snap.solana || {};
-      const solHold = solSnap.holdings || [];
-      const solEl = document.getElementById("solana-metrics");
-      if (solEl) {
-        const w = inp.solana_wallet || solSnap.wallet || "";
-        solEl.innerHTML = [
-          metric("Book USD", money(inp.solana_book_usd ?? solSnap.book_usd) + " · not HY"),
-          metric(
-            "SOL",
-            (inp.solana_sol != null ? Number(inp.solana_sol).toFixed(6) : "—") +
-              " · " +
-              money(solSnap.sol_usd)
-          ),
-          metric("On-chain USDC", money(inp.solana_usdc ?? solSnap.usdc)),
-          metric(
-            "JR-strcUSX",
-            (inp.solana_jr_strcusx != null
-              ? Number(inp.solana_jr_strcusx).toFixed(4)
-              : "—") +
-              " · " +
-              money(inp.solana_jr_strcusx_usd ?? solSnap.jr_strcusx_usd)
-          ),
-          metric("Wallet", w ? w.slice(0, 4) + "…" + w.slice(-4) : "—"),
-          metric("Feed", (solSnap.source || "—") + (solSnap.slot ? " · slot " + solSnap.slot : "")),
-        ].join("");
-      }
-      const solHoldEl = document.getElementById("solana-holdings");
-      if (solHoldEl) {
-        const expl = solSnap.explorer
-          ? `<p class="hint"><a href="${escapeHtml(solSnap.explorer)}" target="_blank" rel="noopener">Solscan →</a>` +
-            (solSnap.ignored_token_accounts
-              ? ` · ${solSnap.ignored_token_accounts} non-book token accounts ignored`
-              : "") +
-            `</p>`
-          : "";
-        solHoldEl.innerHTML =
-          expl +
-          (solHold.length
-            ? solHold
-                .map((h) =>
-                  metric(
-                    h.symbol || "?",
-                    (h.amount != null ? Number(h.amount).toFixed(4) : "—") +
-                      " · " +
-                      money(h.usd) +
-                      (h.role ? " · " + h.role : "")
-                  )
-                )
-                .join("")
-            : `<p class="hint">No whitelist holdings yet — Refresh FCC</p>`);
-      }
+      // Cash & credit unique stats (#824). Redundant rows dropped — pies,
+      // sleeve bars, Glance chips, and Settings morpho-live
+      // already show those figures. Remaining rows live in #cash-credit-more
+      // (collapsed by default). man is reused below for Settings prefills.
+      const man = snap.coinbase_manual || {};
+      const cashCreditRows = [
+        metric(
+          "Liquid BTC",
+          inp.liquid_btc != null ? Number(inp.liquid_btc).toFixed(6) : "—"
+        ),
+        ...(() => {
+          const xmSpaces = Array.isArray(xm.spaces) ? xm.spaces : [];
+          const apyBit =
+            (inp.x_money_apy_est ?? xm.apy_est) != null
+              ? ` · ~${(Number(inp.x_money_apy_est ?? xm.apy_est) * 100).toFixed(0)}% APY`
+              : "";
+          const accountLast4 = (name) => {
+            const m = String(name || "").match(/(\d{4})\s*$/);
+            return m ? m[1] : "";
+          };
+          const shortXm = (name) =>
+            String(name || "")
+              .replace(/\s+[–-]\s+\d{4}\s*$/, "")
+              .trim() || String(name || "space");
+          if (!xmSpaces.length) {
+            return [
+              metric(
+                "X Money",
+                money(inp.x_money_cash ?? xm.cash) +
+                  (inp.x_money_account || xm.account_name
+                    ? ` · ${(inp.x_money_account || xm.account_name || "")
+                        .toString()
+                        .slice(0, 20)}`
+                    : "") +
+                  apyBit
+              ),
+            ];
+          }
+          const rows = [
+            metric(
+              "X Money",
+              money(inp.x_money_cash ?? xm.cash) +
+                ` · ${xmSpaces.length + 1} sleeves` +
+                apyBit
+            ),
+          ];
+          // Pies already slice positive sleeves; keep overdraft/zero here.
+          if (!(f(xm.main_cash) > 0)) {
+            rows.push(
+              metric(
+                "X Money · " + shortXm(xm.account_name || "Main"),
+                money(xm.main_cash ?? xm.cash) +
+                  (accountLast4(xm.account_name)
+                    ? ` · ${accountLast4(xm.account_name)}`
+                    : "")
+              )
+            );
+          }
+          for (const sp of xmSpaces) {
+            if (f(sp.cash) > 0) continue;
+            rows.push(
+              metric(
+                "X Money · " + shortXm(sp.account_name),
+                money(sp.cash) + (sp.last4 ? ` · ${sp.last4}` : "")
+              )
+            );
+          }
+          return rows;
+        })(),
+        metric("Card source", inp.card_source || oc.source || "—"),
+        metric("Bill-pay cash", money(inp.bill_pay_cash)),
+        metric("Checking 30d out", money(rhc.spend_30d)),
+        metric("X Money 30d out", money(xm.spend_30d ?? inp.x_money_spend_30d)),
+      ];
+      const cashMid = Math.ceil(cashCreditRows.length / 2);
+      document.getElementById("cb-metrics").innerHTML = cashCreditRows
+        .slice(0, cashMid)
+        .join("");
+      document.getElementById("cash-credit-side").innerHTML = cashCreditRows
+        .slice(cashMid)
+        .join("");
 
       // Bills side panel (pay-from + KPIs). List filled by coach when available.
       // Pay-urgency list: Essential + Fleet ops + Collateral (awareness). Burn = funded unique Fleet only.
@@ -4553,7 +5367,6 @@
               .map(billRowHtml)
               .join("") || `<p class="hint">No dated items</p>`;
         }
-        fillGlanceNextPay(billsSorted, billRowHtml);
       }
 
       document.getElementById("expense-kpis").innerHTML = [
@@ -4667,8 +5480,7 @@
       const fma = fm.analysis || {};
       const wDep = fma.weights_of_deployed || {};
       const wNav = fma.weights_of_nav || {};
-      const pctLabel = (x) =>
-        x == null || !Number.isFinite(Number(x)) ? "—" : (Number(x) * 100).toFixed(0) + "%";
+      const pctLabel = (x) => fmPct(x, fma);
       const liveOn = !(fm.policy_summary && fm.policy_summary.live === false);
       const liveDot = document.getElementById("fm-live-dot");
       if (liveDot) {
@@ -4689,7 +5501,7 @@
       const tgtMarkPct = Math.round(tgtSt * 100); // stocks share from left (60/40)
       document.getElementById("fm-alloc").innerHTML = fma.ok
         ? [
-            `<div class="alloc-row"><div class="top"><span class="name">Deployed mix · stocks / BTC+</span>` +
+            `<div class="alloc-row"><div class="top"><span class="name">Deployed mix · stocks / Sound Money &amp; Digital Credit</span>` +
               `<span class="pct ${mixOk ? "in" : "out"}">${pctLabel(stPct)} / ${pctLabel(btcPct)} ` +
               `<span class="hint">target 60/40</span></span></div>` +
               `<div class="alloc-bar dual">` +
@@ -4697,18 +5509,24 @@
                 ? `<i class="fill stocks" style="width:${stW}%" title="Stocks / growth ${pctLabel(stPct)}"></i>`
                 : "") +
               (btcW > 0
-                ? `<i class="fill btc" style="width:${btcW}%" title="BTC &amp; digital credit ${pctLabel(btcPct)}"></i>`
+                ? `<i class="fill btc" style="width:${btcW}%" title="Sound Money &amp; Digital Credit ${pctLabel(btcPct)}"></i>`
                 : "") +
               `<span class="target-mark" style="left:${tgtMarkPct}%" title="Target split ${tgtMarkPct}/${100 - tgtMarkPct}"></span>` +
               `</div>` +
               `<div class="alloc-legend">` +
               `<span><i class="sw stocks"></i>Stocks / growth ${pctLabel(stPct)} <span class="hint">tgt ${Math.round(tgtSt * 100)}%</span></span>` +
-              `<span><i class="sw btc"></i>BTC &amp; digital credit ${pctLabel(btcPct)} <span class="hint">tgt ${Math.round(tgtBtc * 100)}%</span></span>` +
-              `</div></div>`,
+              `<span><i class="sw btc"></i>Sound Money &amp; Digital Credit ${pctLabel(btcPct)} <span class="hint">tgt ${Math.round(tgtBtc * 100)}%</span></span>` +
+              `</div>${fmStaleNote(fma)}</div>`,
           ].join("")
         : `<p class="hint">No allocation yet</p>`;
 
       // Holdings from agentic positions (analysis or snapshot)
+      const rhAsOfEl = document.getElementById("fm-rh-asof");
+      if (rhAsOfEl) {
+        const rhAsOfIso = (rhSnap && rhSnap.as_of) || (fma && fma.as_of) || "";
+        const rhAsOfText = rhAsOfLabel(rhAsOfIso);
+        rhAsOfEl.textContent = rhAsOfText ? " · " + rhAsOfText : "";
+      }
       const apos =
         (fma.positions && fma.positions.length
           ? fma.positions
@@ -4718,8 +5536,14 @@
               sleeve: "—",
               market_value: null,
             }))) || [];
+      // Largest position first; unvalued positions sink to the bottom
+      apos.sort((a, b) => {
+        const av = a.market_value == null ? -1 : Number(a.market_value) || 0;
+        const bv = b.market_value == null ? -1 : Number(b.market_value) || 0;
+        return bv - av;
+      });
       document.getElementById("fm-holdings").innerHTML = apos.length
-        ? `<div class="table-scroll"><table class="pos-table"><thead><tr><th>Symbol</th><th>Sleeve</th><th>Qty</th><th>Est. $</th></tr></thead><tbody>` +
+        ? `<table class="pos-table"><thead><tr><th>Symbol</th><th>Sleeve</th><th>Qty</th><th>Est. $</th></tr></thead><tbody>` +
           apos
             .slice(0, 12)
             .map((p) => {
@@ -4732,7 +5556,7 @@
                     : "other";
               const slabel =
                 sl === "btc_digital_credit"
-                  ? "BTC+"
+                  ? "Sound Money & Digital Credit"
                   : sl === "stocks_growth"
                     ? "Stocks"
                     : sl;
@@ -4740,18 +5564,40 @@
                 `<tr><td><strong>${escapeHtml(p.symbol || "—")}</strong></td>` +
                 `<td><span class="sleeve-chip ${chip}">${escapeHtml(slabel)}</span></td>` +
                 `<td>${escapeHtml(String(p.quantity ?? "—"))}</td>` +
-                `<td>${p.market_value != null ? money(p.market_value) : "—"}</td></tr>`
+                `<td>${
+                  p.market_value != null
+                    ? money(p.market_value) +
+                      (p.price_stale ? ` <span class="hint">stale</span>` : "")
+                    : "price missing"
+                }</td></tr>`
               );
             })
             .join("") +
-          `</tbody></table></div>`
+          `</tbody></table>`
         : `<p class="hint">No agentic positions</p>`;
+
+      // Allocation pies: all holdings, stocks sleeve, BTC+ sleeve (shared pieSVG/pieCard)
+      const fmPiesEl = document.getElementById("fm-pies");
+      if (fmPiesEl) {
+        fmPiesEl.innerHTML =
+          pieCard("Agentic holdings allocation", apos) +
+          pieCard(
+            "Stocks sleeve",
+            apos.filter((p) => p.sleeve === "stocks_growth"),
+            STOCKS_RAMP
+          ) +
+          pieCard(
+            "Sound Money & Digital Credit sleeve",
+            apos.filter((p) => p.sleeve === "btc_digital_credit"),
+            BTC_RAMP
+          );
+      }
 
       const wl = fma.watchlist || {};
       const wlSyms = wl.symbols || (wl.entries || []).map((e) => e.symbol).filter(Boolean);
       document.getElementById("fund-manager-metrics").innerHTML = fma.ok
         ? [
-            metric("NAV / BP / cash", `${money(fma.nav_usd)} · ${money(fma.buying_power_usd)} · ${money(fma.cash_usd)}`),
+            metric("NAV", money(fma.nav_usd)),
             metric(
               "Of NAV",
               `Complex ${pctLabel(wNav.btc_digital_credit)} · Stocks ${pctLabel(
@@ -4786,46 +5632,85 @@
       // YNAB txs collapsed
       const octx = oc.transactions || [];
       document.getElementById("one-card-txs").innerHTML = octx.length
-        ? txTable(octx.slice(0, 8))
+        ? octx
+            .slice(0, 8)
+            .map(
+              (t) =>
+                `<div class="metric"><span class="label">${t.date || ""} · ${
+                  t.payee || "—"
+                }</span><span class="val">${money(t.amount_display ?? t.amount)}</span></div>`
+            )
+            .join("")
         : `<p class="hint">No card txs</p>`;
       const rhtx = rhc.transactions || [];
       document.getElementById("rh-checking-txs").innerHTML = rhtx.length
-        ? txTable(rhtx.slice(0, 8))
+        ? rhtx
+            .slice(0, 8)
+            .map(
+              (t) =>
+                `<div class="metric"><span class="label">${t.date || ""} · ${
+                  t.payee || "—"
+                }</span><span class="val">${money(t.amount_display ?? t.amount)}</span></div>`
+            )
+            .join("")
         : `<p class="hint">No checking txs</p>`;
       const xmtx = xm.transactions || [];
       document.getElementById("x-money-txs").innerHTML = xmtx.length
-        ? txTable(xmtx.slice(0, 8))
+        ? xmtx
+            .slice(0, 8)
+            .map(
+              (t) =>
+                `<div class="metric"><span class="label">${t.date || ""} · ${
+                  t.payee || "—"
+                }</span><span class="val">${money(t.amount_display ?? t.amount)}</span></div>`
+            )
+            .join("")
         : `<p class="hint">No X Money txs</p>`;
 
       const collEl = document.getElementById("expenses-top-collateral");
       if (collEl) {
-        const collRows = (
+        collEl.innerHTML = (
           collTab.top_targets ||
           collTab.top_monthly ||
           []
-        ).slice(0, 8);
-        collEl.innerHTML = collRows.length
-          ? namedAmtTable(collRows)
-          : `<p class="hint">No collateral investment items</p>`;
+        )
+          .slice(0, 8)
+          .map(
+            (r) =>
+              `<div class="metric"><span class="label">${escapeHtml(
+                r.item || "—"
+              )}</span><span class="val">${money(r.monthly)}</span></div>`
+          )
+          .join("") || `<p class="hint">No collateral investment items</p>`;
       }
-      const discRows = (
+      document.getElementById("expenses-top-disc").innerHTML = (
         discTab.top_targets ||
         discTab.top_monthly ||
         []
-      ).slice(0, 8);
-      document.getElementById("expenses-top-disc").innerHTML = discRows.length
-        ? namedAmtTable(discRows)
-        : `<p class="hint">No productive capital targets</p>`;
+      )
+        .slice(0, 8)
+        .map(
+          (r) =>
+            `<div class="metric"><span class="label">${r.item || "—"}</span><span class="val">${money(
+              r.monthly
+            )}</span></div>`
+        )
+        .join("") || `<p class="hint">No productive capital targets</p>`;
       const consEl = document.getElementById("expenses-top-consumer");
       if (consEl) {
-        const consRows = (
+        consEl.innerHTML = (
           consumerTab.top_targets ||
           consumerTab.top_monthly ||
           []
-        ).slice(0, 8);
-        consEl.innerHTML = consRows.length
-          ? namedAmtTable(consRows)
-          : `<p class="hint">No consumer wishlist items</p>`;
+        )
+          .slice(0, 8)
+          .map(
+            (r) =>
+              `<div class="metric"><span class="label">${r.item || "—"}</span><span class="val">${money(
+                r.monthly
+              )}</span></div>`
+          )
+          .join("") || `<p class="hint">No consumer wishlist items</p>`;
       }
 
       // Missing data panel only if needed
@@ -4870,14 +5755,40 @@
         )
         .join("");
 
-      // man set above with the Cash fold (Settings fields).
+      // man already set above for cash metrics
       const set = (id, v) => {
         const el = document.getElementById(id);
         if (el && v !== null && v !== undefined && v !== "") el.value = v;
       };
+      set("m-principal", man.loan_principal_usdc);
+      set("m-collateral", man.collateral_btc_usd);
+      set("m-ltv", man.ltv);
       set("m-vault", man.vault_usdc);
-      set("m-vault-apy", man.product_apy ?? man.vault_apy ?? man.morpho_hy_apy_est);
+      set("m-var-apr", man.variable_apr);
+      set("m-liq-price", man.liquidation_price_btc_usd);
       set("m-btc-cagr", man.bitcoin_cagr_est ?? man.btc_cagr_est ?? man.bitcoin_cagr_apy_est ?? man.btc_cagr_apy_est);
+      // Don't overwrite card with YNAB if empty override preferred - still prefill from manual only
+      set("m-card-bal", man.card_balance);
+      window.__cardBalancePrefill = {
+        value: man.card_balance == null ? "" : String(man.card_balance),
+        source: man.card_balance_source || inp.card_source || "",
+        as_of: man.card_balance_as_of || inp.card_as_of || "",
+      };
+      set(
+        "m-card-deposit",
+        man.one_card_security_deposit_usdc ??
+          (ev.policy && ev.policy.one_card_security_deposit_usdc) ??
+          inp.card_security_deposit_usdc
+      );
+      set("m-card-avail", man.card_available_credit);
+      const rhCfg = (snap.meta && snap.meta.rh_accounts) || {};
+      const rhMan = snap.robinhood || {};
+      set("m-usdg-earn", rhMan.usdg_earn_usdg ?? inp.rh_usdg_earn_usdg);
+      set("m-usdg-apy", rhMan.usdg_earn_apy_est ?? inp.rh_usdg_earn_apy_est ?? 0.07);
+      set("m-agentic-cagr", rhMan.agentic_fund_cagr_est ?? rhMan.agentic_cagr_est ?? rhMan.agentic_fund_cagr_apy_est ?? rhMan.agentic_cagr_apy_est);
+      set("m-rh-margin-apr", rhMan.rh_margin_apr ?? rhMan.margin_apr);
+      set("m-rh-margin-loan", rhMan.margin_loan_usd ?? inp.rh_margin_loan_usd);
+      set("m-rh-eq-coll", rhMan.equity_collateral_usd ?? inp.rh_equity_collateral_usd);
       const liveEl = document.getElementById("morpho-live");
       if (liveEl) {
         const pos = snap.morpho_position || {};
@@ -4893,7 +5804,7 @@
             : pos.variable_apr != null
               ? pos.variable_apr
               : null;
-        const src = pos.source || snap.meta?.morpho_position_source || "—";
+        const src = pos.source || (snap.meta && snap.meta.morpho_position_source) || "—";
         const wallet = pos.wallet || inp.morpho_wallet || "";
         const bits = [];
         if (p != null && p !== "") bits.push(`principal ${money(f(p))}`);
@@ -4906,23 +5817,6 @@
           ? `Live Morpho loan (${src}${wallet ? " · " + wallet.slice(0, 6) + "…" + wallet.slice(-4) : ""}): ${bits.join(" · ")}. Writes stay in the Coinbase app.`
           : `Morpho loan not on the wallet feed (${src}). Vault/card below stay Settings.`;
       }
-      // Don't overwrite card with YNAB if empty override preferred - still prefill from manual only
-      set("m-card-bal", man.card_balance);
-      set(
-        "m-card-deposit",
-        man.one_card_security_deposit_usdc ??
-          (ev.policy && ev.policy.one_card_security_deposit_usdc) ??
-          inp.card_security_deposit_usdc
-      );
-      set("m-card-avail", man.card_available_credit);
-      const rhCfg = (snap.meta && snap.meta.rh_accounts) || {};
-      const rhMan = snap.robinhood || {};
-      set("m-usdg-earn", rhMan.usdg_earn_usdg ?? inp.rh_usdg_earn_usdg);
-      set("m-usdg-apy", rhMan.usdg_earn_apy_est ?? rhMan.usdg_hy_apy_est);
-      set("m-agentic-cagr", rhMan.agentic_fund_cagr_est ?? rhMan.agentic_cagr_est ?? rhMan.agentic_fund_cagr_apy_est ?? rhMan.agentic_cagr_apy_est);
-      set("m-rh-margin-apr", rhMan.rh_margin_apr ?? rhMan.margin_apr);
-      set("m-rh-margin-loan", rhMan.margin_loan_usd ?? inp.rh_margin_loan_usd);
-      set("m-rh-eq-coll", rhMan.equity_collateral_usd ?? inp.rh_equity_collateral_usd);
 
       renderBraiins(data.braiins);
       window.__treasury = data;
@@ -5090,8 +5984,8 @@
           `<p class="hint" style="margin:0">${escapeHtml(
             br.error || "Braiins not synced"
           )}</p>` +
-          `<p class="hint">Token at <code>~/.config/braiins/token</code> then ` +
-          `<code>python3 treasury/braiins_sync.py</code></p>`;
+          `<p class="hint">Pi producer: <code>braiins-refresh.timer</code>, token at ` +
+          `<code>~/.config/braiins/token</code> (prism-agent)</p>`;
         if (metricsB) metricsB.innerHTML = "";
         if (workersEl) workersEl.innerHTML = "";
         return;
@@ -5292,10 +6186,13 @@
       const kpis = document.getElementById("btc-net-kpis");
       const hrEl = document.getElementById("btc-hr-chart");
       const diffEl = document.getElementById("btc-diff-chart");
+      const hpEl = document.getElementById("btc-hp-chart");
       const hrNow = document.getElementById("btc-hr-now");
       const diffNow = document.getElementById("btc-diff-now");
+      const hpNow = document.getElementById("btc-hp-now");
       const src = document.getElementById("btc-net-src");
       const dot = document.getElementById("btc-net-dot");
+      const signalEl = document.getElementById("btc-miner-signal");
       if (!hrEl || !diffEl) return;
       const br = btcNetData;
       if (!br.ok) {
@@ -5307,8 +6204,19 @@
         if (kpis) kpis.innerHTML = `<p class="hint" style="margin:0">${err}</p>`;
         hrEl.innerHTML = `<p class="hint">${err}</p>`;
         diffEl.innerHTML = "";
+        if (hpEl) hpEl.innerHTML = "";
         if (hrNow) hrNow.textContent = "";
         if (diffNow) diffNow.textContent = "";
+        if (hpNow) hpNow.textContent = "";
+        if (signalEl) {
+          signalEl.hidden = true;
+          signalEl.innerHTML = "";
+        }
+        const rvoErrEl = document.getElementById("btc-rent-vs-own");
+        if (rvoErrEl) {
+          rvoErrEl.hidden = true;
+          rvoErrEl.innerHTML = "";
+        }
         if (src)
           src.innerHTML =
             `Source: <a href="https://mempool.space" target="_blank" rel="noopener">mempool.space</a>` +
@@ -5326,15 +6234,39 @@
           ? "—"
           : (Number(chg) >= 0 ? "+" : "") + Number(chg).toFixed(1) + "%";
       const blocks = adj.remaining_blocks;
-      const secs = adj.remaining_time_s;
+      let secs = adj.remaining_time_s;
+      const remBlocks = Number(adj.remaining_blocks);
+      if (
+        secs != null &&
+        Number.isFinite(Number(secs)) &&
+        Number.isFinite(remBlocks) &&
+        remBlocks > 0 &&
+        Number(secs) / remBlocks > 10000
+      ) {
+        secs = Number(secs) / 1000; // mempool remainingTime is milliseconds
+      }
       const eta =
         secs != null && Number.isFinite(Number(secs))
           ? `~${(Number(secs) / 86400).toFixed(1)}d`
           : "—";
       if (kpis) {
+        const sig = br.miner_signal || {};
+        const hp7Val = sig.hp7 != null ? sig.hp7 : br.current_hp7;
+        const pLabel =
+          sig.history === "not enough history" || sig.percentile == null
+            ? "not enough history"
+            : formatPercentile(sig.percentile);
+        const minLabel =
+          sig.range_365_min == null ? "not enough history" : formatHashprice(sig.range_365_min) + "/PH/day";
+        const maxLabel =
+          sig.range_365_max == null ? "not enough history" : formatHashprice(sig.range_365_max) + "/PH/day";
         kpis.innerHTML = [
           metric("Network hashrate", formatNetworkHashrate(br.current_hashrate)),
           metric("Difficulty", formatDifficulty(br.current_difficulty)),
+          metric("Hashprice (HP7)", formatHashprice(hp7Val) + (hp7Val != null ? "/PH/day" : "")),
+          metric("HP7 percentile", pLabel),
+          metric("365-day HP7 min", minLabel),
+          metric("365-day HP7 max", maxLabel),
           metric("Next adjustment", chgLabel + " · " + eta),
           metric(
             "Blocks remaining",
@@ -5344,6 +6276,12 @@
       }
       if (hrNow) hrNow.textContent = formatNetworkHashrate(br.current_hashrate);
       if (diffNow) diffNow.textContent = formatDifficulty(br.current_difficulty);
+      if (hpNow) {
+        const sigNow = br.miner_signal || {};
+        const hp7Now = sigNow.hp7 != null ? sigNow.hp7 : br.current_hp7;
+        hpNow.textContent =
+          formatHashprice(hp7Now) + (hp7Now != null ? "/PH/day" : "");
+      }
       const hrPts = btcDownsample(btcFilterDays(br.hashrate || [], btcNetRangeDays), 120);
       const diffPts = btcDownsample(
         btcFilterDays(br.difficulty || [], btcNetRangeDays),
@@ -5360,16 +6298,58 @@
         fill: "rgba(242,169,0,0.16)",
         step: true,
       });
+      const hpPts = btcDownsample(btcFilterDays(br.hashprice || br.hp7 || [], btcNetRangeDays), 120);
+      if (hpEl) {
+        if (hpPts.length) {
+          hpEl.innerHTML = btcLineChartSvg(hpPts, {
+            label: "Bitcoin hashprice",
+            stroke: "#7dce8a",
+            fill: "rgba(125,206,138,0.18)",
+          });
+        } else {
+          hpEl.innerHTML = `<p class="hint">${escapeHtml(br.hashprice_error || "No hashprice series")}</p>`;
+        }
+      }
+      if (signalEl) renderMinerSignal(signalEl, br);
+      const rvoEl = document.getElementById("btc-rent-vs-own");
+      if (rvoEl) renderRentVsOwn(rvoEl, br);
       if (src) {
         const nHr = (br.hashrate || []).length;
         const nDiff = (br.difficulty || []).length;
+        const nHp = (br.hashprice || []).length;
         src.innerHTML =
           `Source: <a href="https://mempool.space/graphs/mining/hashrate-difficulty" target="_blank" rel="noopener">mempool.space</a>` +
-          ` · ${nHr} hashrate pts · ${nDiff} difficulty epochs` +
+          ` · hashprice derived from 144-block fees, USD price, and 3-day average hashrate` +
+          ` · ${nHr} hashrate pts · ${nDiff} difficulty epochs · ${nHp} hashprice pts` +
+          (br.hashprice_error
+            ? ` · hashprice ${escapeHtml(String(br.hashprice_error))}`
+            : "") +
           (br.refresh_error
             ? ` · stale (${escapeHtml(String(br.refresh_error))})`
             : "");
       }
+    }
+    function renderMinerSignal(el, br) {
+      const sig = br.miner_signal || {};
+      const level = sig.level;
+      const slug = level ? String(level).toLowerCase().replace(/\s+/g, "-") : "";
+      const badgeClass = slug ? "btc-signal-badge level-" + slug : "btc-signal-badge";
+      const badgeText = level || (sig.history === "not enough history" ? "not enough history" : "—");
+      const info = sig.efficiency_info || "";
+      el.hidden = false;
+      el.innerHTML =
+        `<div class="btc-signal-top">` +
+        `<span class="${badgeClass}">${escapeHtml(badgeText)}</span>` +
+        `</div>` +
+        (sig.reading
+          ? `<p class="btc-signal-reading">${escapeHtml(sig.reading)}</p>`
+          : "") +
+        (info
+          ? `<p class="btc-signal-info">${escapeHtml(info)}</p>`
+          : "") +
+        (sig.difficulty_note
+          ? `<p class="btc-signal-note">${escapeHtml(sig.difficulty_note)}</p>`
+          : "");
     }
     function initBtcNetRange() {
       const bar = document.getElementById("btc-net-range");
@@ -5402,6 +6382,74 @@
       }
     }
 
+    // Rent vs own: signal only. Shows numbers and a verdict; there are no buy actions.
+    function rvoNum(v) {
+      if (v == null || v === "" || typeof v === "boolean") return null;
+      const n = Number(v);
+      return Number.isFinite(n) ? n : null;
+    }
+    function rvoUsd(v) {
+      const n = rvoNum(v);
+      return n == null ? "unavailable" : "$" + n.toFixed(2);
+    }
+    function rvoCents(rate) {
+      const n = rvoNum(rate);
+      return n == null || n <= 0 ? "" : String(parseFloat((n * 100).toFixed(2))) + "\u00a2/kWh";
+    }
+    function renderRentVsOwn(el, br) {
+      const r = (br && br.rent_vs_own) || null;
+      if (!r || typeof r !== "object") {
+        el.hidden = true;
+        el.innerHTML = "";
+        return;
+      }
+      const v = r.verdict === "RENT" || r.verdict === "OWN" ? r.verdict : null;
+      const badgeText = v || "unavailable";
+      const badgeClass = "btc-rvo-badge verdict-" + (v ? v.toLowerCase() : "unavailable");
+      const rentTxt = rvoUsd(r.rent_usd_per_ph_day);
+      const ownTxt = rvoUsd(r.own_usd_per_ph_day);
+      const perDay = (t) => (t === "unavailable" ? t : t + "/PH/day");
+      const capex = rvoNum(r.own_capex_usd_per_ph_day);
+      const power = rvoNum(r.own_power_usd_per_ph_day);
+      const detail = capex != null && power != null ? " (" + rvoUsd(capex) + " machine + " + rvoUsd(power) + " power)" : "";
+      const ask = rvoNum(r.best_ask_btc_per_eh_day);
+      const px = rvoNum(r.btc_usd);
+      const rentBasis =
+        ask != null && px != null
+          ? "Rent = Braiins Hashpower best ask " + ask.toFixed(4) + " BTC/EH/day \u00d7 BTC-USD $" + Math.round(px).toLocaleString("en-US") + " \u00f7 1000."
+          : "Rent = Braiins Hashpower best ask \u00d7 BTC-USD \u00f7 1000 (live price unavailable right now).";
+      const ref = r.reference_machine || {};
+      const refPrice = rvoNum(ref.price_usd);
+      const refTh = rvoNum(ref.TH);
+      const refW = rvoNum(ref.W);
+      const cents = rvoCents(r.power_rate_usd_kWh);
+      const refTxt =
+        ref.name && refPrice != null && refTh != null && refW != null
+          ? " Own = " + ref.name + " ($" + refPrice.toLocaleString("en-US") + ", " + refTh + " TH, " +
+            refW.toLocaleString("en-US") + " W) over " + (rvoNum(r.payback_horizon_days) || 540) + " days" +
+            (cents ? " at " + cents : "") + "."
+          : "";
+      const fleet = r.fleet || {};
+      const fleetPower = rvoNum(fleet.power_usd_per_ph_day);
+      const fleetTh = rvoNum(fleet.total_th);
+      const fleetN = rvoNum(fleet.count);
+      const fleetTxt =
+        fleetPower != null && fleetTh != null && fleetN != null
+          ? " Current fleet (" + fleetN + " machines, " + fleetTh + " TH) runs at about " + rvoUsd(fleetPower) + "/PH/day in power alone."
+          : "";
+      el.hidden = false;
+      el.innerHTML =
+        '<div class="btc-rvo-top">' +
+        '<span class="btc-rvo-title">Rent vs own</span>' +
+        '<span class="btc-rvo-tag">signal only</span>' +
+        '<span class="' + badgeClass + '">' + escapeHtml(badgeText) + "</span>" +
+        "</div>" +
+        '<p class="btc-rvo-line">Rent ' + escapeHtml(perDay(rentTxt)) + " vs own " + escapeHtml(perDay(ownTxt)) +
+        escapeHtml(detail) + "</p>" +
+        '<p class="btc-rvo-info">' + escapeHtml(rentBasis + refTxt + fleetTxt) + "</p>" +
+        (r.error && !v ? '<p class="btc-rvo-info">' + escapeHtml("Live rent price unavailable: " + String(r.error)) + "</p>" : "");
+    }
+
     function readManualForm() {
       const num = (id) => {
         const el = document.getElementById(id);
@@ -5409,15 +6457,30 @@
         const v = el.value;
         return v === "" ? null : v;
       };
-      return {
+      const card = num("m-card-bal");
+      const pre = window.__cardBalancePrefill || {};
+      const out = {
+        loan_principal_usdc: num("m-principal"),
+        collateral_btc_usd: num("m-collateral"),
+        ltv: num("m-ltv"),
         vault_usdc: num("m-vault"),
-        product_apy: num("m-vault-apy"),
-        vault_apy: num("m-vault-apy"),
+        variable_apr: num("m-var-apr"),
+        liquidation_price_btc_usd: num("m-liq-price"),
         bitcoin_cagr_est: num("m-btc-cagr"),
-        card_balance: num("m-card-bal"),
+        card_balance: card,
         one_card_security_deposit_usdc: num("m-card-deposit"),
         card_available_credit: num("m-card-avail"),
       };
+      const cardStr = card == null ? "" : String(card);
+      const preStr = pre.value == null ? "" : String(pre.value);
+      if (cardStr !== "" && cardStr !== preStr) {
+        out.card_balance_source = "manual";
+        out.card_balance_as_of = new Date().toISOString();
+      } else if (pre.source === "manual") {
+        out.card_balance_source = "manual";
+        if (pre.as_of) out.card_balance_as_of = pre.as_of;
+      }
+      return out;
     }
 
     function readRobinhoodForm() {
@@ -5445,6 +6508,9 @@
       const habEl = document.getElementById("coach-habits");
       const reqEl = document.getElementById("coach-requests");
       if (!sumEl) return;
+      if (plan && plan.expenses_freshness) {
+        applyExpensesStaleFlag(plan.expenses_freshness);
+      }
       if (!plan || !plan.ok) {
         sumEl.textContent =
           "Coach unavailable: " + (plan && plan.error ? plan.error : "no data") +
@@ -5500,7 +6566,6 @@
               : "")
           : `<p class="hint">No expense lines in coach snapshot.</p>`;
       }
-      fillGlanceNextPay(rows, coachBillRowHtml);
 
       const h = plan.habits || {};
       if (habEl) {
@@ -5539,96 +6604,28 @@
       }
     }
 
-    function plannedActualFlagClass(flag) {
-      const f = String(flag || "");
-      if (f === "on") return "flag-on";
-      if (f === "not-yet") return "flag-not-yet";
-      if (f === "two-charge") return "flag-two-charge";
-      if (f === "cadence-lump") return "flag-cadence-lump";
-      if (f === "off-book From") return "flag-off-book";
-      if (f === "payment-shaped") return "flag-payment-shaped";
-      return "";
-    }
-    function renderPlannedActual(data) {
-      const root = document.getElementById("planned-actual-strip");
-      const asof = document.getElementById("planned-actual-asof");
-      if (!root) return;
-      if (!data || !data.ok) {
-        root.innerHTML = `<p class="hint">Planned vs YNAB unavailable.</p>`;
-        return;
-      }
-      if (asof) asof.textContent = (data.month || "this month") + " · display only";
-      const rows = data.rows || [];
-      if (!rows.length) {
-        root.innerHTML = `<p class="hint">No mapped sheet items for this month.</p>`;
-        return;
-      }
-      const standing = data.standing_sends || [];
-      const rowKinds = new Set(
-        rows.map((r) => (r.next_send && r.next_send.kind) || "").filter(Boolean)
-      );
-      const extraStanding = standing.filter((s) => s && s.kind && !rowKinds.has(s.kind));
-      const standingHtml = extraStanding.length
-        ? extraStanding
-            .map((s) => {
-              const dest = s.dest ? String(s.dest) : "";
-              const destShort =
-                dest.length > 18 ? dest.slice(0, 8) + "…" + dest.slice(-5) : dest;
-              return (
-                `<div class="pa-row" data-flag="not-yet" data-standing="${escapeHtml(s.kind || "")}">` +
-                `<div><div class="name">${escapeHtml(s.label || s.kind || "standing send")}</div>` +
-                `<div class="meta">next v2 USDC send ${escapeHtml(String(s.amount || ""))}` +
-                (s.label ? ` ${escapeHtml(String(s.label))}` : "") +
-                (destShort ? ` to ${escapeHtml(destShort)}` : "") +
-                (s.next_date ? ` · ${escapeHtml(String(s.next_date))}` : "") +
-                `</div></div>` +
-                `<div class="amt"><span class="lab">planned</span>—</div>` +
-                `<div class="amt"><span class="lab">actual</span>—</div>` +
-                `<span class="pa-flag flag-not-yet">next send</span>` +
-                `</div>`
-              );
-            })
-            .join("")
-        : "";
-      root.innerHTML = rows
-        .map((r) => {
-          const flag = r.flag || "";
-          const fromBit =
-            (flag === "off-book From" || flag === "payment-shaped") && r.from
-              ? `From=${escapeHtml(r.from)}`
-              : escapeHtml(r.category_name || "");
-          const next = r.next_send || {};
-          const nextBit = next.amount
-            ? `next send ${escapeHtml(String(next.amount))} USDC` +
-              (next.label ? ` ${escapeHtml(String(next.label))}` : "") +
-              (next.next_date ? ` ${escapeHtml(String(next.next_date))}` : "")
-            : "";
-          const meta = [r.tab ? escapeHtml(r.tab) : "", fromBit, nextBit].filter(Boolean).join(" · ");
-          return (
-            `<div class="pa-row" data-flag="${escapeHtml(flag)}" data-tab="${escapeHtml(r.tab || "")}">` +
-            `<div><div class="name">${escapeHtml(r.item || "—")}</div>` +
-            `<div class="meta">${meta}</div></div>` +
-            `<div class="amt"><span class="lab">planned</span>${money(r.planned)}</div>` +
-            `<div class="amt"><span class="lab">actual</span>${money(r.actual)}</div>` +
-            `<span class="pa-flag ${plannedActualFlagClass(flag)}">${escapeHtml(flag)}</span>` +
-            `</div>`
-          );
-        })
-        .join("") + standingHtml;
-    }
-    async function loadPlannedActual() {
-      const root = document.getElementById("planned-actual-strip");
-      try {
-        const res = await fetch("/api/planned-actual?ts=" + Date.now());
-        if (!res.ok) throw new Error("HTTP " + res.status);
-        renderPlannedActual(await res.json());
-      } catch (e) {
-        if (root) root.innerHTML = `<p class="hint">Planned vs YNAB unavailable.</p>`;
-      }
+    let coachRefreshInFlight = false;
+
+    function stampCoachUpdated(when) {
+      const el = document.getElementById("coach-updated");
+      if (!el) return;
+      const d = when instanceof Date ? when : new Date();
+      const hh = String(d.getHours()).padStart(2, "0");
+      const mm = String(d.getMinutes()).padStart(2, "0");
+      el.textContent = " · Updated " + hh + ":" + mm;
     }
 
     async function loadCoach(opts) {
-      const force = opts && opts.refresh;
+      const force = !!(opts && opts.refresh);
+      const btn = document.getElementById("btn-coach-refresh");
+      if (force) {
+        if (coachRefreshInFlight) return;
+        coachRefreshInFlight = true;
+        if (btn) {
+          btn.disabled = true;
+          btn.textContent = "Refreshing…";
+        }
+      }
       try {
         const q =
           "/api/coach?ts=" +
@@ -5638,8 +6635,25 @@
         if (!res.ok) throw new Error("HTTP " + res.status);
         const plan = await res.json();
         renderCoach(plan);
+        if (force) {
+          if (plan && plan.ok) {
+            stampCoachUpdated();
+            toast("Coach refreshed");
+          } else {
+            toast("Coach refresh failed");
+          }
+        }
       } catch (e) {
         renderCoach({ ok: false, error: e.message });
+        if (force) toast("Coach refresh failed");
+      } finally {
+        if (force) {
+          coachRefreshInFlight = false;
+          if (btn) {
+            btn.disabled = false;
+            btn.textContent = "Refresh";
+          }
+        }
       }
     }
 
@@ -5694,6 +6708,89 @@
       }
     }
 
+    let dailyFlow = null;
+    let dailyFlowAt = 0;
+    let dailyFlowFlight = null;
+    const DAILY_FLOW_TTL_MS = 4 * 60 * 1000;
+
+    function dailyFlowValue() {
+      if (!dailyFlow || !dailyFlow.ok) return dailyFlow && dailyFlow.error ? "—" : "…";
+      return `${money(dailyFlow.inAvg)} in · ${money(dailyFlow.outAvg)} out`;
+    }
+
+    function dailyFlowTone() {
+      if (!dailyFlow || !dailyFlow.ok) return "muted";
+      const flowCovers = dailyFlow.inAvg >= dailyFlow.outAvg;
+      return flowCovers ? "green" : "red";
+    }
+
+    function dailyFlowWhy() {
+      if (!dailyFlow || !dailyFlow.ok) {
+        if (dailyFlow && dailyFlow.error) {
+          return `Trailing 30d cash-streams unavailable (${dailyFlow.error}).`;
+        }
+        return "Loading trailing 30-day average inflow and outflow.";
+      }
+      const netDay = (dailyFlow.inflow - dailyFlow.outflow) / dailyFlow.days;
+      return (
+        `Trailing ${dailyFlow.days}d (${dailyFlow.start}–${dailyFlow.end}). ` +
+        `Average = totals/${dailyFlow.days}: in ${money(dailyFlow.inAvg)}/day, ` +
+        `out ${money(dailyFlow.outAvg)}/day, net ${money(netDay)}/day. ` +
+        `Transfers, starting balance, and FCC reconcile excluded.`
+      );
+    }
+
+    async function loadDailyFlow(opts) {
+      const force = !!(opts && opts.force);
+      if (
+        !force &&
+        dailyFlow &&
+        dailyFlow.ok &&
+        Date.now() - dailyFlowAt < DAILY_FLOW_TTL_MS
+      ) {
+        return;
+      }
+      if (dailyFlowFlight) return dailyFlowFlight;
+      dailyFlowFlight = (async () => {
+        try {
+          const res = await fetch("/api/cash-streams?days=30&ts=" + Date.now());
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          const payload = await res.json();
+          const totals = (payload && payload.totals) || {};
+          const flowWindow = (payload && payload.window) || {};
+          const days = Number(flowWindow.days);
+          const inflow = Number(totals.inflow);
+          const outflow = Number(totals.outflow);
+          if (
+            !payload.ok ||
+            days !== 30 ||
+            !Number.isFinite(inflow) ||
+            !Number.isFinite(outflow)
+          ) {
+            throw new Error((payload && payload.error) || "bad cash-streams totals");
+          }
+          dailyFlow = {
+            ok: true,
+            days: days,
+            start: flowWindow.start || "",
+            end: flowWindow.end || "",
+            inflow: inflow,
+            outflow: outflow,
+            inAvg: inflow / days,
+            outAvg: outflow / days,
+          };
+          dailyFlowAt = Date.now();
+        } catch (e) {
+          dailyFlow = { ok: false, error: (e && e.message) || "fetch failed" };
+          dailyFlowAt = 0;
+        } finally {
+          dailyFlowFlight = null;
+        }
+        if (window.__treasury && typeof render === "function") render(window.__treasury);
+      })();
+      return dailyFlowFlight;
+    }
+
     async function loadTreasury() {
       const errEl = document.getElementById("load-error");
       errEl.classList.add("hidden");
@@ -5703,11 +6800,8 @@
           const res = await fetch("/api/treasury?ts=" + Date.now());
           if (res.ok) data = await res.json();
         } catch (_) {}
-        if (!data || !data.evaluation) {
-          const res = await fetch("treasury_latest.json?ts=" + Date.now());
-          if (!res.ok) throw new Error("HTTP " + res.status);
-          data = await res.json();
-        }
+        // Static lockdown: treasury_latest.json is never served as a file.
+        if (!data || !data.evaluation) throw new Error("/api/treasury unavailable");
         if (!data.evaluation || !data.snapshot) throw new Error("malformed treasury payload");
         if (!data.braiins) {
           try {
@@ -5717,9 +6811,9 @@
         }
         window.__treasury = data;
         render(data);
+        loadDailyFlow();
         loadWatchlistPreview();
         loadCoach();
-        loadPlannedActual();
         loadBtcNetwork();
       } catch (e) {
         errEl.classList.remove("hidden");
@@ -5732,6 +6826,8 @@
       const btn = document.getElementById("btn-refresh");
       btn.disabled = true;
       btn.textContent = "Refreshing…";
+      const fleetTask =
+        fccActiveTab() === "auto-fleet" ? loadAutoFleetPanel({ force: true }) : null;
       try {
         const res = await fetch("/api/refresh", {
           method: "POST",
@@ -5750,20 +6846,14 @@
           }
           window.__treasury = t;
           render(t);
+          loadDailyFlow({ force: true });
           if (typeof loadCoach === "function") loadCoach();
-          if (typeof loadPlannedActual === "function") loadPlannedActual();
           if (typeof loadBtcNetwork === "function") loadBtcNetwork();
         } else await loadTreasury();
         // Honest toast: Refresh is not "all feeds" (RH trade is MCP-only)
         const r = body.refreshed || {};
         const bits = [];
-        const ynabFeeds = ["one_card", "rh_checking", "x_money"];
-        const ynabObj = r.ynab && typeof r.ynab === "object";
-        const ynabSoft = ynabObj && ynabFeeds.some((k) => {
-          const f = r.ynab[k] || {};
-          return f.live_error || f.preserved;
-        });
-        if (r.ynab === "ok" || (ynabObj && !ynabSoft)) bits.push("YNAB");
+        if (r.ynab === "ok") bits.push("YNAB");
         else if (r.ynab && r.ynab !== "skipped") bits.push("YNAB⚠");
         if (r.expenses === "ok") bits.push("Sheet");
         else if (r.expenses && r.expenses !== "skipped") bits.push("Sheet⚠");
@@ -5772,9 +6862,6 @@
           bits.push("CB");
         else if (r.coinbase_treasury && r.coinbase_treasury !== "skipped")
           bits.push("CB⚠");
-        if (r.solana_live_error) bits.push("SOL⚠");
-        else if (r.solana === "ok" || r.solana === "pending") bits.push("SOL");
-        else if (r.solana && r.solana !== "skipped") bits.push("SOL⚠");
         if (String(r.braiins || "").startsWith("ok")) bits.push("Braiins");
         else if (r.braiins && r.braiins !== "skipped")
           bits.push("Braiins⚠");
@@ -5804,6 +6891,11 @@
         toast("Refresh failed — is the server running?");
         await loadTreasury();
       } finally {
+        if (fleetTask) {
+          try {
+            await fleetTask;
+          } catch (_) {}
+        }
         btn.disabled = false;
         btn.textContent = "Refresh";
       }
@@ -5835,16 +6927,45 @@
     const btnCoach = document.getElementById("btn-coach-refresh");
     if (btnCoach)
       btnCoach.addEventListener("click", () => loadCoach({ refresh: true }));
-    const btnNextPay = document.getElementById("btn-next-pay-coach");
-    if (btnNextPay)
-      btnNextPay.addEventListener("click", () => setFccTab("coach"));
     document.getElementById("btn-save-config").addEventListener("click", saveConfig);
+    document.getElementById("btn-loan-paid-off").addEventListener("click", async () => {
+      if (
+        !confirm(
+          "Mark Morpho loan paid off? This zeros principal, collateral, and LTV in config. LTV Do-Nows will clear. Vault/card fields are unchanged."
+        )
+      )
+        return;
+      const set0 = (id) => {
+        const el = document.getElementById(id);
+        if (el) el.value = "0";
+      };
+      set0("m-principal");
+      set0("m-collateral");
+      set0("m-ltv");
+      await saveConfig();
+      toast("Morpho loan marked paid off");
+    });
     // Soft auto-poll: re-read treasury JSON only (does NOT live-sync CB/Sheet/Braiins/RH).
     // Use the Refresh button for live feed ages.
     setInterval(() => {
       if (document.hidden) return;
       loadTreasury();
     }, 5 * 60 * 1000);
+    // PWA / phone resume: re-read treasury JSON when the page is shown again.
+    // Throttled so visibilitychange + bfcache pageshow do not double-fetch.
+    let treasuryResumeAt = 0;
+    function loadTreasuryOnResume() {
+      const now = Date.now();
+      if (now - treasuryResumeAt < 15000) return;
+      treasuryResumeAt = now;
+      loadTreasury();
+    }
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") loadTreasuryOnResume();
+    });
+    window.addEventListener("pageshow", (event) => {
+      if (event.persisted) loadTreasuryOnResume();
+    });
     document.getElementById("btn-copy-brief").addEventListener("click", async () => {
       try {
         await navigator.clipboard.writeText(document.getElementById("agent-brief").textContent);
@@ -6092,111 +7213,214 @@
     renderAdvisorChips(DEFAULT_ADVISOR_CHIPS);
     loadAdvisorStatus();
 
-    function setGrokLoginBusy(busy) {
-      document.querySelectorAll(".grok-login").forEach((btn) => {
-        btn.disabled = !!busy;
+    /** Inline Auto Fleet tab. Only whitelisted /api/auto-fleet keys are read. */
+    const AF_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let afView = "month";
+    let afData = null;
+    let afLoadedAt = 0;
+    let afFlight = null;
+
+    function afCents(summary, key) {
+      if (!summary || typeof summary !== "object") return null;
+      const v = summary[key];
+      return typeof v === "number" && isFinite(v) ? v : null;
+    }
+    function afMoney(cents) {
+      return (cents / 100).toLocaleString("en-US", {
+        style: "currency",
+        currency: "USD",
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
       });
     }
-
-    function setGrokLoginNote(data) {
-      const nodes = document.querySelectorAll("[data-grok-login-status]");
-      if (!nodes.length) return;
-      const phase = (data && data.phase) || "";
-      const err = (data && data.error) || "";
-      nodes.forEach((el) => {
-        el.hidden = false;
-        el.classList.remove("ok", "fail");
-        el.textContent = "";
-        if (phase === "ok") {
-          el.classList.add("ok");
-          el.textContent = "Grok login ok";
-          return;
+    function afMonthLabel(ym) {
+      const m = /^(\d{4})-(\d{2})$/.exec(ym || "");
+      if (!m) return "";
+      return AF_MONTHS[parseInt(m[2], 10) - 1] + " " + m[1];
+    }
+    function afRelAge(mins) {
+      if (typeof mins !== "number" || !isFinite(mins)) return "age unknown";
+      if (mins < 1) return "just now";
+      if (mins < 60) return Math.round(mins) + "m ago";
+      if (mins < 48 * 60) return (mins / 60).toFixed(1).replace(/\.0$/, "") + "h ago";
+      return Math.round(mins / 1440) + "d ago";
+    }
+    function afSetMoney(id, cents, cls) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.textContent = cents == null ? "—" : afMoney(cents);
+      el.classList.remove("pos", "neg");
+      if (cls) el.classList.add(cls);
+    }
+    function afSectionCents(view, section, field) {
+      const sec = view && view[section];
+      const months = sec && Array.isArray(sec.months) ? sec.months : null;
+      if (!months) return null;
+      let total = 0;
+      let any = false;
+      for (let i = 0; i < months.length; i++) {
+        const row = months[i];
+        if (!row || typeof row !== "object") continue;
+        const c = row[field];
+        if (typeof c === "number" && isFinite(c)) {
+          total += c;
+          any = true;
         }
-        if (phase === "fail") {
-          el.classList.add("fail");
-          el.textContent = "Grok login failed" + (err ? " — " + err : "");
-          return;
+      }
+      return any ? total : null;
+    }
+    function renderAutoFleetPanel() {
+      const d = afData;
+      const badge = document.getElementById("af-freshness");
+      const warn = document.getElementById("af-warn");
+      const monthLbl = document.getElementById("af-month-label");
+      const has = !!(d && d.available && d.views);
+      const view = has ? d.views[afView] || {} : {};
+      const summary = (view && view.summary) || {};
+      if (monthLbl) {
+        const ym =
+          has && typeof d.current_month === "string" && /^\d{4}-\d{2}$/.test(d.current_month)
+            ? afMonthLabel(d.current_month)
+            : "";
+        monthLbl.textContent = ym;
+      }
+      document.querySelectorAll("#af-period-toggle button").forEach((btn) => {
+        const name = btn.getAttribute("data-af-view");
+        const on = name === afView;
+        btn.classList.toggle("active", on);
+        btn.setAttribute("aria-pressed", on ? "true" : "false");
+        btn.disabled = !(has && d.views[name]);
+      });
+      if (badge) {
+        badge.className = "af-badge";
+        badge.textContent = "";
+        const dot = document.createElement("span");
+        dot.className = "dot";
+        badge.appendChild(dot);
+        if (!d || !d.available) {
+          badge.classList.add("warn");
+          badge.appendChild(document.createTextNode("unavailable"));
+          badge.title = "";
+        } else {
+          badge.classList.add(d.stale ? "stale" : "fresh");
+          const when = d.as_of ? new Date(d.as_of) : null;
+          const whenTxt =
+            when && !isNaN(when.getTime())
+              ? when.toLocaleString("en-US", {
+                  month: "short",
+                  day: "numeric",
+                  hour: "numeric",
+                  minute: "2-digit",
+                })
+              : "unknown";
+          badge.appendChild(
+            document.createTextNode("as of " + whenTxt + " · " + afRelAge(d.age_minutes))
+          );
+          badge.title = typeof d.as_of === "string" ? d.as_of : "";
         }
-        if (phase === "pending" || phase === "starting") {
-          const code = data.user_code || "";
-          const uri = data.verification_uri || "";
-          if (code && /^https:\/\//i.test(uri)) {
-            el.append("Approve Grok login · code ");
-            const strong = document.createElement("strong");
-            strong.textContent = code;
-            el.append(strong);
-            el.append(" at ");
-            const a = document.createElement("a");
-            a.href = uri;
-            a.target = "_blank";
-            a.rel = "noopener noreferrer";
-            a.textContent = "xAI";
-            el.append(a);
-            return;
+      }
+      if (warn) {
+        if (d && d.available === false) {
+          warn.textContent =
+            "No Auto Fleet snapshot yet. Numbers appear after the Pi refresh writes one.";
+          warn.classList.remove("hidden");
+        } else if (d && d.stale) {
+          warn.textContent = "Snapshot is stale (" + afRelAge(d.age_minutes) + ").";
+          warn.classList.remove("hidden");
+        } else {
+          warn.textContent = "";
+          warn.classList.add("hidden");
+        }
+      }
+      let opex = has ? afCents(summary, "operatingExpensesCents") : null;
+      const opexK = document.getElementById("af-kpi-opex-k");
+      if (has && opex == null) {
+        const total = afCents(summary, "totalExpensesCents");
+        if (total != null) {
+          opex = total;
+          if (opexK) opexK.textContent = "Total Expenses";
+        } else if (opexK) opexK.textContent = "Operating Expenses";
+      } else if (opexK) {
+        opexK.textContent = "Operating Expenses";
+      }
+      const net = has ? afCents(summary, "netProfitCents") : null;
+      afSetMoney("af-kpi-gross", has ? afCents(summary, "grossRevenueCents") : null, "");
+      afSetMoney("af-kpi-pay", has ? afCents(summary, "managerPayCents") : null, "");
+      afSetMoney("af-kpi-opex", opex, "");
+      afSetMoney("af-kpi-net", net, net == null ? "" : net > 0 ? "pos" : net < 0 ? "neg" : "");
+      // Summary cents first; section month fields are the only fallback (no line items).
+      const rowSpec = [
+        ["af-row-fees", "managementFeeCents", "managementFees", "feeCents"],
+        ["af-row-pay", "managerPayCents", "managerPay", "payCents"],
+        ["af-row-extras", "retainedExtrasCents", "retainedExtras", "extrasCents"],
+        ["af-row-reimb", "renterReimbursementsCents", "renterReimbursements", "reimbursementCents"],
+        ["af-row-manual", "manualRevenueCents", null, null],
+      ];
+      rowSpec.forEach((spec) => {
+        let cents = has ? afCents(summary, spec[1]) : null;
+        if (has && cents == null && spec[2]) cents = afSectionCents(view, spec[2], spec[3]);
+        afSetMoney(spec[0], cents, "");
+      });
+    }
+    function loadAutoFleetPanel(opts) {
+      const force = !!(opts && opts.force);
+      if (!force && afData && afLoadedAt && Date.now() - afLoadedAt < 20000) {
+        renderAutoFleetPanel();
+        return Promise.resolve(afData);
+      }
+      if (afFlight && !force) return afFlight;
+      const errEl = document.getElementById("af-error");
+      const flight = fetch("/api/auto-fleet", { cache: "no-store" })
+        .then((r) => {
+          if (!r.ok) throw new Error("HTTP " + r.status);
+          return r.json();
+        })
+        .then((d) => {
+          if (!d || d.ok === false) throw new Error("load failed");
+          afData = d;
+          afLoadedAt = Date.now();
+          if (errEl) {
+            errEl.textContent = "";
+            errEl.classList.add("hidden");
           }
-          el.textContent = code
-            ? "Approve Grok login · code " + code
-            : "Starting Grok login…";
-          return;
-        }
-        el.hidden = true;
+          if (d.available && d.views && !d.views[afView]) {
+            afView = d.views.month ? "month" : d.views.ytd ? "ytd" : "all";
+          }
+          renderAutoFleetPanel();
+          return d;
+        })
+        .catch(() => {
+          if (errEl) {
+            errEl.textContent = "Could not load Auto Fleet.";
+            errEl.classList.remove("hidden");
+          }
+          renderAutoFleetPanel();
+          return null;
+        })
+        .finally(() => {
+          if (afFlight === flight) afFlight = null;
+        });
+      afFlight = flight;
+      return flight;
+    }
+    function wireAutoFleetPanel() {
+      const toggle = document.getElementById("af-period-toggle");
+      if (!toggle || toggle.dataset.wired) return;
+      toggle.dataset.wired = "1";
+      toggle.addEventListener("click", (ev) => {
+        const t = ev.target && ev.target.closest ? ev.target.closest("button") : null;
+        if (!t || !toggle.contains(t)) return;
+        const name = t.getAttribute("data-af-view");
+        if (!name || t.disabled) return;
+        afView = name;
+        renderAutoFleetPanel();
       });
     }
-
-    async function pollGrokLogin(first) {
-      let data = first || {};
-      for (let i = 0; i < 90; i++) {
-        if (data.phase === "ok") {
-          setGrokLoginNote(data);
-          loadAdvisorStatus();
-          return;
-        }
-        if (data.phase === "fail") {
-          setGrokLoginNote(data);
-          loadAdvisorStatus();
-          return;
-        }
-        setGrokLoginNote(data);
-        await new Promise((r) => setTimeout(r, 2000));
-        const res = await fetch("/api/ask/login?ts=" + Date.now());
-        data = await res.json().catch(() => ({ phase: "fail", error: "status unreadable" }));
-      }
-      setGrokLoginNote({ phase: "fail", error: "timed out waiting for Grok login" });
-    }
-
-    async function grokLoginRefresh() {
-      setGrokLoginBusy(true);
-      setGrokLoginNote({ phase: "starting" });
-      try {
-        const res = await fetch("/api/ask/login", { method: "POST" });
-        const data = await res.json().catch(() => ({}));
-        if (!data || (!data.started && data.phase !== "ok" && data.phase !== "pending")) {
-          setGrokLoginNote({
-            phase: "fail",
-            error: data.error || "HTTP " + res.status,
-          });
-          loadAdvisorStatus();
-          return;
-        }
-        await pollGrokLogin(data);
-      } catch (e) {
-        setGrokLoginNote({
-          phase: "fail",
-          error: e.message || "Grok login failed",
-        });
-        loadAdvisorStatus();
-      } finally {
-        setGrokLoginBusy(false);
-      }
-    }
-
-    document.querySelectorAll(".grok-login").forEach((btn) => {
-      btn.addEventListener("click", grokLoginRefresh);
-    });
+    wireAutoFleetPanel();
 
     /** Tab shell on all viewports (web top strip / phone bottom bar). */
     const FCC_MOBILE_MQ = "(max-width: 720px)";
-    const FCC_TABS = ["glance", "cash", "mining", "coach", "more"];
+    const FCC_TABS = ["glance", "cash", "mining", "coach", "auto-fleet", "more"];
     function fccIsMobileShell() {
       return window.matchMedia(FCC_MOBILE_MQ).matches;
     }
@@ -6206,8 +7430,6 @@
     function setFccTab(tab, opts) {
       if (tab === "bitcoin") tab = "mining";
       const t = FCC_TABS.includes(tab) ? tab : "glance";
-      const prev = document.body.getAttribute("data-m-active");
-      const changed = prev !== t;
       document.body.setAttribute("data-m-active", t);
       try {
         localStorage.setItem("fcc.mTab", t);
@@ -6225,19 +7447,27 @@
         const br = document.getElementById("braiins-card");
         if (br) br.open = true;
       }
-      // Resize / URL-bar show-hide must not yank scroll. Only jump on a real tab change.
-      if (changed && !(opts && opts.preserveScroll)) {
-        try {
-          window.scrollTo(0, 0);
-        } catch (_) {}
-      }
+      if (t === "auto-fleet") loadAutoFleetPanel();
+      if (opts && opts.hash) fccSyncTabHash(t);
+      try {
+        window.scrollTo(0, 0);
+      } catch (_) {}
+    }
+    function fccSyncTabHash(tab) {
+      try {
+        const cur = String(location.hash || "").replace(/^#/, "");
+        const tabHashes = FCC_TABS.concat(["bitcoin", "auto-fleet-panel"]);
+        if (cur && tabHashes.indexOf(cur) === -1) return;
+        const next = "#" + tab;
+        if (location.hash !== next) history.replaceState(null, "", next);
+      } catch (_) {}
     }
     function syncMobileLayout() {
       const narrow = fccIsMobileShell();
       const touchNarrow =
         window.matchMedia("(pointer: coarse)").matches && window.innerWidth <= 900;
       document.body.classList.toggle("is-mobile", narrow || touchNarrow);
-      // Tab shell always on (web + mobile) — same Glance/Cash/Bitcoin/Coach/More
+      // Tab shell always on (web + mobile) — Glance/Cash/Bitcoin/Coach/Auto Fleet/More, plus the Money link
       document.body.classList.add("m-shell");
       const bar = document.getElementById("mobile-tabbar");
       if (bar) {
@@ -6246,9 +7476,7 @@
         try {
           tab = localStorage.getItem("fcc.mTab") || "glance";
         } catch (_) {}
-        setFccTab(document.body.getAttribute("data-m-active") || tab, {
-          preserveScroll: true,
-        });
+        setFccTab(document.body.getAttribute("data-m-active") || tab);
       }
     }
     function openFccDeepLink(raw) {
@@ -6261,6 +7489,7 @@
         morpho: "panel-settings",
         bitcoin: "btc-network-card",
         mining: "btc-network-card",
+        "auto-fleet": "auto-fleet-panel",
       };
       const id = aliases[key] || key;
       const node = document.getElementById(id);
@@ -6280,7 +7509,7 @@
         bar.addEventListener("click", (e) => {
           const btn = e.target.closest("[data-m-tab]");
           if (!btn || !bar.contains(btn)) return;
-          setFccTab(btn.getAttribute("data-m-tab"));
+          setFccTab(btn.getAttribute("data-m-tab"), { hash: true });
         });
       }
       syncMobileLayout();
@@ -6295,9 +7524,290 @@
         /* Safari <14 */
       }
     }
+    function wfFmtPct(n) {
+      const v = Number(n);
+      if (!Number.isFinite(v)) return "0%";
+      return (Number.isInteger(v) ? String(v) : v.toFixed(1).replace(/\.0$/, "")) + "%";
+    }
+
+    function wfDownArrowSvg() {
+      return (
+        '<div class="wf-connector" aria-hidden="true">' +
+        '<svg width="24" height="22" viewBox="0 0 24 22" fill="none">' +
+        '<line x1="12" y1="0" x2="12" y2="15" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>' +
+        '<path d="M7.5 11.5L12 16.8L16.5 11.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>' +
+        "</svg></div>"
+      );
+    }
+
+    function wfRightArrowSvg() {
+      return (
+        '<div class="wf-l3-arrow" aria-hidden="true">' +
+        '<svg width="16" height="16" viewBox="0 0 16 16" fill="none">' +
+        '<line x1="1" y1="8" x2="12" y2="8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>' +
+        '<path d="M8.5 4.5L12.5 8L8.5 11.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>' +
+        "</svg></div>"
+      );
+    }
+
+    function renderFundWaterfall(wf) {
+      const host = document.getElementById("fm-waterfall");
+      if (!host) return;
+      if (!wf || !wf.ok || !Array.isArray(wf.level1_macro)) {
+        host.innerHTML =
+          '<p class="hint" style="margin:0">' +
+          escapeHtml((wf && wf.error) || "Allocation waterfall unavailable.") +
+          "</p>";
+        return;
+      }
+
+      const rules = wf.rules || {};
+      const guard = wf.guardrails || {};
+      const blocked = Array.isArray(guard.blocked_symbols) ? guard.blocked_symbols : [];
+      const l1 = wf.level1_macro || [];
+      const l3 = wf.level3 || {};
+      const exec = l3.execution || {};
+
+      const headerPills = [
+        rules.buy_only ? '<span class="wf-pill green">Buy-only</span>' : "",
+        rules.no_sells ? '<span class="wf-pill green">No sells</span>' : "",
+        !rules.per_buy_user_confirm
+          ? '<span class="wf-pill blue">Auto-buy · no per-buy card</span>'
+          : '<span class="wf-pill gold">Per-buy approval</span>',
+        blocked.length
+          ? '<span class="wf-pill red">Blocked: ' + escapeHtml(blocked.join(", ")) + "</span>"
+          : '<span class="wf-pill">0 blocked</span>',
+      ]
+        .filter(Boolean)
+        .join("");
+
+      const l1Html = l1
+        .map((m) => {
+          const isSound = m.key === "sound_money";
+          const cls = isSound ? "sound" : "stocks";
+          const subs = Array.isArray(m.sub_sleeves) ? m.sub_sleeves : [];
+          const subSummary = subs
+            .map((s) => escapeHtml(s.display_name) + " " + wfFmtPct(s.whole_fund_pct))
+            .join(" · ");
+          const barW = Math.max(0, Math.min(100, Number(m.whole_fund_pct) || 0));
+          return (
+            '<div class="wf-macro ' + cls + '">' +
+            '<div class="wf-macro-top">' +
+            '<span class="wf-macro-name">' + escapeHtml(m.display_name) + "</span>" +
+            '<span class="wf-macro-pct">' + wfFmtPct(m.whole_fund_pct) + "</span>" +
+            "</div>" +
+            '<div class="wf-macro-bar"><span style="width:' + barW + '%"></span></div>' +
+            '<div class="wf-macro-meta">' + subSummary + "</div>" +
+            "</div>"
+          );
+        })
+        .join("");
+
+      const l2Html = l1
+        .map((m) => {
+          const isSound = m.key === "sound_money";
+          const cls = isSound ? "sound" : "stocks";
+          const subs = Array.isArray(m.sub_sleeves) ? m.sub_sleeves : [];
+          const gridCls = isSound ? "wf-sub-grid single" : "wf-sub-grid";
+
+          const cards = subs
+            .map((sub) => {
+              const tickers = Array.isArray(sub.tickers) ? sub.tickers : [];
+              const excluded = Array.isArray(sub.excluded_tickers) ? sub.excluded_tickers : [];
+              const noNew = Array.isArray(sub.no_new_money_symbols)
+                ? sub.no_new_money_symbols
+                : [];
+              const modeLabel =
+                sub.selection === "fixed_underweight"
+                  ? "Fixed underweight"
+                  : "Dynamic pool · " + tickers.length + " active";
+
+              const chips = tickers
+                .map((t) => {
+                  const wt =
+                    t.weight_pct != null && Number.isFinite(Number(t.weight_pct))
+                      ? ' <span class="wt">' + wfFmtPct(t.weight_pct) + "</span>"
+                      : "";
+                  const title =
+                    t.source === "watchlist"
+                      ? "Active watchlist candidate"
+                      : t.source === "seed+watchlist"
+                        ? "Seed + active watchlist"
+                        : t.source === "member"
+                          ? "Fixed sleeve member"
+                          : "Seed symbol";
+                  return (
+                    '<span class="wf-chip ' +
+                    cls +
+                    '" title="' +
+                    escapeHtml(title) +
+                    '">' +
+                    escapeHtml(t.symbol) +
+                    wt +
+                    "</span>"
+                  );
+                })
+                .join("");
+
+              const hasIbitNoNew = noNew.includes("IBIT");
+              const otherNoNew = noNew.filter((s) => s !== "IBIT");
+              const ibitBadge = hasIbitNoNew
+                ? '<span class="wf-chip no-new" title="Counts toward sleeve weight; receives $0 new money">IBIT · $0 new money</span>'
+                : "";
+
+              const exclChips = excluded
+                .map(
+                  (e) =>
+                    '<span class="wf-chip excluded" title="' +
+                    escapeHtml(e.reason || "excluded") +
+                    '">' +
+                    escapeHtml(e.symbol) +
+                    "</span>"
+                )
+                .join("");
+
+              const extraNote = otherNoNew.length
+                ? '<div class="wf-sub-note">Also counts toward ' +
+                  wfFmtPct(sub.whole_fund_pct) +
+                  " ($0 new money): " +
+                  escapeHtml(otherNoNew.join(" · ")) +
+                  "</div>"
+                : "";
+
+              return (
+                '<div class="wf-sub ' + cls + '" data-sub-sleeve="' + escapeHtml(sub.key) + '">' +
+                '<div class="wf-sub-top">' +
+                '<span class="wf-sub-name">' + escapeHtml(sub.display_name) + "</span>" +
+                '<span class="wf-sub-pct">' + wfFmtPct(sub.whole_fund_pct) + "</span>" +
+                "</div>" +
+                '<div class="wf-sub-mode">' + escapeHtml(modeLabel) + "</div>" +
+                '<div class="wf-chips">' + chips + ibitBadge + exclChips + "</div>" +
+                extraNote +
+                "</div>"
+              );
+            })
+            .join("");
+
+          return (
+            '<div class="wf-l2-group">' +
+            '<div class="wf-l2-group-head ' + cls + '">' +
+            "<span>" + escapeHtml(m.display_name) + "</span>" +
+            "<span>" + wfFmtPct(m.whole_fund_pct) + " total</span>" +
+            "</div>" +
+            '<div class="' + gridCls + '">' + cards + "</div>" +
+            "</div>"
+          );
+        })
+        .join("");
+
+      const sourcesText = (l3.sources || []).map(escapeHtml).join(" + ");
+      const filtersText = (l3.filters || []).map(escapeHtml).join(" · ");
+      const weightsText = (l3.weight_fallback || []).map(escapeHtml).join(" → ");
+      const execPoints = [
+        exec.auto_buy ? "No per-buy approval card" : "Per-buy approval required",
+        exec.allow_first_time_watchlist_auto_buy
+          ? "First-time watchlist buys allowed"
+          : "Held symbols only",
+        exec.buy_only && exec.no_sells ? "Buy-only / no-sell" : "Rebalance enabled",
+      ]
+        .map(escapeHtml)
+        .join(" · ");
+
+      const minLeg = rules.min_leg_usd != null ? "$" + Number(rules.min_leg_usd).toFixed(0) : "$1";
+
+      host.innerHTML =
+        '<div class="wf-head">' +
+        '<div class="wf-head-title">' +
+        "<h3>3-Level Dynamic Allocation Waterfall</h3>" +
+        (wf.as_of
+          ? '<span class="wf-pill">Live policy · ' + escapeHtml(wf.as_of) + "</span>"
+          : "") +
+        "</div>" +
+        '<div class="wf-pills">' + headerPills + "</div>" +
+        "</div>" +
+        '<div class="wf-flow">' +
+        '<div class="wf-entry">' +
+        '<div class="wf-entry-main">' +
+        '<span class="wf-entry-badge">Entry</span>' +
+        '<span class="wf-entry-title">New Cash Deposit</span>' +
+        "</div>" +
+        '<span class="wf-entry-sub">Buy-only from new deposits · no selling to rebalance · min leg ' +
+        escapeHtml(minLeg) +
+        "</span>" +
+        "</div>" +
+        wfDownArrowSvg() +
+        '<div class="wf-stage">' +
+        '<div class="wf-stage-head">' +
+        '<span class="wf-stage-label">Level 1 · Macro Split</span>' +
+        '<span class="wf-stage-rule">Route new cash to the most underweight macro side</span>' +
+        "</div>" +
+        '<div class="wf-l1-grid">' + l1Html + "</div>" +
+        "</div>" +
+        wfDownArrowSvg() +
+        '<div class="wf-stage">' +
+        '<div class="wf-stage-head">' +
+        '<span class="wf-stage-label">Level 2 · Sub-Sleeves</span>' +
+        '<span class="wf-stage-rule">Pick the most underweight pool inside the winning macro side</span>' +
+        "</div>" +
+        '<div class="wf-l2-cols">' + l2Html + "</div>" +
+        "</div>" +
+        wfDownArrowSvg() +
+        '<div class="wf-stage">' +
+        '<div class="wf-stage-head">' +
+        '<span class="wf-stage-label">Level 3 · Point-in-Time Ticker Selection → Execution</span>' +
+        '<span class="wf-stage-rule">Live from fund_manager.json + watchlist.json (' +
+        escapeHtml(String(guard.symbol_allowlist_count || 0)) +
+        " allowlisted)</span>" +
+        "</div>" +
+        '<div class="wf-l3-pipe">' +
+        '<div class="wf-l3-step">' +
+        '<span class="wf-l3-kicker">1 · Pool</span>' +
+        '<span class="wf-l3-title">Candidate Universe</span>' +
+        '<span class="wf-l3-body">' + sourcesText + "</span>" +
+        "</div>" +
+        wfRightArrowSvg() +
+        '<div class="wf-l3-step">' +
+        '<span class="wf-l3-kicker">2 · Filter</span>' +
+        '<span class="wf-l3-title">Guardrails &amp; Quotes</span>' +
+        '<span class="wf-l3-body">Skip ' + filtersText + "</span>" +
+        "</div>" +
+        wfRightArrowSvg() +
+        '<div class="wf-l3-step">' +
+        '<span class="wf-l3-kicker">3 · Weights</span>' +
+        '<span class="wf-l3-title">Dynamic Fallback</span>' +
+        '<span class="wf-l3-body">' + weightsText + "</span>" +
+        "</div>" +
+        wfRightArrowSvg() +
+        '<div class="wf-l3-step exec">' +
+        '<span class="wf-l3-kicker">4 · Execute</span>' +
+        '<span class="wf-l3-title">Auto-Buy Execution</span>' +
+        '<span class="wf-l3-body">' + execPoints + "</span>" +
+        "</div>" +
+        "</div>" +
+        "</div>" +
+        "</div>";
+    }
+
+    async function loadFundWaterfall() {
+      const host = document.getElementById("fm-waterfall");
+      if (!host) return;
+      try {
+        const res = await fetch("/api/fund-waterfall?ts=" + Date.now());
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const data = await res.json();
+        renderFundWaterfall(data);
+      } catch (e) {
+        host.innerHTML =
+          '<p class="hint" style="margin:0">Could not load allocation waterfall (' +
+          escapeHtml(e.message || "error") +
+          ").</p>";
+      }
+    }
+
     initFccMobileShell();
 
     loadTreasury();
+    loadFundWaterfall();
   </script>
   <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
   <script src="nav-horizon.js"></script>

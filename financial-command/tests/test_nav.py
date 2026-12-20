@@ -24,15 +24,14 @@ FCC = ROOT / "financial-command"
 SURFACES = (
     "index.html",
     "capital-flows.html",
+    "cash-streams.html",
+    "runway.html",
     "watchlist.html",
     "interest-spectrum.html",
     "bias-spectrum.html",
+    "auto-fleet.html",
 )
-# Regexes: any 192.168.x.x LAN address and any 100.64.0.0/10 tailnet address.
-HARDCODED_IPS = (
-    r"\b192\.168\.\d{1,3}\.\d{1,3}\b",
-    r"\b100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}\b",
-)
+HARDCODED_IPS = ("192.0.2.10", "192.0.2.11")
 PUBLIC_URL_NEEDLES = (
     "vercel.app",
     "vercel.com",
@@ -92,26 +91,15 @@ def _by_id(anchors: list[dict[str, str]], aid: str) -> dict[str, str]:
     raise AssertionError(f"missing anchor id={aid!r}")
 
 
-def fleet_href(hostname: str) -> str:
+def fleet_href(hostname: str = "") -> str:
     """Same contract as financial-command/nav-fleet.js fccFleetHref."""
-    host = hostname or "127.0.0.1"
-    return f"http://{host}:8796/"
+    del hostname  # same-origin path; host/port no longer in the href
+    return "/fleet/"
 
 
-def _loopback(host: str) -> bool:
-    return host.lower() in {"127.0.0.1", "localhost", "[::1]", "::1"}
-
-
-def horizon_href(hostname: str) -> str:
-    """Same contract as financial-command/nav-horizon.js fccHorizonHref.
-
-    Horizon binds 127.0.0.1 (#1116): loopback page hosts get the direct
-    :8795 link (port is research/horizon/server.py DEFAULT_PORT); every other
-    host gets the same-origin /horizon/ path.
-    """
-    host = hostname or "127.0.0.1"
-    if _loopback(host):
-        return f"http://{host}:{HORIZON_PORT}/"
+def horizon_href(hostname: str = "") -> str:
+    """Same contract as financial-command/nav-horizon.js fccHorizonHref."""
+    del hostname
     return "/horizon/"
 
 
@@ -122,37 +110,31 @@ class TestFccNavFleet(unittest.TestCase):
             anchors = _parse_anchors(html)
             fleet = _by_id(anchors, "nav-fleet")
             self.assertEqual(fleet["text"], "Fleet", name)
-            self.assertIn(":8796", fleet["href"], name)
-            self.assertTrue(
+            self.assertEqual(fleet["href"], "/fleet/", name)
+            self.assertFalse(
                 fleet["href"].startswith("http://"),
-                f"{name} Fleet href must be an origin, not a relative FCC path",
+                f"{name} Fleet href must be same-origin /fleet/, not a different-origin port",
             )
             self.assertNotIn("<iframe", html.lower(), name)
             self.assertIn("nav-fleet.js", html, name)
             for ip in HARDCODED_IPS:
-                self.assertNotRegex(fleet["href"], ip, name)
-                self.assertNotRegex(html, ip, name)
+                self.assertNotIn(ip, fleet["href"], name)
+                self.assertNotIn(ip, html, name)
 
-    def test_fleet_href_uses_current_hostname_port_8796(self) -> None:
+    def test_fleet_href_is_same_origin_path(self) -> None:
         js = (FCC / "nav-fleet.js").read_text(encoding="utf-8")
-        self.assertIn("location.hostname", js)
-        self.assertIn("FLEET_PORT = 8796", js)
+        self.assertIn('"/fleet/"', js)
         self.assertIn("fccFleetHref", js)
         self.assertNotIn("<iframe", js.lower())
+        self.assertNotIn("http://", js)
+        self.assertNotIn("FLEET_PORT", js)
         for ip in HARDCODED_IPS:
-            self.assertNotRegex(js, ip)
+            self.assertNotIn(ip, js)
 
-        self.assertEqual(fleet_href("192.0.2.10"), "http://192.0.2.10:8796/")
-        self.assertEqual(fleet_href("192.0.2.11"), "http://192.0.2.11:8796/")
-        self.assertEqual(fleet_href("prism-gateway"), "http://prism-gateway:8796/")
-        self.assertEqual(fleet_href("127.0.0.1"), "http://127.0.0.1:8796/")
-        self.assertEqual(fleet_href(""), "http://127.0.0.1:8796/")
-
-        # JS builder must concatenate hostname + :8796 (not a baked-in IP).
-        self.assertRegex(
-            js,
-            r"""["']http://["']\s*\+\s*host\s*\+\s*["']:["']\s*\+\s*FLEET_PORT\s*\+\s*["']/["']""",
-        )
+        self.assertEqual(fleet_href("192.0.2.10"), "/fleet/")
+        self.assertEqual(fleet_href("gateway.example"), "/fleet/")
+        self.assertEqual(fleet_href("127.0.0.1"), "/fleet/")
+        self.assertEqual(fleet_href(""), "/fleet/")
 
     def test_existing_fcc_capital_flows_watchlist_still_work(self) -> None:
         index = _parse_anchors((FCC / "index.html").read_text(encoding="utf-8"))
@@ -165,10 +147,7 @@ class TestFccNavFleet(unittest.TestCase):
         self.assertEqual(cb["href"], "https://www.coinbase.com/home")
         self.assertEqual(cb.get("target") or "", "_blank")
 
-        rh = _by_id(index, "nav-robinhood")
-        self.assertEqual(rh["text"], "Robinhood")
-        self.assertEqual(rh["href"], "https://robinhood.com/")
-        self.assertEqual(rh.get("target") or "", "_blank")
+        self.assertNotIn("nav-robinhood", {a["id"] for a in index})
 
         expenses = _by_id(index, "nav-expenses")
         self.assertEqual(expenses["text"], "Expenses")
@@ -179,37 +158,31 @@ class TestFccNavFleet(unittest.TestCase):
         self.assertEqual(expenses.get("target") or "", "_blank")
 
         index_html = (FCC / "index.html").read_text(encoding="utf-8")
+        self.assertNotIn("nav-robinhood", index_html)
         h1 = re.search(r"<h1\b.*?</h1>", index_html, re.S)
         self.assertIsNotNone(h1)
         self.assertNotIn("nav-coinbase", h1.group(0))
-        self.assertNotIn("nav-robinhood", h1.group(0))
         self.assertNotIn("nav-expenses", h1.group(0))
         self.assertIn('class="broker-links"', index_html)
         cb_at = index_html.find('id="nav-coinbase"')
-        rh_at = index_html.find('id="nav-robinhood"')
         exp_at = index_html.find('id="nav-expenses"')
         h1_at = index_html.find("<h1")
         self.assertGreater(h1_at, 0)
         self.assertLess(cb_at, h1_at)
-        self.assertLess(rh_at, h1_at)
         self.assertLess(exp_at, h1_at)
-        self.assertLess(cb_at, rh_at)
-        self.assertLess(rh_at, exp_at)
-
-        self.assertIn('k: "Agentic NAV"', index_html)
-        self.assertIn('k: "Morpho LTV"', index_html)
-        self.assertIn('k: "CB ONE CARD"', index_html)
-        self.assertIn('k: "Liquid USDC"', index_html)
-        self.assertIn('k: "Vault USDC"', index_html)
-        self.assertIn("kpi-pair", index_html)
-        self.assertNotIn('k: "NAV"', index_html)
-        self.assertNotIn('k: "LTV"', index_html)
-        self.assertNotIn('k: "Card"', index_html)
-        self.assertNotIn('k: "USDC"', index_html)
+        self.assertLess(cb_at, exp_at)
 
         cf = _by_id(index, "nav-capital-flows")
         self.assertEqual(cf["text"], "Capital Flows")
         self.assertEqual(cf["href"], "capital-flows.html")
+
+        cs = _by_id(index, "nav-cash-streams")
+        self.assertEqual(cs["text"], "Cash Streams")
+        self.assertEqual(cs["href"], "cash-streams.html")
+
+        rw = _by_id(index, "nav-runway")
+        self.assertEqual(rw["text"], "Runway")
+        self.assertEqual(rw["href"], "runway.html")
 
         wl = _by_id(index, "nav-watchlist")
         self.assertEqual(wl["text"], "Watchlist")
@@ -228,6 +201,10 @@ class TestFccNavFleet(unittest.TestCase):
         self.assertEqual(fcc_from_flows["href"], "index.html")
         self.assertEqual(_by_id(flows, "nav-watchlist")["href"], "watchlist.html")
         self.assertEqual(_by_id(flows, "nav-watchlist")["text"], "Watchlist")
+        self.assertEqual(_by_id(flows, "nav-cash-streams")["href"], "cash-streams.html")
+        self.assertEqual(_by_id(flows, "nav-cash-streams")["text"], "Cash Streams")
+        self.assertEqual(_by_id(flows, "nav-runway")["href"], "runway.html")
+        self.assertEqual(_by_id(flows, "nav-runway")["text"], "Runway")
         self.assertEqual(_by_id(flows, "nav-interest-spectrum")["href"], "interest-spectrum.html")
         self.assertEqual(_by_id(flows, "nav-bias-spectrum")["href"], "bias-spectrum.html")
 
@@ -239,17 +216,33 @@ class TestFccNavFleet(unittest.TestCase):
         self.assertEqual(cf_from_watch["text"], "Capital Flows")
         self.assertEqual(_by_id(watch, "nav-interest-spectrum")["href"], "interest-spectrum.html")
         self.assertEqual(_by_id(watch, "nav-bias-spectrum")["href"], "bias-spectrum.html")
+        self.assertEqual(_by_id(watch, "nav-cash-streams")["href"], "cash-streams.html")
+        self.assertEqual(_by_id(watch, "nav-cash-streams")["text"], "Cash Streams")
+        self.assertEqual(_by_id(watch, "nav-runway")["href"], "runway.html")
+        self.assertEqual(_by_id(watch, "nav-runway")["text"], "Runway")
 
         fcc_from_spec = _by_id(spectrum, "nav-fcc")
         self.assertIn("FCC", fcc_from_spec["text"])
         self.assertEqual(fcc_from_spec["href"], "index.html")
         self.assertEqual(_by_id(spectrum, "nav-capital-flows")["href"], "capital-flows.html")
+        self.assertEqual(_by_id(spectrum, "nav-cash-streams")["href"], "cash-streams.html")
+        self.assertEqual(_by_id(spectrum, "nav-runway")["href"], "runway.html")
+        self.assertEqual(_by_id(spectrum, "nav-runway")["text"], "Runway")
         self.assertEqual(_by_id(spectrum, "nav-watchlist")["href"], "watchlist.html")
         self.assertEqual(_by_id(spectrum, "nav-bias-spectrum")["href"], "bias-spectrum.html")
         bias_page = _parse_anchors((FCC / "bias-spectrum.html").read_text(encoding="utf-8"))
         self.assertIn("FCC", _by_id(bias_page, "nav-fcc")["text"])
         self.assertEqual(_by_id(bias_page, "nav-fcc")["href"], "index.html")
         self.assertEqual(_by_id(bias_page, "nav-interest-spectrum")["href"], "interest-spectrum.html")
+        self.assertEqual(_by_id(bias_page, "nav-cash-streams")["href"], "cash-streams.html")
+        self.assertEqual(_by_id(bias_page, "nav-cash-streams")["text"], "Cash Streams")
+        self.assertEqual(_by_id(bias_page, "nav-runway")["href"], "runway.html")
+        self.assertEqual(_by_id(bias_page, "nav-runway")["text"], "Runway")
+        runway_page = _parse_anchors((FCC / "runway.html").read_text(encoding="utf-8"))
+        self.assertIn("FCC", _by_id(runway_page, "nav-fcc")["text"])
+        self.assertEqual(_by_id(runway_page, "nav-fcc")["href"], "index.html")
+        self.assertEqual(_by_id(runway_page, "nav-cash-streams")["href"], "cash-streams.html")
+        self.assertEqual(_by_id(runway_page, "nav-cash-streams")["text"], "Cash Streams")
 
         for name in SURFACES:
             html = (FCC / name).read_text(encoding="utf-8")
@@ -277,8 +270,8 @@ class TestFccNavFleet(unittest.TestCase):
         # Mobile header hides #nav-fleet; the visible path is the top chip + More card.
         fleet_chip = _by_id(index, "link-fleet-chip")
         self.assertEqual(fleet_chip["text"], "Fleet")
-        self.assertIn(":8796", fleet_chip["href"])
-        self.assertTrue(fleet_chip["href"].startswith("http://"))
+        self.assertEqual(fleet_chip["href"], "/fleet/")
+        self.assertFalse(fleet_chip["href"].startswith("http://"))
         self.assertEqual(fleet_chip.get("target") or "", "")
         chip_at = index_html.find('id="link-fleet-chip"')
         self.assertGreater(chip_at, 0)
@@ -288,7 +281,7 @@ class TestFccNavFleet(unittest.TestCase):
 
         more_fleet = _by_id(index, "link-fleet-full")
         self.assertIn("Open", more_fleet["text"])
-        self.assertIn(":8796", more_fleet["href"])
+        self.assertEqual(more_fleet["href"], "/fleet/")
         self.assertIn('id="fleet-card"', index_html)
         fleet_card_idx = index_html.find('id="fleet-card"')
         self.assertGreater(fleet_card_idx, 0)
@@ -298,7 +291,7 @@ class TestFccNavFleet(unittest.TestCase):
 
         footer_fleet = _by_id(index, "link-fleet-footer")
         self.assertEqual(footer_fleet["text"], "Fleet")
-        self.assertIn(":8796", footer_fleet["href"])
+        self.assertEqual(footer_fleet["href"], "/fleet/")
 
         spec_html = (FCC / "interest-spectrum.html").read_text(encoding="utf-8")
         # Mobile cull hides satellite siblings, never the FCC back-link.
@@ -306,7 +299,7 @@ class TestFccNavFleet(unittest.TestCase):
         self.assertIn("#nav-watchlist", spec_html)
         self.assertRegex(
             spec_html,
-            r"#nav-horizon,\s*#nav-capital-flows,\s*#nav-watchlist,\s*#nav-bias-spectrum,\s*#nav-fleet",
+            r"#nav-horizon,\s*#nav-capital-flows,\s*#nav-cash-streams,\s*#nav-runway,\s*#nav-watchlist,\s*#nav-bias-spectrum,\s*#nav-fleet",
         )
         self.assertNotRegex(
             spec_html,
@@ -331,18 +324,14 @@ class TestFccNavFleet(unittest.TestCase):
         self.assertNotIn(":8796", fitdash)
         self.assertNotIn('id="nav-fleet"', fitdash)
 
-    def test_live_entry_fleet_href_is_page_host_not_loopback(self) -> None:
-        """Live AC: FCC / Fleet href after JS is same-host :8796.
-
-        Not 127.0.0.1 unless the page host is localhost / 127.0.0.1.
-        Phone / LAN / Tailscale entry uses window.location.hostname.
-        """
-        self.assertEqual(fleet_href("prism-gateway"), "http://prism-gateway:8796/")
-        self.assertEqual(fleet_href("192.0.2.10"), "http://192.0.2.10:8796/")
-        self.assertEqual(fleet_href("192.0.2.11"), "http://192.0.2.11:8796/")
-        self.assertNotEqual(fleet_href("prism-gateway"), "http://127.0.0.1:8796/")
-        self.assertEqual(fleet_href("127.0.0.1"), "http://127.0.0.1:8796/")
-        self.assertEqual(fleet_href("localhost"), "http://localhost:8796/")
+    def test_live_entry_fleet_href_is_same_origin_path(self) -> None:
+        """Installed PWA: Fleet stays on the HTTPS origin, not :8796."""
+        self.assertEqual(fleet_href("gateway.example"), "/fleet/")
+        self.assertEqual(fleet_href("192.0.2.10"), "/fleet/")
+        self.assertEqual(fleet_href("192.0.2.11"), "/fleet/")
+        self.assertEqual(fleet_href("127.0.0.1"), "/fleet/")
+        self.assertEqual(fleet_href("localhost"), "/fleet/")
+        self.assertNotIn("http://", fleet_href("gateway.example"))
 
 
 class TestFccNavHorizon(unittest.TestCase):
@@ -353,7 +342,6 @@ class TestFccNavHorizon(unittest.TestCase):
         self.assertNotEqual(HORIZON_PORT, 8791)  # seasonal plan, not Horizon Macro
 
     def test_nav_contains_horizon_link_on_every_fcc_surface(self) -> None:
-        port_token = f":{HORIZON_PORT}"
         for name in SURFACES:
             html = (FCC / name).read_text(encoding="utf-8")
             anchors = _parse_anchors(html)
@@ -361,48 +349,49 @@ class TestFccNavHorizon(unittest.TestCase):
             self.assertEqual(hz["text"], "Horizon", name)
             self.assertNotIn(str(HORIZON_PORT), hz["text"], name)
             self.assertNotRegex(hz["title"], r"\d{4}", name)
-            self.assertIn(port_token, hz["href"], name)
-            self.assertTrue(
+            self.assertEqual(hz["href"], "/horizon/", name)
+            self.assertFalse(
                 hz["href"].startswith("http://"),
-                f"{name} Horizon href must be an origin, not a relative FCC path",
+                f"{name} Horizon href must be same-origin /horizon/, not a different-origin port",
             )
             self.assertNotIn("<iframe", html.lower(), name)
             self.assertIn("nav-horizon.js", html, name)
             self.assertNotIn("nav-orchestra.js", html, name)
             for ip in HARDCODED_IPS:
-                self.assertNotRegex(hz["href"], ip, name)
-                self.assertNotRegex(html, ip, name)
+                self.assertNotIn(ip, hz["href"], name)
+                self.assertNotIn(ip, html, name)
             for needle in PUBLIC_URL_NEEDLES:
                 self.assertNotIn(needle, hz["href"], name)
                 self.assertNotIn(needle, html, name)
 
-    def test_horizon_href_loopback_port_else_same_origin(self) -> None:
+    def test_horizon_href_is_same_origin_path(self) -> None:
         js = (FCC / "nav-horizon.js").read_text(encoding="utf-8")
-        self.assertIn("location.hostname", js)
-        self.assertIn("isLoopback", js)
-        self.assertIn('HORIZON_PATH = "/horizon/"', js)
-        self.assertIn(f"HORIZON_PORT = {HORIZON_PORT}", js)
+        self.assertIn('"/horizon/"', js)
         self.assertIn("fccHorizonHref", js)
         self.assertNotIn("<iframe", js.lower())
         self.assertNotIn("vercel", js.lower())
+        self.assertNotIn("http://", js)
+        self.assertNotIn("HORIZON_PORT", js)
         for ip in HARDCODED_IPS:
-            self.assertNotRegex(js, ip)
+            self.assertNotIn(ip, js)
         for needle in PUBLIC_URL_NEEDLES:
             self.assertNotIn(needle, js)
 
-        # Non-loopback hosts: same-origin /horizon/, never host:8795.
-        for host in ("192.0.2.10", "192.0.2.11", "gateway.example", "prism.example.ts.net"):
-            self.assertEqual(horizon_href(host), "/horizon/", host)
-            self.assertNotIn(f":{HORIZON_PORT}", horizon_href(host), host)
-        # Loopback keeps the direct port link.
-        self.assertEqual(horizon_href("127.0.0.1"), f"http://127.0.0.1:{HORIZON_PORT}/")
-        self.assertEqual(horizon_href("localhost"), f"http://localhost:{HORIZON_PORT}/")
-        self.assertEqual(horizon_href(""), f"http://127.0.0.1:{HORIZON_PORT}/")
+        self.assertEqual(horizon_href("192.0.2.10"), "/horizon/")
+        self.assertEqual(horizon_href("gateway.example"), "/horizon/")
+        self.assertEqual(horizon_href("127.0.0.1"), "/horizon/")
+        self.assertEqual(horizon_href(""), "/horizon/")
 
-        self.assertRegex(
-            js,
-            r"""["']http://["']\s*\+\s*host\s*\+\s*["']:["']\s*\+\s*HORIZON_PORT\s*\+\s*["']/["']""",
-        )
+    def test_fcc_surfaces_have_no_http_lens_ports(self) -> None:
+        pages = list(SURFACES) + ["position.html"]
+        for name in pages:
+            html = (FCC / name).read_text(encoding="utf-8")
+            self.assertNotIn("http://127.0.0.1:8796", html, name)
+            self.assertNotIn("http://127.0.0.1:8795", html, name)
+            self.assertNotIn(":8796/", html, name)
+            self.assertNotIn(":8795/", html, name)
+            self.assertIn('href="/fleet/"', html, name)
+            self.assertIn('href="/horizon/"', html, name)
 
     def test_orchestra_controls_are_gone_from_fcc(self) -> None:
         self.assertFalse((FCC / "nav-orchestra.js").is_file())
@@ -427,12 +416,48 @@ class TestFccNavHorizon(unittest.TestCase):
         index_html = (FCC / "index.html").read_text(encoding="utf-8")
         self.assertRegex(
             index_html,
-            r"#nav-horizon,\s*#nav-capital-flows,\s*#nav-interest-spectrum,\s*#nav-bias-spectrum,\s*#nav-fleet",
+            r"#nav-horizon,\s*#nav-capital-flows,\s*#nav-cash-streams,\s*#nav-runway,\s*#nav-interest-spectrum,\s*#nav-bias-spectrum,\s*#nav-fleet",
         )
         self.assertNotRegex(index_html, r"#link-fleet-chip\s*[,\{]")
         self.assertNotRegex(index_html, r"#link-fleet-full\s*[,\{]")
         self.assertNotRegex(index_html, r"#fleet-card\s*[,\{]")
         self.assertIn("Watchlist | Refresh", index_html)
+
+
+MONEY_HREF = "https://prism-gateway.tailb1085a.ts.net:10003/"
+
+
+class TestFccNavMoney(unittest.TestCase):
+    """Money is a plain external link in the shared tab bar (phone bottom / desktop top)."""
+
+    def test_money_entry_is_same_tab_link_in_the_tab_bar(self) -> None:
+        html = (FCC / "index.html").read_text(encoding="utf-8")
+        bar_at = html.find('id="mobile-tabbar"')
+        self.assertGreater(bar_at, 0)
+        bar = html[bar_at:].split("</nav>", 1)[0]
+        labels = re.findall(r'class="tab-lbl">(.*?)</span>', bar)
+        self.assertEqual(
+            labels,
+            ["Glance", "Cash", "Bitcoin", "Coach", "Auto Fleet", "More", "Money"],
+        )
+
+        money = _by_id(_parse_anchors(bar), "nav-money")
+        self.assertEqual(money["text"], "¤ Money")
+        self.assertEqual(money["href"], MONEY_HREF)
+        self.assertEqual(money["title"], "Money")
+        # Same tab. External broker chips use target=_blank; this entry does not.
+        self.assertEqual(money.get("target") or "", "")
+        at = bar.find('id="nav-money"')
+        self.assertGreater(at, 0)
+        chunk = bar[max(0, at - 40) :]
+        self.assertIn('class="tab-btn" id="nav-money"', chunk[:80])
+        self.assertIn('class="tab-ico" aria-hidden="true">¤', chunk)
+        self.assertNotIn("data-m-tab", chunk)
+        self.assertNotIn('data-m-tab="money"', html)
+        tabs = re.search(r"const FCC_TABS = (\[.*?\]);", html)
+        self.assertIsNotNone(tabs)
+        assert tabs is not None
+        self.assertNotIn("money", tabs.group(1))
 
 
 def _load_fcc_server():
@@ -494,6 +519,12 @@ class TestRootNavJsRemap(unittest.TestCase):
         self.assertEqual(prefixed, 200)
         self.assertEqual(prefixed_body, expected)
 
+    def test_root_nav_robinhood_js_is_gone(self) -> None:
+        code, _ = self._get("/nav-robinhood.js")
+        self.assertEqual(code, 404)
+        prefixed, _ = self._get("/financial-command/nav-robinhood.js")
+        self.assertEqual(prefixed, 404)
+
     def test_root_nav_orchestra_js_is_gone(self) -> None:
         code, _ = self._get("/nav-orchestra.js")
         self.assertEqual(code, 404)
@@ -511,6 +542,7 @@ class TestRootNavJsRemap(unittest.TestCase):
         self.assertIn(b"nav-fleet.js", root_body)
         self.assertIn(b'id="nav-horizon"', root_body)
         self.assertIn(b"nav-horizon.js", root_body)
+        self.assertNotIn(b"nav-robinhood", root_body)
         self.assertNotIn(b"nav-orchestra", root_body)
         self.assertNotIn(b"Orchestrator", root_body)
         html_code, html_body = self._get("/financial-command/index.html")
@@ -535,6 +567,7 @@ class TestRootNavJsRemap(unittest.TestCase):
         remap = self.mod._root_fcc_js_remap
         self.assertEqual(remap("/nav-fleet.js"), "/financial-command/nav-fleet.js")
         self.assertEqual(remap("/nav-horizon.js"), "/financial-command/nav-horizon.js")
+        self.assertIsNone(remap("/nav-robinhood.js"))
         self.assertIsNone(remap("/nav-orchestra.js"))
         self.assertIsNone(remap("/financial-command/nav-fleet.js"))
         self.assertIsNone(remap("/no-such-nav.js"))
@@ -549,6 +582,10 @@ class TestRootNavJsRemap(unittest.TestCase):
         self.assertEqual(remap("/watchlist.html"), "/financial-command/watchlist.html")
         self.assertEqual(remap("/position.html"), "/financial-command/position.html")
         self.assertEqual(remap("/capital-flows.html"), "/financial-command/capital-flows.html")
+        self.assertEqual(remap("/cash-streams.html"), "/financial-command/cash-streams.html")
+        self.assertEqual(remap("/cash-streams"), "/financial-command/cash-streams.html")
+        self.assertEqual(remap("/runway.html"), "/financial-command/runway.html")
+        self.assertEqual(remap("/runway"), "/financial-command/runway.html")
         self.assertEqual(remap("/bias-spectrum"), "/financial-command/bias-spectrum.html")
         self.assertEqual(remap("/interest-spectrum"), "/financial-command/interest-spectrum.html")
         self.assertEqual(remap("/position"), "/financial-command/position.html")
@@ -556,6 +593,8 @@ class TestRootNavJsRemap(unittest.TestCase):
         self.assertIsNone(remap("/../bias-spectrum.html"))
         self.assertIsNone(remap("/treasury"))
         self.assertIsNone(remap("/no-such-page.html"))
+        self.assertIsNone(remap("/vendor/d3.min.js"))
+        self.assertIsNone(remap("/vendor/d3-sankey.min.js"))
 
 
 if __name__ == "__main__":

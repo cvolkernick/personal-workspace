@@ -240,12 +240,15 @@
         <div class="sub" id="subtitle">Income → channels (reconstructed)</div>
       </div>
       <div class="controls">
-        <a class="btn" href="http://127.0.0.1:8795/" id="nav-horizon" title="Horizon macro (same host)">Horizon</a>
+        <a class="btn" href="/horizon/" id="nav-horizon" title="Horizon macro (same host)">Horizon</a>
         <a class="btn" href="index.html" id="nav-fcc">← FCC</a>
+        <a class="btn" href="cash-streams.html" id="nav-cash-streams">Cash Streams</a>
+        <a class="btn" href="runway.html" id="nav-runway">Runway</a>
         <a class="btn" href="interest-spectrum.html" id="nav-interest-spectrum">Interest Spectrum</a>
         <a class="btn" href="bias-spectrum.html" id="nav-bias-spectrum">Bias Spectrum</a>
         <a class="btn" href="watchlist.html" id="nav-watchlist">Watchlist</a>
-        <a class="btn" href="http://127.0.0.1:8796/" id="nav-fleet" title="Auto Fleet ops (same host :8796)">Fleet</a>
+        <a class="btn" href="auto-fleet.html" id="nav-auto-fleet" title="Panamerica Auto business financials (FCC tab)">Auto Fleet</a>
+        <a class="btn" href="/fleet/" id="nav-fleet" title="Auto Fleet ops (same origin)">Fleet</a>
         <button type="button" class="primary" id="btn-refresh">Refresh</button>
       </div>
     </div>
@@ -256,7 +259,7 @@
 
     <section class="card">
       <h2>Flow map</h2>
-      <p class="hint">Spine L→R: <strong>Income</strong> → <strong>Liquidity Engine</strong> <em>(X Money ↔ Digital Credit ↔ Margin ↔ JR-strcUSX)</em> → <strong>Deploy</strong>. Turo → X Money; Lyft / GrubHub: Lyft → Digital Credit, GrubHub → X Money; Digital Credit ↔ Margin; Margin ↔ JR-strcUSX. HY ↔ borrowing rotation lives inside each credit card. JR is DC-credit parlay, not HY.</p>
+      <p class="hint">Spine L→R: <strong>Income</strong> → <strong>Liquidity Engine</strong> <em>(X Money ↔ Digital Credit ↔ Margin)</em> → <strong>Deploy</strong>. Turo → X Money; Lyft → X Money; Digital Credit ↔ Margin. HY ↔ borrowing rotation lives inside each credit card.</p>
       <div class="flow-wrap">
         <svg class="flow-svg" id="flow-svg" viewBox="0 0 900 460" role="img" aria-label="Capital flow diagram"></svg>
       </div>
@@ -265,19 +268,18 @@
           <h3>Node borders (in use)</h3>
           <div class="map-legend-grid">
             <div class="leg-item"><span class="swatch-node liq-blue"></span><div><strong>Blue</strong><span class="desc"> — Digital Credit (Morpho · BTC · HY)</span></div></div>
-            <div class="leg-item"><span class="swatch-node liq-gray"></span><div><strong>Gray</strong><span class="desc"> — X Money · Turo · GrubHub</span></div></div>
+            <div class="leg-item"><span class="swatch-node liq-gray"></span><div><strong>Gray</strong><span class="desc"> — X Money · Turo</span></div></div>
             <div class="leg-item"><span class="swatch-node liq-green"></span><div><strong>Green</strong><span class="desc"> — Margin (Agentic · stocks · HY)</span></div></div>
-            <div class="leg-item"><span class="swatch-node liq-amber"></span><div><strong>Amber</strong><span class="desc"> — JR-strcUSX (DC-credit parlay)</span></div></div>
             <div class="leg-item"><span class="swatch-node invest"></span><div><strong>Invest</strong><span class="desc"> — Deploy · Collateral</span></div></div>
             <div class="leg-item"><span class="swatch-node expense"></span><div><strong>Expense</strong><span class="desc"> — Deploy spend</span></div></div>
             <div class="leg-item"><span class="desc"><strong>Purple dashed</strong> — margin extract (not income)</span></div></div>
           </div>
         </div>
         <div>
-          <h3>Layout (v44 · X Money · Digital Credit ↔ Margin ↔ JR-strcUSX)</h3>
+          <h3>Layout (v42 · X Money · Digital Credit ↔ Margin)</h3>
           <div class="map-legend-grid">
-            <div class="leg-item"><span class="desc"><strong>Income</strong> → <strong>LE</strong> (X Money ↔ Digital Credit ↔ Margin ↔ JR-strcUSX) → <strong>Deploy</strong></span></div>
-            <div class="leg-item"><span class="desc">Turo → X Money · Lyft / GrubHub: Lyft → Digital Credit · GrubHub → X Money · ASICs → Digital Credit. X Money ↔ Digital Credit; Digital Credit ↔ Margin; Margin ↔ JR-strcUSX. Deploy from X Money: Fleet · Essential · Collateral · Productive · Consumer.</span></div>
+            <div class="leg-item"><span class="desc"><strong>Income</strong> → <strong>LE</strong> (X Money ↔ Digital Credit ↔ Margin) → <strong>Deploy</strong></span></div>
+            <div class="leg-item"><span class="desc">Turo → X Money · Lyft → X Money · ASICs → Digital Credit. X Money ↔ Digital Credit; Digital Credit ↔ Margin. Deploy from X Money: Essential · Fleet · Collateral · Productive · Consumer.</span></div>
           </div>
         </div>
       </div>
@@ -292,7 +294,7 @@
 
     <section class="card">
       <h2>Open questions / next integrations</h2>
-      <p class="hint">Cadences are set. Braiins: put token in <code>~/.config/braiins/token</code> then <code>python3 treasury/braiins_sync.py</code>.</p>
+      <p class="hint">Cadences are set. Braiins: Pi producer <code>braiins-refresh.timer</code>, token at <code>~/.config/braiins/token</code> on prism-agent (never the repo).</p>
       <ol class="q-list" id="questions"></ol>
       <div id="integrations" class="hint" style="margin-top:0.75rem"></div>
     </section>
@@ -336,26 +338,26 @@
     }
 
     function layoutNodes(data) {
-      // Prefer model: Income → LE (X Money → Digital Credit → Margin → JR-strcUSX) → Deploy
+      // Prefer model: Income → LE (X Money → Digital Credit → Margin) → Deploy
       const layoutCols =
         (data.layout && data.layout.columns) ||
         [
           {
             id: "income",
             label: "Income",
-            ids: ["turo", "lyft", "x_creator", "tread", "asics"],
+            ids: ["turo", "lyft", "x_creator", "panamerica_auto", "asics"],
           },
           {
             id: "liquidity_engine",
             label: "Liquidity Engine",
-            ids: ["x_money", "digital_credit", "margin", "jr_strcusx"],
+            ids: ["x_money", "digital_credit", "margin"],
           },
           {
             id: "deploy",
             label: "Deploy",
             ids: [
-              "bills_fleet",
               "bills_essential",
+              "bills_fleet",
               "bills_collateral",
               "bills_productive",
               "bills_consumer",
@@ -384,7 +386,7 @@
       (data.income_sources || []).forEach((n) => {
         const landing = byId[n.typical_landing];
         const landingLabel =
-          n.landing_label || (landing && landing.label) || n.typical_landing || "";
+          (landing && landing.label) || n.landing_label || n.typical_landing || "";
         const strokeKind =
           n.stroke ||
           (landing && landing.stroke) ||
@@ -555,7 +557,16 @@
       const liveBits = [];
       if (data.live && data.live.lyft_inflow_30d != null) {
         liveBits.push(
-          `Lyft on X Money (recent txs / express) ≈ $${Number(data.live.lyft_inflow_30d).toFixed(2)}`
+          `Lyft / GrubHub on X Money (recent txs / express) ≈ $${Number(data.live.lyft_inflow_30d).toFixed(2)}`
+        );
+      }
+      if (
+        data.live &&
+        data.live.income_by_card_30d &&
+        data.live.income_by_card_30d.panamerica_auto != null
+      ) {
+        liveBits.push(
+          `Panamerica Auto (YNAB Income › Panamerica Auto, 30d) ≈ $${Number(data.live.income_by_card_30d.panamerica_auto).toFixed(2)}`
         );
       }
       if (data.live && data.live.coinbase_funded_monthly_est != null) {
@@ -676,7 +687,7 @@
           bits.push(
             esc(
               brai.notes ||
-                "No braiins_latest.json yet — set token and run: python3 treasury/braiins_sync.py"
+                "No braiins_latest.json yet — Pi producer braiins-refresh.timer (token on prism-agent)"
             )
           );
         }

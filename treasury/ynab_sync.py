@@ -4,7 +4,7 @@
 Accounts:
   - Coinbase One Card (credit) → one_card_latest.json  (actual card spend/liability)
   - RH Checking (checking)     → rh_checking_latest.json (ACH / bank draft float)
-  - X Money (checking/cash)    → x_money_latest.json (YNAB/Plaid; often labeled Checking – ####)
+  - X Money (checking/cash)    → x_money_latest.json (main last-4 + named spaces)
 
 Auth: ~/.config/ynab/token or env YNAB_TOKEN (never commit tokens).
 
@@ -18,13 +18,14 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
@@ -37,9 +38,6 @@ TOKEN_PATHS = (
     Path.home() / ".config" / "ynab" / "token",
     Path.home() / ".config" / "ynab" / "pat",
 )
-YNAB_FEED_NAMES = ("one_card", "rh_checking", "x_money")
-# en-dash / em-dash / minus / hyphen variants YNAB/Plaid mix in "Checking – 2201"
-_DASH_CHARS = ("\u2013", "\u2014", "\u2212", "\u2010", "\u2011")
 
 
 def _now() -> str:
@@ -47,17 +45,9 @@ def _now() -> str:
 
 
 # Re-fetch YNAB if an on-disk snapshot is older than this (matches FCC stale_after_hours).
+# Without this, fetch_rh_checking/fetch_x_money return a "good" cached file forever and
+# as_of freezes → "rh_checking data Nh old" even while launchd is healthy.
 DEFAULT_YNAB_MAX_AGE_HOURS = 6.0
-# YNAB GET ?since_date returns oldest-first. Snapshots keep the newest N, newest-first.
-SNAPSHOT_TX_LIMIT = 50
-
-
-def fold_dashes(name: Optional[str]) -> str:
-    """Lowercase + fold dash glyphs so 'Checking – 2201' matches 'Checking - 2201'."""
-    s = name or ""
-    for ch in _DASH_CHARS:
-        s = s.replace(ch, "-")
-    return " ".join(s.lower().split())
 
 
 def _parse_as_of(raw: Any) -> Optional[datetime]:
@@ -148,9 +138,8 @@ def pick_budget(budgets: List[Dict[str, Any]], prefer_name: Optional[str] = None
     if not budgets:
         raise RuntimeError("No YNAB budgets on this account")
     if prefer_name:
-        want = fold_dashes(prefer_name)
         for b in budgets:
-            if fold_dashes(b.get("name")) == want:
+            if (b.get("name") or "").lower() == prefer_name.lower():
                 return b
     return budgets[0]
 
@@ -165,9 +154,8 @@ def pick_one_card_account(
 ) -> Optional[Dict[str, Any]]:
     open_accts = _open_accounts(accounts)
     if prefer_name:
-        want = fold_dashes(prefer_name)
         for a in open_accts:
-            if fold_dashes(a.get("name")) == want:
+            if (a.get("name") or "").lower() == prefer_name.lower():
                 return a
     scored: List[Tuple[int, Dict[str, Any]]] = []
     for a in open_accts:
@@ -198,9 +186,8 @@ def pick_rh_checking_account(
 ) -> Optional[Dict[str, Any]]:
     open_accts = _open_accounts(accounts)
     if prefer_name:
-        want = fold_dashes(prefer_name)
         for a in open_accts:
-            if fold_dashes(a.get("name")) == want:
+            if (a.get("name") or "").lower() == prefer_name.lower():
                 return a
     scored: List[Tuple[int, Dict[str, Any]]] = []
     for a in open_accts:
@@ -225,74 +212,152 @@ def pick_rh_checking_account(
     return None
 
 
+_LAST4_RE = re.compile(r"(\d{4})\s*$")
+
+
+def account_last4(name: Optional[str]) -> Optional[str]:
+    """Trailing four digits from a YNAB account name (e.g. 'Main – 2201' → '2201')."""
+    if not name:
+        return None
+    m = _LAST4_RE.search(str(name).strip())
+    return m.group(1) if m else None
+
+
+def _norm_last4(value: Optional[str]) -> Optional[str]:
+    if value is None:
+        return None
+    s = str(value).strip()
+    if re.fullmatch(r"\d{4}", s):
+        return s
+    return account_last4(s)
+
+
+def _as_last4_set(values: Optional[Iterable[Any]]) -> set:
+    out = set()
+    for v in values or []:
+        n = _norm_last4(str(v) if v is not None else None)
+        if n:
+            out.add(n)
+    return out
+
+
+def _is_rh_name(name: str) -> bool:
+    low = name.lower()
+    return "rh" in low or "robinhood" in low
+
+
+def _x_money_name_hit(name: str) -> bool:
+    low = name.lower()
+    return "x money" in low or "xmoney" in low.replace(" ", "") or "x-money" in low
+
+
 def pick_x_money_account(
     accounts: List[Dict[str, Any]],
     prefer_name: Optional[str] = None,
     *,
-    prefer_id: Optional[str] = None,
     exclude_ids: Optional[set] = None,
+    prefer_last4: Optional[str] = None,
+    exclude_last4: Optional[Iterable[Any]] = None,
 ) -> Optional[Dict[str, Any]]:
-    """Pick X Money. Id pin first, then dash-normalized name, then leftover non-RH checking."""
+    """Pick X Money main. Last-4 pin beats leftover-checking name heuristics.
+
+    Plaid used to label the sleeve ``Checking – ####``. It is now ``Main – 2201``.
+    Scoring leftover checkings by the word "checking" will steal Navy Federal
+    (EveryDay Checking – 8680) when several X Money spaces exist — do not guess
+    when more than one leftover checking remains.
+    """
     open_accts = _open_accounts(accounts)
     exclude_ids = exclude_ids or set()
-    pinned = bool(prefer_id or prefer_name)
-    if prefer_id:
-        for a in open_accts:
-            if a.get("id") == prefer_id:
-                return a
-    if prefer_name:
-        want = fold_dashes(prefer_name)
-        for a in open_accts:
-            if fold_dashes(a.get("name")) == want:
-                return a
-    if pinned:
-        # Closed/renamed pin must miss — do not steal another leftover checking.
-        return None
-    scored: List[Tuple[int, Dict[str, Any]]] = []
-    for a in open_accts:
+    excluded_last4 = _as_last4_set(exclude_last4)
+    want_last4 = _norm_last4(prefer_last4) or _norm_last4(prefer_name)
+
+    def _eligible(a: Dict[str, Any]) -> bool:
         if a.get("id") in exclude_ids:
-            continue
-        name = (a.get("name") or "").lower()
-        # Never pick RH Checking as X Money
-        if "rh" in name or "robinhood" in name:
-            continue
+            return False
+        name = a.get("name") or ""
+        if _is_rh_name(name):
+            return False
+        n4 = account_last4(name)
+        if n4 and n4 in excluded_last4:
+            return False
+        return True
+
+    candidates = [a for a in open_accts if _eligible(a)]
+
+    if prefer_name:
+        want = prefer_name.lower()
+        for a in candidates:
+            if (a.get("name") or "").lower() == want:
+                return a
+
+    if want_last4:
+        for a in candidates:
+            if account_last4(a.get("name")) == want_last4:
+                return a
+        # Explicit last-4 / renamed-name pin missed — do not guess EveryDay.
+        return None
+
+    scored: List[Tuple[int, Dict[str, Any]]] = []
+    leftover: List[Dict[str, Any]] = []
+    for a in candidates:
+        name = a.get("name") or ""
         if a.get("type") not in ("checking", "cash", "savings", None):
-            if not any(k in name for k in ("x money", "xmoney", "x-money")):
+            if not _x_money_name_hit(name):
                 continue
-        score = 0
-        if "x money" in name or "xmoney" in name.replace(" ", "") or "x-money" in name:
-            score += 10
+        if _x_money_name_hit(name):
+            scored.append((10, a))
+            continue
         if a.get("type") in ("checking", "cash"):
-            score += 2
-        if "checking" in name:
-            score += 2
-        if "cash" in name:
-            score += 1
-        if score:
-            scored.append((score, a))
+            leftover.append(a)
     if scored:
         scored.sort(key=lambda x: -x[0])
         return scored[0][1]
+    if len(leftover) == 1:
+        return leftover[0]
     return None
 
 
-def closed_pin_reason(
+def pick_x_money_spaces(
     accounts: List[Dict[str, Any]],
+    space_names: Optional[Iterable[str]] = None,
     *,
-    prefer_id: Optional[str] = None,
-    prefer_name: Optional[str] = None,
-) -> Optional[str]:
-    """If the pinned id/name exists but is closed/deleted, explain the miss."""
-    for a in accounts:
-        if prefer_id and a.get("id") == prefer_id:
-            if a.get("closed") or a.get("deleted"):
-                state = "deleted" if a.get("deleted") else "closed"
-                return f"YNAB account id {prefer_id} is {state} ({a.get('name')})"
-        if prefer_name and fold_dashes(a.get("name")) == fold_dashes(prefer_name):
-            if a.get("closed") or a.get("deleted"):
-                state = "deleted" if a.get("deleted") else "closed"
-                return f"YNAB account {a.get('name')} is {state}"
-    return None
+    exclude_ids: Optional[set] = None,
+    exclude_last4: Optional[Iterable[Any]] = None,
+) -> List[Dict[str, Any]]:
+    """Match configured X Money space names (prefix or last-4), skipping main/RH/excluded."""
+    open_accts = _open_accounts(accounts)
+    used = set(exclude_ids or set())
+    excluded_last4 = _as_last4_set(exclude_last4)
+    picked: List[Dict[str, Any]] = []
+    for raw in space_names or []:
+        want = str(raw or "").strip()
+        if not want:
+            continue
+        want_low = want.lower()
+        want_last4 = _norm_last4(want)
+        match: Optional[Dict[str, Any]] = None
+        for a in open_accts:
+            if a.get("id") in used:
+                continue
+            name = a.get("name") or ""
+            if _is_rh_name(name):
+                continue
+            n4 = account_last4(name)
+            if n4 and n4 in excluded_last4:
+                continue
+            if a.get("type") not in ("checking", "cash", "savings", None):
+                continue
+            low = name.lower()
+            if low == want_low or low.startswith(want_low) or want_low in low:
+                match = a
+                break
+            if want_last4 and n4 == want_last4:
+                match = a
+                break
+        if match:
+            used.add(match.get("id"))
+            picked.append(match)
+    return picked
 
 
 def _summarize_txs(
@@ -300,7 +365,7 @@ def _summarize_txs(
     *,
     account_type: str,
 ) -> Tuple[List[Dict[str, Any]], float, float]:
-    """Return (txs_out, spend_30d, inflow_30d). txs_out preserves input/API order."""
+    """Return (txs_out, spend_30d, inflow_30d)."""
     txs_out: List[Dict[str, Any]] = []
     spend_30d = 0.0
     inflow_30d = 0.0
@@ -319,10 +384,7 @@ def _summarize_txs(
             "memo": t.get("memo"),
             "cleared": t.get("cleared"),
             "approved": t.get("approved"),
-            "category_id": t.get("category_id"),
             "category_name": t.get("category_name"),
-            "transfer_account_id": t.get("transfer_account_id"),
-            "transfer_transaction_id": t.get("transfer_transaction_id"),
         }
         txs_out.append(entry)
         try:
@@ -351,20 +413,6 @@ def _summarize_txs(
     return txs_out, round(spend_30d, 2), round(inflow_30d, 2)
 
 
-def _newest_snapshot_txs(
-    txs_out: List[Dict[str, Any]],
-    *,
-    limit: int = SNAPSHOT_TX_LIMIT,
-) -> List[Dict[str, Any]]:
-    """Keep the newest N txs, newest-first. YNAB / _summarize_txs preserve oldest-first API order."""
-    ordered = sorted(
-        txs_out,
-        key=lambda t: (str(t.get("date") or ""), str(t.get("id") or "")),
-        reverse=True,
-    )
-    return ordered[:limit]
-
-
 def normalize_one_card(
     account: Dict[str, Any],
     transactions: List[Dict[str, Any]],
@@ -378,6 +426,8 @@ def normalize_one_card(
     if account.get("type") == "creditCard":
         balance_owed = abs(raw)
     txs_out, spend_30d, payments_30d = _summarize_txs(transactions, account_type="creditCard")
+    tx_dates = [str(t.get("date")) for t in txs_out if t.get("date")]
+    balance_as_of = max(tx_dates) if tx_dates else None
     return {
         "source": source,
         "as_of": _now(),
@@ -392,6 +442,7 @@ def normalize_one_card(
         "balance_raw": raw,
         "balance_owed": round(balance_owed, 2),
         "card_balance": round(balance_owed, 2),
+        "balance_as_of": balance_as_of,
         "available_credit": None,
         "card_available_credit": None,
         "cleared_balance": milli_to_units(account.get("cleared_balance")),
@@ -399,7 +450,7 @@ def normalize_one_card(
         "spend_30d": spend_30d,
         "payments_30d": payments_30d,
         "transaction_count": len(txs_out),
-        "transactions": _newest_snapshot_txs(txs_out),
+        "transactions": txs_out[:50],
         "notes": (
             "Card data via YNAB (Plaid). Available credit not exposed by YNAB; "
             "set card_available_credit in config if needed."
@@ -417,6 +468,8 @@ def normalize_rh_checking(
 ) -> Dict[str, Any]:
     """Checking account: balance is available cash (positive)."""
     raw = account_balance_units(account)
+    cash = max(0.0, raw) if account.get("type") in ("checking", "cash", "savings") else raw
+    # if overdraft negative, surface available as 0 and note
     available = raw if raw >= 0 else 0.0
     txs_out, spend_30d, inflow_30d = _summarize_txs(
         transactions, account_type=account.get("type") or "checking"
@@ -440,7 +493,7 @@ def normalize_rh_checking(
         "spend_30d": spend_30d,
         "inflow_30d": inflow_30d,
         "transaction_count": len(txs_out),
-        "transactions": _newest_snapshot_txs(txs_out),
+        "transactions": txs_out[:50],
         "notes": (
             "Robinhood Checking via YNAB/Plaid — actual ACH/checking balance and txs. "
             "Prefer this over brokerage MCP cash for bill-pay float."
@@ -456,7 +509,7 @@ def normalize_x_money(
     budget_name: str,
     source: str = "ynab",
 ) -> Dict[str, Any]:
-    """X Money cash/checking via YNAB (Plaid). Balance is available cash (positive)."""
+    """X Money cash/checking via YNAB (Plaid). ``cash`` is signed; ``available`` is clamped."""
     raw = account_balance_units(account)
     available = raw if raw >= 0 else 0.0
     txs_out, spend_30d, inflow_30d = _summarize_txs(
@@ -474,19 +527,50 @@ def normalize_x_money(
         "direct_import_linked": account.get("direct_import_linked"),
         "direct_import_in_error": account.get("direct_import_in_error"),
         "balance_raw": raw,
-        "cash": round(available, 2),
+        "cash": round(raw, 2),
         "available": round(available, 2),
         "cleared_balance": milli_to_units(account.get("cleared_balance")),
         "uncleared_balance": milli_to_units(account.get("uncleared_balance")),
         "spend_30d": spend_30d,
         "inflow_30d": inflow_30d,
         "transaction_count": len(txs_out),
-        "transactions": _newest_snapshot_txs(txs_out),
+        "transactions": txs_out[:50],
         "notes": (
-            "X Money via YNAB/Plaid. Plaid may label the account as 'Checking – ####'. "
-            "Cash sleeve separate from RH Checking ACH float."
+            "X Money via YNAB/Plaid. Main is last-4 2201 (Main – 2201); named spaces "
+            "are separate sleeves. EveryDay Checking – 8680 is Navy Federal, not X Money. "
+            "cash is signed (overdraft visible); available is max(0, cash). "
+            "Product pays ~6% APY on cash (see config ynab.x_money_apy_est)."
         ),
     }
+
+
+def _space_brief(snap: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "account_id": snap.get("account_id"),
+        "account_name": snap.get("account_name"),
+        "last4": account_last4(snap.get("account_name")),
+        "cash": snap.get("cash"),
+        "available": snap.get("available"),
+        "spend_30d": snap.get("spend_30d"),
+        "inflow_30d": snap.get("inflow_30d"),
+    }
+
+
+def _roll_up_x_money(
+    main: Dict[str, Any], space_snaps: List[Dict[str, Any]]
+) -> Dict[str, Any]:
+    """Keep main identity; cash/spend become main + spaces. Overdraft on main still counts."""
+    out = dict(main)
+    out["main_cash"] = main.get("cash")
+    out["spaces"] = [_space_brief(s) for s in space_snaps]
+    if not space_snaps:
+        return out
+    parts = [main, *space_snaps]
+    out["cash"] = round(sum(float(p.get("cash") or 0) for p in parts), 2)
+    out["available"] = round(sum(float(p.get("available") or 0) for p in parts), 2)
+    out["spend_30d"] = round(sum(float(p.get("spend_30d") or 0) for p in parts), 2)
+    out["inflow_30d"] = round(sum(float(p.get("inflow_30d") or 0) for p in parts), 2)
+    return out
 
 
 def _load_budget_context(
@@ -507,7 +591,6 @@ def _fetch_account_txs(
     account_id: str,
     since: str,
 ) -> List[Dict[str, Any]]:
-    # YNAB returns this list oldest-first for since_date; callers must not treat [:N] as newest.
     return (
         ynab_get(
             f"/budgets/{budget_id}/accounts/{account_id}/transactions",
@@ -520,23 +603,6 @@ def _fetch_account_txs(
     )
 
 
-def _account_error(
-    *,
-    live_error: str,
-    budget_name: str,
-    open_names: List[Any],
-    token_source: Optional[str],
-) -> Dict[str, Any]:
-    return {
-        "source": "ynab",
-        "as_of": _now(),
-        "live_error": live_error,
-        "budget_name": budget_name,
-        "accounts": open_names,
-        "token_source": token_source,
-    }
-
-
 def sync_ynab(
     *,
     since: Optional[str] = None,
@@ -544,7 +610,6 @@ def sync_ynab(
     one_card_account_name: Optional[str] = None,
     checking_account_name: Optional[str] = None,
     x_money_account_name: Optional[str] = None,
-    x_money_account_id: Optional[str] = None,
     token: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Sync One Card + RH Checking + X Money; return all payloads."""
@@ -563,7 +628,9 @@ def sync_ynab(
     one_card_account_name = one_card_account_name or ynab_cfg.get("account_name")
     checking_account_name = checking_account_name or ynab_cfg.get("checking_account_name")
     x_money_account_name = x_money_account_name or ynab_cfg.get("x_money_account_name")
-    x_money_account_id = x_money_account_id or ynab_cfg.get("x_money_account_id")
+    x_money_account_last4 = ynab_cfg.get("x_money_account_last4")
+    x_money_space_names = ynab_cfg.get("x_money_space_names") or []
+    x_money_exclude_last4 = ynab_cfg.get("x_money_exclude_last4") or []
     since = since or ynab_cfg.get("since") or (date.today() - timedelta(days=90)).isoformat()
 
     budget, accounts, bid = _load_budget_context(tok, budget_name=budget_name)
@@ -579,12 +646,14 @@ def sync_ynab(
         one_card["token_source"] = tok_src
         one_card["since"] = since
     else:
-        one_card = _account_error(
-            live_error="no Coinbase One Card account found in YNAB",
-            budget_name=bname,
-            open_names=open_names,
-            token_source=tok_src,
-        )
+        one_card = {
+            "source": "ynab",
+            "as_of": _now(),
+            "live_error": "no Coinbase One Card account found in YNAB",
+            "budget_name": bname,
+            "accounts": open_names,
+            "token_source": tok_src,
+        }
 
     chk_acct = pick_rh_checking_account(accounts, prefer_name=checking_account_name)
     if chk_acct:
@@ -595,19 +664,22 @@ def sync_ynab(
         rh_checking["token_source"] = tok_src
         rh_checking["since"] = since
     else:
-        rh_checking = _account_error(
-            live_error="no RH Checking / Robinhood checking account found in YNAB",
-            budget_name=bname,
-            open_names=open_names,
-            token_source=tok_src,
-        )
+        rh_checking = {
+            "source": "ynab",
+            "as_of": _now(),
+            "live_error": "no RH Checking / Robinhood checking account found in YNAB",
+            "budget_name": bname,
+            "accounts": open_names,
+            "token_source": tok_src,
+        }
 
     exclude = {chk_acct["id"]} if chk_acct and chk_acct.get("id") else set()
     xm_acct = pick_x_money_account(
         accounts,
         prefer_name=x_money_account_name,
-        prefer_id=x_money_account_id,
         exclude_ids=exclude,
+        prefer_last4=x_money_account_last4,
+        exclude_last4=x_money_exclude_last4,
     )
     if xm_acct:
         txs = _fetch_account_txs(tok, bid, xm_acct["id"], since)
@@ -616,16 +688,33 @@ def sync_ynab(
         )
         x_money["token_source"] = tok_src
         x_money["since"] = since
-    else:
-        x_money = _account_error(
-            live_error=closed_pin_reason(
-                accounts, prefer_id=x_money_account_id, prefer_name=x_money_account_name
-            )
-            or "no X Money / non-RH checking account found in YNAB",
-            budget_name=bname,
-            open_names=open_names,
-            token_source=tok_src,
+        space_exclude = set(exclude)
+        if xm_acct.get("id"):
+            space_exclude.add(xm_acct["id"])
+        space_accts = pick_x_money_spaces(
+            accounts,
+            x_money_space_names,
+            exclude_ids=space_exclude,
+            exclude_last4=x_money_exclude_last4,
         )
+        space_snaps: List[Dict[str, Any]] = []
+        for sp in space_accts:
+            sp_txs = _fetch_account_txs(tok, bid, sp["id"], since)
+            space_snaps.append(
+                normalize_x_money(
+                    sp, sp_txs, budget_id=bid, budget_name=bname, source="ynab"
+                )
+            )
+        x_money = _roll_up_x_money(x_money, space_snaps)
+    else:
+        x_money = {
+            "source": "ynab",
+            "as_of": _now(),
+            "live_error": "no X Money / non-RH checking account found in YNAB",
+            "budget_name": bname,
+            "accounts": open_names,
+            "token_source": tok_src,
+        }
 
     return {
         "one_card": one_card,
@@ -659,176 +748,16 @@ def write_x_money_snapshot(data: Dict[str, Any], path: Optional[Path] = None) ->
     return out
 
 
-def _is_bad_payload(data: Dict[str, Any]) -> bool:
-    if not data:
-        return True
-    return data.get("source") == "empty" or bool(data.get("live_error"))
-
-
-def _prior_is_good(existing: Optional[Dict[str, Any]]) -> bool:
-    return bool(
-        existing
-        and existing.get("source") not in (None, "empty")
-        and not existing.get("live_error")
-    )
-
-
-def _safe_write(
-    writer: Any,
-    data: Dict[str, Any],
-    path: Path,
-) -> Dict[str, Any]:
-    """Write live payload, or preserve a good prior file and surface the skip reason.
-
-    Never clobber Mac-pushed / prior-good snapshots with empty error shells.
-    The on-disk file stays intact; the returned dict reports live_error + preserved.
-    """
-    if _is_bad_payload(data):
-        existing = load_json(path)
-        if _prior_is_good(existing):
-            reason = data.get("live_error") or f"{path.name}: empty payload, preserved prior snapshot"
-            return {
-                "path": path,
-                "preserved": True,
-                "skip_reason": reason,
-                "payload": data,
-            }
-    dest = writer(data, path)
-    return {
-        "path": dest,
-        "preserved": False,
-        "skip_reason": None,
-        "payload": data,
-    }
-
-
-def _write_ynab_bundle(
-    bundle: Dict[str, Any],
-    *,
-    directory: Optional[Path] = None,
-) -> Dict[str, Dict[str, Any]]:
-    d = directory or SNAPSHOTS_DIR
-    writers = {
-        "one_card": write_one_card_snapshot,
-        "rh_checking": write_rh_checking_snapshot,
-        "x_money": write_x_money_snapshot,
-    }
-    files = {
-        "one_card": "one_card_latest.json",
-        "rh_checking": "rh_checking_latest.json",
-        "x_money": "x_money_latest.json",
-    }
-    out: Dict[str, Dict[str, Any]] = {}
-    for name in YNAB_FEED_NAMES:
-        payload = bundle.get(name) or {}
-        out[name] = _safe_write(writers[name], payload, d / files[name])
-    return out
-
-
-def feed_status(
-    payload: Dict[str, Any],
-    *,
-    preserved: bool = False,
-    skip_reason: Optional[str] = None,
-    disk: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
-    """Per-feed operator report: {as_of, token_source, live_error|preserved}."""
-    src = disk if (preserved and disk) else payload
-    out: Dict[str, Any] = {
-        "as_of": src.get("as_of"),
-        "token_source": src.get("token_source"),
-    }
-    err = payload.get("live_error")
-    if err:
-        out["live_error"] = err
-    if preserved:
-        out["preserved"] = skip_reason or "soft-preserve prior snapshot"
-    return out
-
-
-def ynab_feeds_clean(report: Any) -> bool:
-    """True only when every feed is live-clean (no live_error, no preserved)."""
-    if report == "ok":
-        return True
-    if not isinstance(report, dict):
-        return False
-    for name in YNAB_FEED_NAMES:
-        feed = report.get(name)
-        if not isinstance(feed, dict):
-            return False
-        if feed.get("live_error") or feed.get("preserved"):
-            return False
-    return True
-
-
-def ynab_feed_soft_preserved(report: Any, feed: str = "x_money") -> bool:
-    if not isinstance(report, dict):
-        return False
-    item = report.get(feed)
-    if not isinstance(item, dict):
-        return False
-    return bool(item.get("preserved"))
-
-
-def _report_from_writes(
-    bundle: Dict[str, Any],
-    writes: Dict[str, Dict[str, Any]],
-) -> Dict[str, Any]:
-    report: Dict[str, Any] = {}
-    for name in YNAB_FEED_NAMES:
-        wr = writes.get(name) or {}
-        payload = bundle.get(name) or wr.get("payload") or {}
-        disk = load_json(wr["path"]) if wr.get("path") else None
-        report[name] = feed_status(
-            payload,
-            preserved=bool(wr.get("preserved")),
-            skip_reason=wr.get("skip_reason"),
-            disk=disk,
-        )
-    return report
-
-
-def sync_and_write_report(**kwargs: Any) -> Dict[str, Any]:
-    """Live sync + safe writes. Always a per-feed report — never a bare 'ok'."""
-    try:
-        bundle = sync_ynab(**kwargs)
-    except Exception as e:
-        err = {
-            "as_of": _now(),
-            "token_source": None,
-            "live_error": str(e),
-        }
-        return {name: dict(err) for name in YNAB_FEED_NAMES}
-    writes = _write_ynab_bundle(bundle)
-    return _report_from_writes(bundle, writes)
-
-
-def _attach_live_error(
-    file_data: Optional[Dict[str, Any]],
-    err: str,
-    *,
-    preserved: bool = False,
-    skip_reason: Optional[str] = None,
-    fallback: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
-    """Return existing (or fallback) with live_error attached — never drop the error."""
-    if file_data:
-        out = dict(file_data)
-        out.setdefault("source", out.get("source") or "snapshot")
-        out["live_error"] = err
-        if preserved:
-            out["preserved"] = skip_reason or err
-        return out
-    if fallback:
-        out = dict(fallback)
-        out["live_error"] = err
-        return out
-    return {
-        "source": "empty",
-        "as_of": _now(),
-        "cash": None,
-        "live_error": err,
-    }
+def _write_ynab_bundle(bundle: Dict[str, Any]) -> None:
+    one = bundle.get("one_card") or {}
+    rh = bundle.get("rh_checking") or {}
+    xm = bundle.get("x_money") or {}
+    if one.get("source") != "empty":
+        write_one_card_snapshot(one)
+    if rh.get("source") != "empty":
+        write_rh_checking_snapshot(rh)
+    if xm.get("source") != "empty":
+        write_x_money_snapshot(xm)
 
 
 def fetch_one_card(
@@ -840,27 +769,22 @@ def fetch_one_card(
     err = None
     if prefer_live:
         try:
+            # Full sync writes all YNAB snapshots
             bundle = sync_ynab()
             one = bundle["one_card"]
-            writes = _write_ynab_bundle(bundle, directory=snap_path.parent)
+            _write_ynab_bundle(bundle)
             if not one.get("live_error"):
                 return one
             err = one.get("live_error")
-            wr = writes.get("one_card") or {}
-            return _attach_live_error(
-                load_json(snap_path),
-                err,
-                preserved=bool(wr.get("preserved")),
-                skip_reason=wr.get("skip_reason"),
-                fallback=one,
-            )
         except Exception as e:
             err = str(e)
     file_data = load_json(snap_path)
     if file_data:
-        return _attach_live_error(file_data, err) if err else (
-            dict(file_data, **{"source": file_data.get("source") or "snapshot"})
-        )
+        out = dict(file_data)
+        out.setdefault("source", out.get("source") or "snapshot")
+        if err:
+            out["live_error"] = err
+        return out
     return {
         "source": "empty",
         "as_of": _now(),
@@ -877,7 +801,12 @@ def fetch_rh_checking(
     snapshot_path: Optional[Path] = None,
     max_age_hours: float = DEFAULT_YNAB_MAX_AGE_HOURS,
 ) -> Dict[str, Any]:
-    """Load RH Checking; re-sync when missing/error/aged. Live errors stay attached."""
+    """Load RH Checking snapshot; re-sync when missing/error/older than max_age_hours.
+
+    Intent: after one_card live sync writes the YNAB bundle, a fresh file is reused.
+    Previously we reused *any* non-error file forever, so as_of froze and FCC
+    reported multi-day rh_checking staleness while the job still looked healthy.
+    """
     snap_path = snapshot_path or (SNAPSHOTS_DIR / "rh_checking_latest.json")
     if prefer_live:
         existing = load_json(snap_path)
@@ -885,28 +814,23 @@ def fetch_rh_checking(
             try:
                 bundle = sync_ynab()
                 rh = bundle["rh_checking"]
-                writes = _write_ynab_bundle(bundle, directory=snap_path.parent)
+                _write_ynab_bundle(bundle)
                 if not rh.get("live_error"):
                     return rh
-                wr = writes.get("rh_checking") or {}
-                return _attach_live_error(
-                    load_json(snap_path),
-                    rh.get("live_error") or "RH Checking live error",
-                    preserved=bool(wr.get("preserved")),
-                    skip_reason=wr.get("skip_reason"),
-                    fallback=rh,
-                )
             except Exception as e:
-                return _attach_live_error(
-                    load_json(snap_path),
-                    str(e),
-                    fallback={
-                        "source": "empty",
-                        "as_of": _now(),
-                        "cash": None,
-                        "live_error": str(e),
-                    },
-                )
+                err = str(e)
+                file_data = load_json(snap_path)
+                if file_data:
+                    out = dict(file_data)
+                    out["live_error"] = err
+                    return out
+                return {
+                    "source": "empty",
+                    "as_of": _now(),
+                    "cash": None,
+                    "live_error": err,
+                }
+        # Prefer existing file only when still within max_age_hours
         if existing and not existing.get("live_error"):
             out = dict(existing)
             out.setdefault("source", out.get("source") or "snapshot")
@@ -930,7 +854,7 @@ def fetch_x_money(
     snapshot_path: Optional[Path] = None,
     max_age_hours: float = DEFAULT_YNAB_MAX_AGE_HOURS,
 ) -> Dict[str, Any]:
-    """Load X Money; re-sync when aged/missing. Live errors stay attached (never silent stale)."""
+    """Load X Money snapshot (written by full YNAB sync); re-sync when aged/missing."""
     snap_path = snapshot_path or (SNAPSHOTS_DIR / "x_money_latest.json")
     if prefer_live:
         existing = load_json(snap_path)
@@ -938,28 +862,22 @@ def fetch_x_money(
             try:
                 bundle = sync_ynab()
                 xm = bundle["x_money"]
-                writes = _write_ynab_bundle(bundle, directory=snap_path.parent)
+                _write_ynab_bundle(bundle)
                 if not xm.get("live_error"):
                     return xm
-                wr = writes.get("x_money") or {}
-                return _attach_live_error(
-                    load_json(snap_path),
-                    xm.get("live_error") or "X Money live error",
-                    preserved=bool(wr.get("preserved")),
-                    skip_reason=wr.get("skip_reason"),
-                    fallback=xm,
-                )
             except Exception as e:
-                return _attach_live_error(
-                    load_json(snap_path),
-                    str(e),
-                    fallback={
-                        "source": "empty",
-                        "as_of": _now(),
-                        "cash": None,
-                        "live_error": str(e),
-                    },
-                )
+                err = str(e)
+                file_data = load_json(snap_path)
+                if file_data:
+                    out = dict(file_data)
+                    out["live_error"] = err
+                    return out
+                return {
+                    "source": "empty",
+                    "as_of": _now(),
+                    "cash": None,
+                    "live_error": err,
+                }
         if existing and not existing.get("live_error"):
             out = dict(existing)
             out.setdefault("source", out.get("source") or "snapshot")
@@ -986,27 +904,91 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--account-name", help="Prefer this One Card account name")
     parser.add_argument("--checking-account-name", help="Prefer this RH checking account name")
     parser.add_argument("--x-money-account-name", help="Prefer this X Money account name")
-    parser.add_argument("--x-money-account-id", help="Prefer this X Money account id")
     args = parser.parse_args(argv)
-    report = sync_and_write_report(
-        since=args.since,
-        budget_name=args.budget_name,
-        one_card_account_name=args.account_name,
-        checking_account_name=args.checking_account_name,
-        x_money_account_name=args.x_money_account_name,
-        x_money_account_id=args.x_money_account_id,
+    try:
+        bundle = sync_ynab(
+            since=args.since,
+            budget_name=args.budget_name,
+            one_card_account_name=args.account_name,
+            checking_account_name=args.checking_account_name,
+            x_money_account_name=args.x_money_account_name,
+        )
+    except Exception as e:
+        print(json.dumps({"ok": False, "error": str(e)}), file=sys.stderr)
+        return 1
+
+    one = bundle["one_card"]
+    rh = bundle["rh_checking"]
+    xm = bundle["x_money"]
+    # Never clobber Mac-pushed (or prior good) snapshots with empty error shells.
+    # Pi FCC has no YNAB token; Refresh used to wipe cash feeds to source=empty.
+    def _safe_write(writer, data: Dict[str, Any], name: str) -> Path:
+        path = SNAPSHOTS_DIR / name
+        bad = data.get("source") == "empty" or bool(data.get("live_error"))
+        if bad:
+            existing = load_json(path)
+            if (
+                existing
+                and existing.get("source") not in (None, "empty")
+                and not existing.get("live_error")
+            ):
+                return path  # preserve good file on disk
+        return writer(data)
+
+    p1 = _safe_write(write_one_card_snapshot, one, "one_card_latest.json")
+    p2 = _safe_write(write_rh_checking_snapshot, rh, "rh_checking_latest.json")
+    p3 = _safe_write(write_x_money_snapshot, xm, "x_money_latest.json")
+    one = load_json(p1) or one
+    rh = load_json(p2) or rh
+    xm = load_json(p3) or xm
+    ok = (
+        (one.get("source") not in (None, "empty") and not one.get("live_error"))
+        or (rh.get("source") not in (None, "empty") and not rh.get("live_error"))
+        or (xm.get("source") not in (None, "empty") and not xm.get("live_error"))
     )
-    clean = ynab_feeds_clean(report)
     print(
         json.dumps(
             {
-                "ok": clean,
-                "one_card": report.get("one_card"),
-                "rh_checking": report.get("rh_checking"),
-                "x_money": report.get("x_money"),
+                "ok": bool(ok),
+                "one_card": {
+                    "path": str(p1),
+                    "account": one.get("account_name"),
+                    "balance_owed": one.get("balance_owed"),
+                    "spend_30d": one.get("spend_30d"),
+                    "tx_count": one.get("transaction_count"),
+                    "error": one.get("live_error"),
+                },
+                "rh_checking": {
+                    "path": str(p2),
+                    "account": rh.get("account_name"),
+                    "cash": rh.get("cash"),
+                    "spend_30d": rh.get("spend_30d"),
+                    "tx_count": rh.get("transaction_count"),
+                    "error": rh.get("live_error"),
+                },
+                "x_money": {
+                    "path": str(p3),
+                    "account": xm.get("account_name"),
+                    "cash": xm.get("cash"),
+                    "main_cash": xm.get("main_cash"),
+                    "spaces": [
+                        {
+                            "account": s.get("account_name"),
+                            "cash": s.get("cash"),
+                        }
+                        for s in (xm.get("spaces") or [])
+                    ],
+                    "spend_30d": xm.get("spend_30d"),
+                    "tx_count": xm.get("transaction_count"),
+                    "error": xm.get("live_error"),
+                },
+                "accounts_seen": bundle.get("accounts"),
             },
             indent=2,
         )
+    )
+    clean = (
+        not one.get("live_error") and not rh.get("live_error") and not xm.get("live_error")
     )
     return 0 if clean else 1
 

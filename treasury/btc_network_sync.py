@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Bitcoin network hashrate + difficulty from mempool.space (public, no auth).
+"""Bitcoin network hashrate, difficulty, and hashprice from mempool.space (public, no auth).
 
 Writes treasury/snapshots/btc_network_latest.json. Used by FCC Bitcoin tab charts.
+Hashprice is derived (not a paid index): 144 × (3.125 + 144-block avg fees) × BTC_USD
+÷ 3-day average hashrate in PH/s. HP7 is the 7-day SMA of that daily series.
 
 Usage:
   python3 treasury/btc_network_sync.py
@@ -24,11 +26,28 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from treasury.adapters import SNAPSHOTS_DIR, load_json, save_json  # noqa: E402
+from treasury.miner_buy_signal import (  # noqa: E402
+    attach_current_hashprice,
+    build_daily_hashprice,
+    build_miner_signal,
+    day_floor,
+    format_hashprice,
+    load_signal_config,
+    prices_to_daily_usd,
+    reward_from_stats,
+    rewards_to_daily_btc,
+    seconds_per_block_from_adjustment,
+    three_day_avg_hashrate_ph,
+)
 
 # mempool documents 1m/3m/6m/1y/2y/3y; omit/all returns the full series so the
 # FCC 5y range is not truncated. /5y currently aliases to all-time as well.
 HASHRATE_URL = "https://mempool.space/api/v1/mining/hashrate/all"
 ADJUST_URL = "https://mempool.space/api/v1/difficulty-adjustment"
+PRICES_URL = "https://mempool.space/api/v1/prices"
+REWARD_STATS_URL = "https://mempool.space/api/v1/mining/reward-stats/144"
+REWARDS_URL = "https://mempool.space/api/v1/mining/blocks/rewards/3y"
+HIST_PRICE_URL = "https://mempool.space/api/v1/historical-price?currency=USD"
 WINDOW = "all"
 OUT_PATH = SNAPSHOTS_DIR / "btc_network_latest.json"
 STALE_S = 6 * 3600
@@ -174,12 +193,23 @@ def normalize_adjustment(raw: Any) -> Optional[Dict[str, Any]]:
     if not isinstance(raw, dict):
         return None
     remaining_s = _f(raw.get("remainingTime"))
+    remaining_blocks = _i(raw.get("remainingBlocks"))
+    # mempool remainingTime is milliseconds (~600_000 ms/block). Values already
+    # in seconds (≈600 s/block) are left alone.
+    if (
+        remaining_s is not None
+        and remaining_blocks
+        and remaining_s / remaining_blocks > 10_000
+    ):
+        remaining_s = remaining_s / 1000.0
+    elif remaining_s is not None and remaining_blocks is None and remaining_s > 1e7:
+        remaining_s = remaining_s / 1000.0
     change = _f(raw.get("difficultyChange"))
     progress = _f(raw.get("progressPercent"))
     return {
         "progress_percent": progress,
         "difficulty_change_pct": change,
-        "remaining_blocks": _i(raw.get("remainingBlocks")),
+        "remaining_blocks": remaining_blocks,
         "remaining_time_s": remaining_s,
         "estimated_retarget_at": _unix_to_iso(raw.get("estimatedRetargetDate")),
         "next_retarget_height": _i(raw.get("nextRetargetHeight")),
@@ -235,6 +265,115 @@ def normalize_network(
     return payload
 
 
+def enrich_hashprice(
+    payload: Dict[str, Any],
+    *,
+    prices_raw: Any = None,
+    reward_stats_raw: Any = None,
+    rewards_raw: Any = None,
+    hist_prices_raw: Any = None,
+    config: Optional[Dict[str, Any]] = None,
+    now_ts: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Attach HP7, hashprice history, and the miner-buy signal. Never invent a number."""
+    out = dict(payload)
+    errors: List[str] = []
+    btc_usd = None
+    if isinstance(prices_raw, dict):
+        btc_usd = _f(prices_raw.get("USD"))
+    if btc_usd is None:
+        errors.append("btc price unavailable")
+
+    reward_btc = None
+    tip_height = None
+    fee_window = None
+    avg_fee_btc = None
+    if isinstance(reward_stats_raw, dict):
+        start = _i(reward_stats_raw.get("startBlock"))
+        end = _i(reward_stats_raw.get("endBlock"))
+        if start is not None and end is not None and end >= start:
+            fee_window = end - start + 1
+            tip_height = end
+        total_fee = reward_stats_raw.get("totalFee")
+        if fee_window:
+            reward_btc = reward_from_stats(total_fee, fee_window)
+            if reward_btc is not None:
+                avg_fee_btc = reward_btc - 3.125
+    if reward_btc is None:
+        errors.append("144-block reward stats unavailable")
+
+    hr3 = three_day_avg_hashrate_ph(out.get("hashrate") or [])
+    if hr3 is None:
+        errors.append("3-day average hashrate unavailable")
+
+    reward_by_day = rewards_to_daily_btc(rewards_raw)
+    price_by_day = prices_to_daily_usd(hist_prices_raw)
+    # Live USD fills today so the last daily point can use the same price source.
+    today = day_floor(now_ts if now_ts is not None else _now().timestamp())
+    if today is not None and btc_usd is not None:
+        price_by_day = dict(price_by_day)
+        price_by_day[today] = btc_usd
+    if not reward_by_day:
+        errors.append("historical block rewards unavailable")
+    if not price_by_day:
+        errors.append("historical USD prices unavailable")
+
+    daily = build_daily_hashprice(out.get("hashrate") or [], reward_by_day, price_by_day)
+    today_hp, hp7, daily, hp7_series = attach_current_hashprice(
+        reward_btc=reward_btc,
+        btc_usd=btc_usd,
+        hashrate_ph_3d=hr3,
+        daily_hp=daily,
+        today_t=today,
+    )
+
+    out["current_hashprice"] = today_hp
+    out["current_hp7"] = hp7 if today_hp is not None else None
+    out["hashprice_label"] = format_hashprice(out["current_hp7"])
+    out["hashprice"] = daily
+    out["hp7"] = hp7_series if today_hp is not None else hp7_series
+    out["hashprice_inputs"] = {
+        "reward_btc": reward_btc,
+        "avg_fee_btc": avg_fee_btc,
+        "subsidy_btc": 3.125 if reward_btc is not None else None,
+        "btc_usd": btc_usd,
+        "hashrate_ph_3d": hr3,
+        "fee_window_blocks": fee_window,
+        "tip_height": tip_height,
+    }
+    if today_hp is None or hp7 is None:
+        out["hashprice_error"] = "; ".join(errors) if errors else "hashprice inputs missing"
+        out["miner_signal"] = build_miner_signal(
+            hp7_series=[],
+            daily_hashprice=daily,
+            current_hp7=None,
+            config=config if config is not None else load_signal_config(),
+            tip_height=tip_height,
+            adjustment=out.get("adjustment"),
+        )
+        return out
+
+    out.pop("hashprice_error", None)
+    cfg = config if config is not None else load_signal_config()
+    adj = out.get("adjustment") if isinstance(out.get("adjustment"), dict) else None
+    # If tip height is missing, try next_retarget_height - remaining_blocks.
+    if tip_height is None and adj:
+        nxt = _i(adj.get("next_retarget_height"))
+        rem = _i(adj.get("remaining_blocks"))
+        if nxt is not None and rem is not None:
+            tip_height = nxt - rem
+    out["miner_signal"] = build_miner_signal(
+        hp7_series=hp7_series,
+        daily_hashprice=daily,
+        current_hp7=hp7,
+        config=cfg,
+        tip_height=tip_height,
+        adjustment=adj,
+        seconds_per_block=seconds_per_block_from_adjustment(adj),
+    )
+    return out
+
+
 def fetch_btc_network(*, timeout: float = 20.0) -> Dict[str, Any]:
     hr_raw, hr_err = _get_json(HASHRATE_URL, timeout=timeout)
     if hr_err:
@@ -251,6 +390,35 @@ def fetch_btc_network(*, timeout: float = 20.0) -> Dict[str, Any]:
     out = normalize_network(hr_raw, adj_raw)
     if adj_err and out.get("ok"):
         out["adjustment_error"] = adj_err
+
+    prices_raw, prices_err = _get_json(PRICES_URL, timeout=timeout)
+    reward_stats_raw, reward_err = _get_json(REWARD_STATS_URL, timeout=timeout)
+    rewards_raw, rewards_err = _get_json(REWARDS_URL, timeout=max(timeout, 40.0))
+    hist_raw, hist_err = _get_json(HIST_PRICE_URL, timeout=max(timeout, 40.0))
+    extra_errs = []
+    if prices_err:
+        extra_errs.append(f"prices: {prices_err}")
+        prices_raw = None
+    if reward_err:
+        extra_errs.append(f"reward-stats: {reward_err}")
+        reward_stats_raw = None
+    if rewards_err:
+        extra_errs.append(f"rewards: {rewards_err}")
+        rewards_raw = None
+    if hist_err:
+        extra_errs.append(f"historical-price: {hist_err}")
+        hist_raw = None
+    if out.get("ok"):
+        out = enrich_hashprice(
+            out,
+            prices_raw=prices_raw,
+            reward_stats_raw=reward_stats_raw,
+            rewards_raw=rewards_raw,
+            hist_prices_raw=hist_raw,
+        )
+        if extra_errs and out.get("current_hp7") is None:
+            prev = out.get("hashprice_error")
+            out["hashprice_error"] = (prev + "; " if prev else "") + "; ".join(extra_errs)
     return out
 
 
@@ -319,7 +487,7 @@ def btc_network_payload(
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="Sync Bitcoin network hashrate + difficulty")
+    parser = argparse.ArgumentParser(description="Sync Bitcoin network hashrate, difficulty, and hashprice")
     parser.add_argument("--print", action="store_true", help="print JSON to stdout")
     parser.add_argument(
         "--no-write",
@@ -331,9 +499,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     if not args.no_write:
         write_btc_network_snapshot(data)
     if args.print:
-        slim = {k: v for k, v in data.items() if k not in ("hashrate", "difficulty")}
+        slim = {k: v for k, v in data.items() if k not in ("hashrate", "difficulty", "hashprice", "hp7")}
         slim["hashrate_points"] = len(data.get("hashrate") or [])
         slim["difficulty_points"] = len(data.get("difficulty") or [])
+        slim["hashprice_points"] = len(data.get("hashprice") or [])
+        slim["hp7_points"] = len(data.get("hp7") or [])
         print(json.dumps(slim, indent=2))
     if not data.get("ok"):
         sys.stderr.write(f"[btc_network] {data.get('error') or 'sync failed'}\n")

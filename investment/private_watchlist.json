@@ -1,0 +1,326 @@
+{
+  "version": 2,
+  "as_of": "2026-09-17",
+  "purpose": "Private (pre-IPO / pre-listing) companies to monitor for a possible public-market allocation when/if they become tradable. Not investable on the agentic book today. Not part of the public equities deploy consider set.",
+  "policy": {
+    "auto_buy": false,
+    "private_market_authority": false,
+    "include_in_deploy_consider_set": false,
+    "include_in_public_watchlist": false,
+    "on_owner_add": "Immediately queue private position deep-dive (same phases as public position-deep-dive, adapted for pre-IPO: no public price, no deploy). Write investment/research/private/{ID}_deep_dive.md plus optional short brief. Do NOT queue public position-deep-dive until a public ticker exists. Do not leave owner names on private list without homework.",
+    "on_listing_or_ipo": "Promote to investment/watchlist.json (owner or agent proposal) with status monitor \u2192 immediate position-deep-dive \u2192 ready only after dive. Never auto-buy on listing day.",
+    "monitor_cadence_days": 30,
+    "refresh_triggers": [
+      "ipo_s1_or_confidential_filing",
+      "direct_listing_or_spac_announcement",
+      "material_funding_or_valuation_step",
+      "material_product_or_contract_news",
+      "owner_request",
+      "periodic_age_gt_monitor_cadence_days"
+    ],
+    "agent_may_propose_additions": true,
+    "agent_proposed_initial_status": "monitor",
+    "notes": "Owner 2026-08-06: private lane for future public allocations. Same deep-dive process as public stocks (owner). Still never deploy while private; no secondary authority.",
+    "deep_dive_required": true,
+    "deep_dive_refresh_days": 90,
+    "deep_dive_report_dir": "investment/research/private",
+    "post_deep_dive_default_status": "private"
+  },
+  "entries": [
+    {
+      "id": "ANDURIL",
+      "name": "Anduril Industries",
+      "legal_name": "Anduril Industries, Inc.",
+      "status": "private",
+      "liquidity": "private",
+      "rank": 1,
+      "priority": "high",
+      "theme": "autonomy",
+      "themes": [
+        "autonomy",
+        "robotics",
+        "defense_tech",
+        "ai_stack",
+        "national_security"
+      ],
+      "sleeve_if_public": "stocks_growth",
+      "public_symbol": null,
+      "listing_status": "private_no_filed_ipo",
+      "last_reported_valuation": "~$61B Series H (May 2026; ~$5B raise, Thrive / a16z led \u2014 press)",
+      "thesis_fit": "Software-defined defense autonomy (Lattice, UAVs, C-UAS, undersea, soldier systems). Primary owner rank #1. Fits Autonomy + Robotics + AI physical-world leverage under stocks/growth when/if public. Concentration and defense-cycle risk will dominate any first-size decision.",
+      "why_watch": "Highest-conviction private name on the autonomy/defense stack; IPO prep language has been medium-term, not imminent. Track filing + Ohio manufacturing scale as readiness signals.",
+      "monitor_for": [
+        "S-1 / confidential IPO filing",
+        "exchange selection + roadshow",
+        "valuation vs public defense comps",
+        "major DoD program wins / production rate"
+      ],
+      "next_catalyst": "IPO process milestones or next major funding/valuation print; no confirmed IPO date as of 2026-08-06",
+      "added": "2026-08-06",
+      "added_by": "owner",
+      "last_review": "2026-08-06",
+      "last_review_path": "investment/research/private/ANDURIL_brief.md",
+      "notes": "Owner priority #1. Do not confuse with public defense primes. On listing \u2192 promote to public watchlist only after ticker is live; deep-dive before any size.",
+      "deep_dive_required": true,
+      "last_deep_dive": "2026-08-06",
+      "last_deep_dive_path": "investment/research/private/ANDURIL_deep_dive.md",
+      "last_verdict": "private_watch_rank1_homework_done"
+    },
+    {
+      "id": "SARONIC",
+      "name": "Saronic Technologies",
+      "legal_name": "Saronic Technologies, Inc.",
+      "status": "private",
+      "liquidity": "private",
+      "rank": 2,
+      "priority": "high",
+      "theme": "autonomy",
+      "themes": [
+        "autonomy",
+        "robotics",
+        "defense_tech",
+        "maritime",
+        "national_security"
+      ],
+      "sleeve_if_public": "stocks_growth",
+      "public_symbol": null,
+      "listing_status": "private_no_filed_ipo",
+      "last_reported_valuation": "~$9.25B Series D (Mar 2026; ~$1.75B raise, Kleiner Perkins led \u2014 press)",
+      "thesis_fit": "Autonomous surface vessels + shipyard scale (Port Alpha narrative) for hybrid naval fleets. Owner rank #2. Pure-play maritime autonomy under Autonomy/Robotics when/if public; execution and shipbuilding capacity are the binding risks.",
+      "why_watch": "High-growth maritime autonomy co in the defense-tech wave; complements Anduril land/air stack with sea domain. IPO timing unknown; private capital still deep.",
+      "monitor_for": [
+        "S-1 / confidential IPO filing",
+        "Navy / hybrid-fleet contract scale",
+        "Port Alpha / shipyard throughput milestones",
+        "valuation step-ups or down rounds"
+      ],
+      "next_catalyst": "Program awards, shipyard milestones, or funding/IPO process news; no confirmed IPO date as of 2026-08-06",
+      "added": "2026-08-06",
+      "added_by": "owner",
+      "last_review": "2026-08-06",
+      "last_review_path": "investment/research/private/SARONIC_brief.md",
+      "notes": "Owner priority #2. Behind Anduril for scarce post-IPO residual capital unless relative value flips hard.",
+      "deep_dive_required": true,
+      "last_deep_dive": "2026-08-06",
+      "last_deep_dive_path": "investment/research/private/SARONIC_deep_dive.md",
+      "last_verdict": "private_watch_rank2_homework_done"
+    },
+    {
+      "id": "BOOM",
+      "name": "Boom Supersonic",
+      "legal_name": "Boom Technology, Inc.",
+      "status": "private",
+      "liquidity": "private",
+      "rank": 3,
+      "priority": "medium",
+      "theme": "energy",
+      "themes": [
+        "energy",
+        "ai_power",
+        "data_center",
+        "aerospace",
+        "hardware",
+        "aviation"
+      ],
+      "sleeve_if_public": "stocks_growth",
+      "public_symbol": null,
+      "listing_status": "private_no_filed_ipo",
+      "last_reported_valuation": "n/a confirmed recent mark (private; prior rounds / secondary chatter \u2014 treat as soft)",
+      "thesis_fit": "Dual path: (1) Overture supersonic airliner + Symphony engine heritage; (2) owner note 2026-08-06 \u2014 jet-turbine development repurposed toward data-center buildout power generation (AI/power demand). Owner rank #3. Energy + AI-power sleeve now the primary north-star link; aerospace remains secondary optionality. Still high technical / capital / execution risk vs pure-play power names.",
+      "why_watch": "If turbine-to-datacenter power path is real and scalable, Boom maps to open Energy/AI-power theme (alongside BE-class thinking) not just aerospace. Track: power-product milestones, offtake/partners, vs continued Overture certification path.",
+      "monitor_for": [
+        "Data-center / stationary power product milestones (turbine repurpose)",
+        "Power offtake, hyperscaler or infra partners, MW-scale pilots",
+        "Overture prototype rollout / first flight",
+        "Symphony engine milestones (flight and/or power variants)",
+        "airline order conversions (firm vs LOI)",
+        "S-1 or other liquidity event",
+        "funding round quality (up/down) \u2014 which path capital is funding"
+      ],
+      "next_catalyst": "Power-gen / data-center turbine milestones or Overture flight/engine news; no confirmed IPO date as of 2026-08-06",
+      "added": "2026-08-06",
+      "added_by": "owner",
+      "last_review": "2026-08-06",
+      "last_review_path": "investment/research/private/BOOM_brief.md",
+      "owner_notes": [
+        {
+          "date": "2026-08-06",
+          "note": "Boom has repurposed development of their jet turbines to serve data center buildout with power generation."
+        }
+      ],
+      "notes": "Owner priority #3. Owner update 2026-08-06: turbine path \u2192 data-center power gen elevates Energy/AI-power thesis fit (was underweighted as pure aerospace). Certification, capital intensity, and product proof still dominate; do not promote on narrative alone. On listing \u2192 public watchlist + deep-dive before size.",
+      "deep_dive_required": true,
+      "last_deep_dive": "2026-08-06",
+      "last_deep_dive_path": "investment/research/private/BOOM_deep_dive.md",
+      "last_verdict": "private_watch_energy_ai_power_show_me"
+    },
+    {
+      "id": "SAIL",
+      "name": "Sail Research",
+      "legal_name": "Sail Research",
+      "status": "monitor",
+      "liquidity": "private",
+      "rank": 4,
+      "priority": "medium",
+      "theme": "ai_stack",
+      "themes": [
+        "ai_stack",
+        "agent_infra",
+        "inference",
+        "long_horizon_agents"
+      ],
+      "sleeve_if_public": "stocks_growth",
+      "public_symbol": null,
+      "listing_status": "private_no_filed_ipo",
+      "last_reported_valuation": "~$450M (Series A; KP led; seed+A ~$80M raised \u2014 press / share.google AI Mode 2026-09-05)",
+      "thesis_fit": "Inference platform for long-horizon agents (Sailboxes). Owner add 2026-09-05 for Agentic Fund private watch \u2014 investability / pricing / product / funding. Fits AI-stack / agent-infra when/if public. Not Horizon; not deployable while private.",
+      "why_watch": "Owner 2026-09-05: private now; Agentic private watch purpose is monitor until investible (IPO / public listing / clear retail or accessible secondary \u2014 NOT private deploy). Material move = investability path opens.",
+      "monitor_for": [
+        "ipo_s1_or_confidential_filing",
+        "direct_listing_or_spac_announcement",
+        "clear_retail_or_accessible_secondary",
+        "material_funding_or_valuation_step",
+        "product pricing / Sailbox GA or usage signals",
+        "material product or contract news"
+      ],
+      "next_catalyst": "Next funding mark, pricing/product milestone, or liquidity-event signal; no public ticker as of 2026-09-05",
+      "added": "2026-09-05",
+      "added_by": "owner",
+      "last_review": "2026-09-05",
+      "docs_url": "https://docs.sailresearch.com",
+      "share_url": "https://share.google/aimode/MfNmp40OJO34B8Iny",
+      "notes": "Owner 2026-09-05 via Grok: Agentic Fund private watch only \u2014 NOT Horizon. Private company now; watch until investible (IPO / listing / clear retail or accessible secondary). NOT private deploy. Ping Grok\u2192Chris ONLY when investibility path opens. Pricing/product/funding are supporting context for that gate \u2014 not standalone ping triggers. Deep-dive required; no auto-buy; no private-market authority.",
+      "deep_dive_required": true,
+      "last_deep_dive": null,
+      "last_deep_dive_path": null,
+      "last_verdict": "monitor_until_investible_path",
+      "comms": {
+        "ping_when": "investibility_path_opens",
+        "ping_means": [
+          "ipo",
+          "public_listing",
+          "clear_retail_or_accessible_secondary"
+        ],
+        "supporting_context_only": [
+          "pricing",
+          "product",
+          "funding"
+        ],
+        "route": "Grok then Chris",
+        "silent_otherwise": true
+      }
+    },
+    {
+      "id": "GLOW",
+      "name": "Glow",
+      "legal_name": "Glow (DePIN solar / GLW)",
+      "status": "monitor",
+      "liquidity": "protocol_token",
+      "rank": 5,
+      "priority": "medium",
+      "theme": "energy",
+      "themes": [
+        "energy",
+        "depin",
+        "solar",
+        "protocol_yield",
+        "flywheel_recycle"
+      ],
+      "sleeve_if_public": "stocks_growth",
+      "public_symbol": null,
+      "listing_status": "protocol_glw_not_agentic_equity",
+      "last_reported_valuation": "n/a (protocol / DePIN; GLW token \u2014 treat marks as soft)",
+      "thesis_fit": "Owner 2026-09-07: financial investment vehicle for possible recyclable profit into the Nest #490 flywheel \u2014 NOT Florida rooftop, NOT household electricity, NOT ops. Returns are protocol GLW (USDC Solar Miners or GLW delegation ~100 weeks), not classic farm equity cash yield. Vorick DePIN solar (glow.org).",
+      "why_watch": "Agentic Fund watch only \u2014 research until investible / sized on a path the agentic book can actually take. Material move = investability or clear size path opens.",
+      "monitor_for": [
+        "investibility_path_on_agentic_book",
+        "clear_retail_or_accessible_secondary",
+        "protocol_glw_liquidity_or_listing_change",
+        "material_funding_or_valuation_step",
+        "material product or network metrics"
+      ],
+      "next_catalyst": "Investability path for Agentic (venue/size clarity) or material protocol/liquidity move; no agentic equity deploy as of 2026-09-07",
+      "added": "2026-09-07",
+      "added_by": "owner",
+      "last_review": "2026-09-07",
+      "docs_url": "https://glow.org",
+      "notes": "Owner 2026-09-07 via Grok (hearted): Agentic watch only \u2014 Sail posture. Research-only, no auto-buy, no deploy. Framing: flywheel recyclable profit vehicle, not household solar/ops. Returns = protocol GLW (Solar Miners / ~100-week delegation), not farm equity cash yield. Ping Grok\u2192Chris ONLY on material investibility/size path. Pricing/product/funding = supporting context.",
+      "comms": {
+        "ping_when": "investibility_or_size_path_opens",
+        "ping_means": [
+          "agentic_investible",
+          "clear_retail_or_accessible_secondary",
+          "sized_deploy_path"
+        ],
+        "supporting_context_only": [
+          "pricing",
+          "product",
+          "funding",
+          "network_metrics"
+        ],
+        "route": "Grok then Chris",
+        "silent_otherwise": true
+      },
+      "deep_dive_required": true,
+      "last_deep_dive": null,
+      "last_deep_dive_path": null,
+      "last_verdict": "owner_add_monitor_research_only"
+    },
+    {
+      "id": "FIGURE",
+      "name": "Figure AI",
+      "legal_name": "Figure AI, Inc.",
+      "status": "private",
+      "liquidity": "private",
+      "rank": 6,
+      "priority": "medium",
+      "theme": "robotics",
+      "themes": [
+        "robotics",
+        "humanoids",
+        "physical_ai",
+        "ai_stack",
+        "automation"
+      ],
+      "sleeve_if_public": "stocks_growth",
+      "public_symbol": null,
+      "listing_status": "private_no_filed_ipo",
+      "last_reported_valuation": "~$39B Series C (Sep 2025; $1B+ raise, Parkway Venture Capital led; Nvidia, Intel Capital, Qualcomm Ventures, Salesforce, LG Technology Ventures, T-Mobile Ventures participated)",
+      "thesis_fit": "General-purpose humanoid robots (Figure 03) for factory/logistics/household labor; in-house Helix VLA AI (OpenAI collab ended); BotQ manufacturing scaling (350+ units by Apr 2026, ~1 robot/hour cycle). Fits Robotics + physical-AI theme under stocks/growth when/if public. Not deployable while private.",
+      "why_watch": "Owner 2026-09-17: add Figure AI (robotics) to the agentic fund watch list. Private now; private-watch purpose is monitor until investible (IPO / public listing / clear retail or accessible secondary \u2014 NOT private deploy). Material move = investibility path opens.",
+      "monitor_for": [
+        "ipo_s1_or_confidential_filing",
+        "direct_listing_or_spac_announcement",
+        "clear_retail_or_accessible_secondary",
+        "material_funding_or_valuation_step",
+        "material product or contract news (e.g. BMW-scale deployments, BotQ scale-up)",
+        "nscale compute build-out progress (up to 100k Vera Rubin GPUs, first deployments H2 2027)"
+      ],
+      "next_catalyst": "IPO/confidential filing signal; BotQ production milestones; next funding mark; no public ticker as of 2026-09-17",
+      "added": "2026-09-17",
+      "added_by": "owner",
+      "last_review": "2026-09-17",
+      "docs_url": "https://www.figure.ai",
+      "notes": "Owner 2026-09-17 via Muse: Agentic Fund private watch only \u2014 NOT Horizon. Private company now; watch until investible (IPO / listing / clear retail or accessible secondary). NOT private deploy. Ping Muse\u2192Chris ONLY when investibility path opens. Product/funding/compute are supporting context for that gate \u2014 not standalone ping triggers. Deep-dive required per private-watchlist policy (write investment/research/private/FIGURE_deep_dive.md); no auto-buy; no private-market authority.",
+      "deep_dive_required": true,
+      "last_deep_dive": null,
+      "last_deep_dive_path": null,
+      "last_verdict": "monitor_until_investible_path",
+      "comms": {
+        "ping_when": "investibility_path_opens",
+        "ping_means": [
+          "ipo",
+          "public_listing",
+          "clear_retail_or_accessible_secondary"
+        ],
+        "supporting_context_only": [
+          "product",
+          "funding",
+          "compute_buildout"
+        ],
+        "route": "Muse then Chris",
+        "silent_otherwise": true
+      }
+    }
+  ]
+}

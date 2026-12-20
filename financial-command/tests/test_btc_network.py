@@ -1,4 +1,4 @@
-"""FCC Bitcoin tab: network hashrate + difficulty charts."""
+"""FCC Bitcoin tab: network hashrate, difficulty, and hashprice charts."""
 
 from __future__ import annotations
 
@@ -54,6 +54,10 @@ class TestBtcNetworkPage(unittest.TestCase):
         self.assertIn(">Bitcoin</span>", html)
         self.assertIn('id="btc-hr-chart"', html)
         self.assertIn('id="btc-diff-chart"', html)
+        self.assertIn('id="btc-hp-chart"', html)
+        self.assertIn('id="btc-miner-signal"', html)
+        self.assertIn("function formatHashprice", html)
+        self.assertIn("function renderMinerSignal", html)
         self.assertIn("/api/btc-network", html)
         self.assertIn("function renderBtcNetwork", html)
         self.assertIn("function btcLineChartSvg", html)
@@ -65,6 +69,30 @@ class TestBtcNetworkPage(unittest.TestCase):
         self.assertIn(">5y</button>", html)
         # ASIC fleet stays on the same tab
         self.assertIn('id="braiins-card"', html)
+
+    def test_miner_signal_ui_has_no_machine_or_payback_text(self) -> None:
+        """The Bitcoin tab badge is a timing gauge only: no S21, payback, or breakeven."""
+        html = INDEX.read_text(encoding="utf-8")
+        # Limit the check to the miner-signal CSS/JS and the signal container,
+        # not the whole FCC page (other tabs can mention machines).
+        start = html.find("function renderMinerSignal")
+        self.assertGreater(start, 0)
+        end = html.find("function initBtcNetRange", start)
+        fn = html[start:end]
+        low = fn.lower()
+        for needle in (
+            "s21",
+            "antminer",
+            "breakeven",
+            "payback",
+            "no price pays back",
+            "200 th",
+            "your s21",
+        ):
+            self.assertNotIn(needle, low, needle)
+        self.assertIn("efficiency_info", fn)
+        self.assertIn("btc-signal-info", fn)
+        self.assertNotIn("Breakeven:", fn)
 
 
 class TestBtcNetworkApi(unittest.TestCase):
@@ -109,3 +137,21 @@ class TestBtcNetworkApi(unittest.TestCase):
         self.assertIn("current_hashrate", data)
         self.assertIn("current_difficulty", data)
         self.assertEqual(data.get("source"), "mempool.space")
+
+    def test_btc_network_api_includes_hashprice_fields(self) -> None:
+        payload = _normalized_fixture()
+        payload["current_hp7"] = 18.144
+        payload["hashprice_label"] = "$18.14"
+        payload["hashprice"] = [{"t": 1693958400, "v": 18.144}]
+        payload["miner_signal"] = {
+            "hp7": 18.144,
+            "hp7_label": "$18.14",
+            "history": "not enough history",
+            "breakeven": {"label": "$23.18/TH", "label_ref": "$4,636.44 for 200 TH"},
+        }
+        with mock.patch.object(self.mod, "_btc_network_live", return_value=payload):
+            code, body = self._get("/api/btc-network")
+        self.assertEqual(code, 200)
+        data = json.loads(body.decode("utf-8"))
+        self.assertEqual(data.get("hashprice_label"), "$18.14")
+        self.assertEqual(data["miner_signal"]["breakeven"]["label"], "$23.18/TH")

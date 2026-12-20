@@ -4,40 +4,48 @@ from __future__ import annotations
 
 import sys
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from unittest.mock import patch
-
 from treasury.expenses_sync import (  # noqa: E402
-    COLLATERAL_TAB,
-    ESSENTIAL_TAB,
-    FLEET_TAB,
     _upcoming_sorted,
     build_expenses_snapshot,
-    fetch_discretionary_csv,
-    parse_discretionary_rows,
+    expenses_freshness,
+    funded_unique_fleet_items,
+    main as expenses_main,
     parse_money,
     parse_personal_rows,
     parse_sheet_date,
     rows_from_csv,
 )
-from treasury.planned_actual import (  # noqa: E402
-    FLAG_OFF_BOOK,
-    FLAG_PAYMENT_SHAPED,
-    build_planned_actual_strip,
-    names_join,
-)
 from treasury.policy import evaluate_treasury  # noqa: E402
+
+FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures"
+FLEET_2026_08_17_CSV = (FIXTURE_DIR / "fleet_tab_2026_08_17.csv").read_text(
+    encoding="utf-8"
+)
 
 PERSONAL_CSV = """Date,From,Item,Daily,Weekly,Bi-Weekly,Monthly,Annually,Budget Allocation
 4/1/2026,Coinbase,Rent,$276.16,"$1,933.15",3866.30,"$8,400.00","$8,400.00",51.67%
 7/17/2026,Coinbase,Gym,$0.89,$6.21,12.43,$27.00,$324.00,0.17%
-7/21/2026,RH Checking,Fleet Insurance,$18.41,$128.88,257.75,$560.00,"$6,720.00",3.44%
-,,Total,$534.51,"$3,741.56","$7,483.11","$16,211.68","$53,285.38",100.00%
+,,Total,$277.05,"$1,939.36","$3,878.73","$8,427.00","$8,724.00",100.00%
+"""
+
+FLEET_CSV = """Date,From,Item,Daily,Weekly,Bi-Weekly,Monthly,Annually,Budget Allocation
+5/21/2026,X Money,Santander,$36.08,$252.59,$505.18,"$1,082.52","$1,082.52",24.09%
+8/21/2026,X Money,Fleet Insurance,$18.48,$129.34,$258.67,$562.00,"$6,744.00",12.34%
+,,Total,$54.56,$381.93,$763.85,"$1,644.52","$7,826.52",100.00%
+"""
+
+COLLATERAL_CSV = """Date,From,Item,Daily,Weekly,Bi-Weekly,Monthly,Annually,Budget Allocation
+9/1/2026,X Money,ASIC Fleet OpEx,$14.41,$100.89,$201.78,$437.20,"$5,246.40",81.38%
+9/1/2026,X Money,Agentic Fund Allocation,$3.30,$23.08,$46.15,$100.00,"$1,200.00",18.62%
+,,Total,$17.71,$123.97,$247.94,$537.20,"$6,446.40",100.00%
 """
 
 DISC_CSV = """Item,Date,Daily,Weekly,Bi-Weekly,Monthly,Annually,From,To
@@ -46,19 +54,9 @@ Tesla TPMS,8/1/2026,$3.83,$26.83,$53.67,$115.00,"$1,380.00",,
 Total,,$84.93,$594.53,"$1,189.07","$2,548.00","$30,576.00",,
 """
 
-FLEET_CSV = """Date,From,Item,Daily,Weekly,Bi-Weekly,Monthly,Annually,Budget Allocation
-8/21/2026,X Money,Santander (June / July / August),$36.08,$252.59,$505.17,"$1,082.52","$12,990.24",
-8/21/2026,X Money,Capital One (June / July / August),$37.39,$261.70,$523.39,"$1,121.55","$13,458.60",
-8/23/2026,X Money,GM Financial (June / July / August),$44.06,$308.39,$616.77,"$1,321.66","$15,859.92",
-8/1/2026,NFCU (Zelle),Rivian R1S,$45.00,$315.00,$630.00,"$1,350.00","$16,200.00",
-7/21/2026,X Money,Fleet Insurance,$21.11,$147.75,$295.49,$633.20,"$7,598.40",
-,,Total,$183.64,"$1,285.43","$2,570.82","$5,508.93","$66,107.16",
-"""
-
-COLLATERAL_CSV = """Date,From,Item,Daily,Weekly,Bi-Weekly,Monthly,Annually,Budget Allocation
-8/1/2026,X Money,Agentic Fund Allocation,$3.61,$25.27,$50.54,$108.33,"$1,299.96",
-8/1/2026,X Money,ASIC Fleet OpEx,$14.57,$101.99,$203.98,$437.20,"$5,246.40",
-,,Total,$18.18,$127.26,$254.52,$545.53,"$6,546.36",
+CONSUMER_CSV = """Item,Date,Daily,Weekly,Bi-Weekly,Monthly,Annually,From,To
+Noise Cancelling Headphones,9/1/2026,$1.00,$7.00,$14.00,$30.00,$360.00,,
+Total,,$1.00,$7.00,$14.00,$30.00,$360.00,,
 """
 
 
@@ -71,8 +69,8 @@ class TestParseMoney(unittest.TestCase):
 class TestPersonal(unittest.TestCase):
     def test_rows_and_totals(self):
         items, totals = parse_personal_rows(rows_from_csv(PERSONAL_CSV))
-        self.assertEqual(len(items), 3)
-        self.assertAlmostEqual(totals["monthly"], 16211.68)
+        self.assertEqual(len(items), 2)
+        self.assertAlmostEqual(totals["monthly"], 8427.0)
         rent = [i for i in items if i["item"] == "Rent"][0]
         self.assertAlmostEqual(rent["monthly"], 8400.0)
         self.assertEqual(rent["from"], "Coinbase")
@@ -104,185 +102,77 @@ class TestSnapshot(unittest.TestCase):
         )
         self.assertEqual(snap["source"], "test")
         s = snap["summary"]
-        self.assertAlmostEqual(s["personal_monthly"], 16211.68)
-        self.assertAlmostEqual(s["upcoming_expense_monthly"], 16211.68)
+        self.assertAlmostEqual(s["personal_monthly"], 8427.0)
+        self.assertAlmostEqual(s["upcoming_expense_monthly"], 8427.0)
         # Discretionary is capital targets, not expense burn
         self.assertAlmostEqual(s["capital_targets_monthly"], 2548.0)
         self.assertAlmostEqual(s["discretionary_monthly"], 2548.0)
-        # combined burn = personal only
-        self.assertAlmostEqual(s["combined_monthly"], 16211.68)
+        # combined burn = personal only when no fleet tab
+        self.assertAlmostEqual(s["combined_monthly"], 8427.0)
         self.assertGreater(s["coinbase_funded_monthly"], 8000)
-        self.assertIn("Coinbase", snap["tabs"]["Personal"]["by_source_monthly"])
-        self.assertEqual(snap["tabs"]["Personal"]["role"], "upcoming_expense_estimates")
-        self.assertEqual(snap["tabs"][ESSENTIAL_TAB]["role"], "upcoming_expense_estimates")
-        self.assertIs(snap["tabs"][ESSENTIAL_TAB], snap["tabs"]["Personal"])
-        self.assertEqual(snap["tabs"]["Discretionary"]["role"], "excess_capital_targets")
-        self.assertNotIn(FLEET_TAB, snap["tabs"])
-        self.assertNotIn(COLLATERAL_TAB, snap["tabs"])
-        # Chronological order: Rent (4/1) before Gym (7/17) before Fleet (7/21)
-        by_date = snap["tabs"]["Personal"]["upcoming_by_date"]
+        self.assertIn("Coinbase", snap["tabs"]["Essential"]["by_source_monthly"])
+        self.assertEqual(snap["tabs"]["Essential"]["role"], "upcoming_expense_estimates")
+        # Legacy Personal alias still present
+        self.assertEqual(snap["tabs"]["Personal"]["alias_of"], "Essential")
+        self.assertEqual(
+            snap["tabs"]["Productive Discretionary"]["role"], "productive_capital_outlay"
+        )
+        # Legacy Discretionary alias still present
+        self.assertEqual(snap["tabs"]["Discretionary"]["alias_of"], "Productive Discretionary")
+        self.assertAlmostEqual(s["productive_discretionary_monthly"], 2548.0)
+        self.assertAlmostEqual(s["essential_monthly"], 8427.0)
+        # Chronological order: Rent (4/1) before Gym (7/17)
+        by_date = snap["tabs"]["Essential"]["upcoming_by_date"]
         self.assertEqual(by_date[0]["item"], "Rent")
         self.assertEqual(by_date[1]["item"], "Gym")
 
-    def test_build_includes_fleet_and_collateral_from_sheet_titles(self):
+    def test_fleet_and_collateral(self):
         snap = build_expenses_snapshot(
             PERSONAL_CSV,
             DISC_CSV,
-            sheet_id="15ZU7843pTSLSEI0U-taFZ4Qwk3bTQx6cWh2Ex0d7NJQ",
-            source="test",
+            consumer_csv=CONSUMER_CSV,
             fleet_csv=FLEET_CSV,
             collateral_csv=COLLATERAL_CSV,
+            sheet_id="abc",
+            source="test",
         )
-        self.assertEqual(snap["tabs"][FLEET_TAB]["role"], "fleet_ops")
-        self.assertEqual(snap["tabs"][COLLATERAL_TAB]["role"], "collateral_investments")
-        fleet_names = [i["item"] for i in snap["tabs"][FLEET_TAB]["items"]]
-        coll_names = [i["item"] for i in snap["tabs"][COLLATERAL_TAB]["items"]]
-        disc_names = [i["item"] for i in snap["tabs"]["Discretionary"]["items"]]
-        self.assertIn("Santander (June / July / August)", fleet_names)
-        self.assertIn("Rivian R1S", fleet_names)
-        self.assertIn("Agentic Fund Allocation", coll_names)
-        self.assertIn("ASIC Fleet OpEx", coll_names)
-        self.assertIn("ASIC", disc_names)
-        self.assertNotIn("ASIC", coll_names)
-        # Burn stays Essential-only; Fleet/Collateral do not change combined_monthly.
-        self.assertAlmostEqual(snap["summary"]["combined_monthly"], 16211.68)
-        self.assertAlmostEqual(snap["summary"]["fleet_monthly"], 5508.93)
-        self.assertAlmostEqual(snap["summary"]["collateral_monthly"], 545.53)
+        s = snap["summary"]
+        self.assertAlmostEqual(s["personal_monthly"], 8427.0)
+        self.assertAlmostEqual(s["fleet_monthly"], 1644.52)
+        # Older FLEET_CSV: both lines have From and no Essential name overlap.
+        self.assertAlmostEqual(s["upcoming_expense_monthly"], 10071.52)
+        self.assertAlmostEqual(s["combined_monthly"], 10071.52)
+        self.assertAlmostEqual(s["collateral_investments_monthly"], 537.20)
+        self.assertAlmostEqual(s["productive_discretionary_monthly"], 2548.0)
+        self.assertAlmostEqual(s["consumer_discretionary_monthly"], 30.0)
+        self.assertEqual(snap["tabs"]["Fleet"]["role"], "fleet_ops")
+        self.assertIn("X Money", snap["tabs"]["Fleet"]["by_source_monthly"])
+        self.assertEqual(snap["tabs"]["Collateral"]["role"], "collateral_investments")
+        self.assertAlmostEqual(s["by_source_monthly"]["X Money"], 1644.52)
+        self.assertAlmostEqual(s["x_money_funded_monthly"], 1644.52)
+        # Fleet items tagged
+        self.assertEqual(snap["tabs"]["Fleet"]["items"][0]["tab"], "Fleet")
 
-    def test_planned_strip_uses_ingested_tabs_and_does_not_alias_asic(self):
+    def test_productive_and_consumer(self):
         snap = build_expenses_snapshot(
             PERSONAL_CSV,
             DISC_CSV,
-            sheet_id="15ZU7843pTSLSEI0U-taFZ4Qwk3bTQx6cWh2Ex0d7NJQ",
+            consumer_csv=CONSUMER_CSV,
+            sheet_id="abc",
             source="test",
-            fleet_csv=FLEET_CSV,
-            collateral_csv=COLLATERAL_CSV,
         )
-        self.assertFalse(names_join("ASIC", "ASIC Fleet OpEx"))
-        from treasury.ynab_category_map import validate_category_map
-
-        cmap = validate_category_map(
-            {
-                "schema_version": 0,
-                "budget_id": "37502ae1-2484-4e3d-90a1-8985d775e86b",
-                "budget_name": "Chris's Plan",
-                "allow_approve": True,
-                "allow_categorize": True,
-                "forbid": ["move_money", "payment", "transfer"],
-                "categories": [
-                    {
-                        "id": "rent-cat",
-                        "name": "Rent",
-                        "group_id": "bills",
-                        "group_name": "Bills",
-                        "hidden": False,
-                        "enabled": True,
-                    },
-                    {
-                        "id": "sant",
-                        "name": "Santander",
-                        "group_id": "bills",
-                        "group_name": "Bills",
-                        "hidden": False,
-                        "enabled": True,
-                    },
-                    {
-                        "id": "cap",
-                        "name": "Capital One",
-                        "group_id": "bills",
-                        "group_name": "Bills",
-                        "hidden": False,
-                        "enabled": True,
-                    },
-                    {
-                        "id": "gm",
-                        "name": "GM Financial",
-                        "group_id": "bills",
-                        "group_name": "Bills",
-                        "hidden": False,
-                        "enabled": True,
-                    },
-                    {
-                        "id": "riv",
-                        "name": "Rivian R1S",
-                        "group_id": "bills",
-                        "group_name": "Bills",
-                        "hidden": False,
-                        "enabled": True,
-                    },
-                    {
-                        "id": "af",
-                        "name": "Agentic Fund Allocation",
-                        "group_id": "bills",
-                        "group_name": "Bills",
-                        "hidden": False,
-                        "enabled": True,
-                    },
-                    {
-                        "id": "asic-opex",
-                        "name": "ASIC Fleet OpEx",
-                        "group_id": "bills",
-                        "group_name": "Bills",
-                        "hidden": False,
-                        "enabled": True,
-                    },
-                    {
-                        "id": "asic-disc",
-                        "name": "ASIC",
-                        "group_id": "bills",
-                        "group_name": "Bills",
-                        "hidden": False,
-                        "enabled": True,
-                    },
-                ],
-                "payee_rules": [],
-            }
+        s = snap["summary"]
+        self.assertAlmostEqual(s["productive_discretionary_monthly"], 2548.0)
+        self.assertAlmostEqual(s["consumer_discretionary_monthly"], 30.0)
+        # Capital targets / burn aliases
+        self.assertAlmostEqual(s["capital_targets_monthly"], 2548.0)
+        self.assertAlmostEqual(s["discretionary_monthly"], 2548.0)  # productive alias
+        self.assertAlmostEqual(s["combined_monthly"], 8427.0)  # personal only
+        self.assertEqual(
+            snap["tabs"]["Consumer Discretionary"]["role"], "consumer_wishlist"
         )
-        leftover = [
-            {
-                "id": "leftover-sant",
-                "date": "2026-08-10",
-                "payee": "Santander",
-                "amount": -1082.52,
-                "amount_display": -1082.52,
-                "category_name": "Uncategorized",
-            }
-        ]
-        strip = build_planned_actual_strip(
-            {
-                "expenses": snap,
-                "x_money": {"transactions": leftover, "source": "ynab"},
-                "one_card": {"transactions": [], "source": "ynab"},
-                "rh_checking": {"transactions": [], "source": "ynab"},
-            },
-            cmap,
-            as_of="2026-08-15",
-        )
-        by_item = {r["item"]: r for r in strip["rows"]}
-        self.assertIn("Santander (June / July / August)", by_item)
-        self.assertIn("Rivian R1S", by_item)
-        self.assertIn("Agentic Fund Allocation", by_item)
-        self.assertIn("ASIC Fleet OpEx", by_item)
-        self.assertNotIn("ASIC", by_item)
-        self.assertEqual(by_item["Santander (June / July / August)"]["flag"], FLAG_PAYMENT_SHAPED)
-        self.assertEqual(by_item["Santander (June / July / August)"]["actual"], 0.0)
-        self.assertEqual(by_item["Rivian R1S"]["flag"], FLAG_OFF_BOOK)
-        self.assertEqual(by_item["Rivian R1S"]["from_venue"], "NFCU (Zelle)")
-        self.assertEqual(by_item["ASIC Fleet OpEx"]["tab"], COLLATERAL_TAB)
-        self.assertEqual(by_item["ASIC Fleet OpEx"]["category_id"], "asic-opex")
-        self.assertEqual({r["tab"] for r in strip["rows"]}, {ESSENTIAL_TAB, FLEET_TAB, COLLATERAL_TAB})
-
-    def test_discretionary_fetch_rejects_essential_alias(self):
-        with patch("treasury.expenses_sync.try_fetch_sheet_csv") as mocked:
-            mocked.side_effect = lambda sid, name, timeout=30.0: {
-                "Discretionary": PERSONAL_CSV,
-                "Productive Discretionary": DISC_CSV,
-            }.get(name)
-            text = fetch_discretionary_csv("sid", PERSONAL_CSV)
-        items, _ = parse_discretionary_rows(rows_from_csv(text))
-        names = [i["item"] for i in items]
-        self.assertIn("ASIC", names)
-        self.assertNotIn("Rent", names)
+        self.assertEqual(snap["tabs"]["Productive Discretionary"]["priority"], 1)
+        self.assertEqual(snap["tabs"]["Consumer Discretionary"]["priority"], 2)
 
 
 class TestPolicyExpenses(unittest.TestCase):
@@ -292,7 +182,12 @@ class TestPolicyExpenses(unittest.TestCase):
             "coinbase_manual": {"ltv": 0.3},
             "one_card": {"source": "ynab", "card_balance": 100},
             "expenses": build_expenses_snapshot(
-                PERSONAL_CSV, DISC_CSV, sheet_id="x", source="google_sheets"
+                PERSONAL_CSV,
+                DISC_CSV,
+                fleet_csv=FLEET_CSV,
+                collateral_csv=COLLATERAL_CSV,
+                sheet_id="x",
+                source="google_sheets",
             ),
             "robinhood": {
                 "buying_power": 2000,
@@ -302,11 +197,166 @@ class TestPolicyExpenses(unittest.TestCase):
             },
         }
         ev = evaluate_treasury(snap)
-        # burn uses Personal only
-        self.assertAlmostEqual(ev["inputs"]["expenses_combined_monthly"], 16211.68)
+        self.assertAlmostEqual(ev["inputs"]["expenses_combined_monthly"], 10071.52)
+        self.assertAlmostEqual(ev["inputs"]["expenses_fleet_monthly"], 1644.52)
+        self.assertAlmostEqual(
+            ev["inputs"]["expenses_collateral_investments_monthly"], 537.20
+        )
         self.assertAlmostEqual(ev["inputs"]["expenses_capital_targets_monthly"], 2548.0)
         self.assertIn("expense_burn", [a["kind"] for a in ev["actions"]])
         self.assertIn("expenses", ev["data_quality"]["sources"])
+
+
+class TestFleetTab20260817(unittest.TestCase):
+    """Pinned live Fleet tab (gviz 2026-08-17) + overlap-once / funded-unique burn."""
+
+    EXPECTED_ITEMS = {
+        "Santander (May / June / July)": 1082.52,
+        "Capital One (June / July / August)": 1121.55,
+        "GM Financial (June / July / August)": 1321.66,
+        "Sud Stop Car Wash": 26.58,
+        "Fleet Insurance": 633.20,
+        "Rivian R1S": 1350.00,
+        "2022 Corolla DIMO": 9.00,
+        "2024 Corolla DIMO": 9.00,
+        "Premium Connectivity": 8.25,
+    }
+
+    def test_header_and_parse(self):
+        header = FLEET_2026_08_17_CSV.splitlines()[0]
+        self.assertTrue(header.startswith("Date,From,Item,"))
+        self.assertTrue(header.endswith("Allocation"))
+        items, totals = parse_personal_rows(rows_from_csv(FLEET_2026_08_17_CSV))
+        by_name = {i["item"]: i for i in items}
+        self.assertEqual(set(by_name), set(self.EXPECTED_ITEMS))
+        for name, monthly in self.EXPECTED_ITEMS.items():
+            self.assertAlmostEqual(by_name[name]["monthly"], monthly, places=2)
+        self.assertIsNone(by_name["Rivian R1S"]["from"])
+        self.assertEqual(by_name["2022 Corolla DIMO"]["from"], "Coinbase")
+        self.assertEqual(by_name["2024 Corolla DIMO"]["from"], "Coinbase")
+        self.assertAlmostEqual(totals["monthly"], 5561.76)
+
+    def test_snapshot_role_and_no_double_count(self):
+        personal_only = build_expenses_snapshot(
+            PERSONAL_CSV, DISC_CSV, sheet_id="abc", source="test"
+        )
+        with_fleet = build_expenses_snapshot(
+            PERSONAL_CSV,
+            DISC_CSV,
+            fleet_csv=FLEET_2026_08_17_CSV,
+            sheet_id="abc",
+            source="test",
+        )
+        fleet = with_fleet["tabs"]["Fleet"]
+        self.assertEqual(fleet["role"], "fleet_ops")
+        self.assertEqual(fleet["item_count"], 9)
+        self.assertAlmostEqual(fleet["totals"]["monthly"], 5561.76)
+        self.assertAlmostEqual(fleet["by_source_monthly"]["X Money"], 4193.76)
+        self.assertAlmostEqual(fleet["by_source_monthly"]["Coinbase"], 18.0)
+        self.assertAlmostEqual(fleet["by_source_monthly"]["Unspecified"], 1350.0)
+        self.assertAlmostEqual(with_fleet["summary"]["fleet_monthly"], 5561.76)
+        # Funded unique Fleet ($4,211.76) enters burn; Rivian $1,350 empty-From stays out.
+        self.assertAlmostEqual(
+            with_fleet["summary"]["combined_monthly"],
+            personal_only["summary"]["combined_monthly"] + 4211.76,
+        )
+        self.assertAlmostEqual(with_fleet["summary"]["combined_monthly"], 12638.76)
+        self.assertAlmostEqual(
+            with_fleet["summary"]["upcoming_expense_monthly"],
+            personal_only["summary"]["upcoming_expense_monthly"] + 4211.76,
+        )
+        self.assertAlmostEqual(with_fleet["summary"]["x_money_funded_monthly"], 4193.76)
+        self.assertAlmostEqual(with_fleet["summary"]["coinbase_funded_monthly"], 8445.0)
+        self.assertNotIn("Unspecified", with_fleet["summary"]["by_source_monthly"])
+        rivian = next(i for i in fleet["items"] if i["item"] == "Rivian R1S")
+        self.assertIsNone(rivian["from"])
+        self.assertNotAlmostEqual(
+            with_fleet["summary"]["combined_monthly"],
+            personal_only["summary"]["combined_monthly"] + 5561.76,
+        )
+
+    def test_name_overlap_counted_once(self):
+        overlap_personal = """Date,From,Item,Daily,Weekly,Bi-Weekly,Monthly,Annually,Budget Allocation
+4/1/2026,Coinbase,Rent,$276.16,"$1,933.15",3866.30,"$8,400.00","$8,400.00",
+8/21/2026,X Money,Fleet Insurance,$18.48,$129.34,$258.67,$562.00,"$6,744.00",
+,,Total,$294.64,"$2,062.49","$4,125.00","$8,962.00","$15,144.00",
+"""
+        snap = build_expenses_snapshot(
+            overlap_personal,
+            DISC_CSV,
+            fleet_csv=FLEET_CSV,
+            sheet_id="abc",
+            source="test",
+        )
+        s = snap["summary"]
+        # Personal $8,962 + Fleet Santander $1,082.52; Fleet Insurance already on Essential.
+        self.assertAlmostEqual(s["personal_monthly"], 8962.0)
+        self.assertAlmostEqual(s["fleet_monthly"], 1644.52)
+        self.assertAlmostEqual(s["combined_monthly"], 10044.52)
+        self.assertAlmostEqual(s["upcoming_expense_monthly"], 10044.52)
+        self.assertAlmostEqual(s["by_source_monthly"]["X Money"], 1644.52)
+
+
+class TestFundedUniqueFleetItems(unittest.TestCase):
+    def test_skips_empty_from_and_name_overlap(self):
+        essential = [
+            {"item": "Fleet Insurance", "from": "X Money", "monthly": 633.20},
+        ]
+        fleet = [
+            {"item": "Fleet Insurance", "from": "X Money", "monthly": 633.20},
+            {"item": "Santander", "from": "X Money", "monthly": 1082.52},
+            {"item": "Rivian R1S", "from": None, "monthly": 1350.0},
+            {"item": "  santander  ", "from": "X Money", "monthly": 1.0},
+        ]
+        out = funded_unique_fleet_items(essential, fleet)
+        names = [i["item"] for i in out]
+        # Essential overlap + empty-From out. Intra-Fleet name variants are
+        # not collapsed — only Essential names are the skip set.
+        self.assertEqual(names, ["Santander", "  santander  "])
+
+
+class TestExpensesFreshness(unittest.TestCase):
+    def test_stale_label_includes_as_of_and_age(self):
+        now = datetime(2026, 10, 6, 21, 0, tzinfo=timezone.utc)
+        fresh = expenses_freshness(
+            {"as_of": "2026-09-14T16:00:00+00:00", "source": "google_sheets"},
+            now=now,
+        )
+        self.assertTrue(fresh["stale"])
+        self.assertEqual(fresh["as_of"], "2026-09-14T16:00:00+00:00")
+        self.assertAlmostEqual(fresh["age_hours"], 533.0, places=1)
+        self.assertIn("2026-09-14T16:00:00+00:00", fresh["label"])
+        self.assertIn("533.0h old", fresh["label"])
+        self.assertEqual(fresh["threshold_hours"], 12.0)
+
+    def test_fresh_snapshot_is_not_flagged(self):
+        now = datetime(2026, 10, 6, 21, 0, tzinfo=timezone.utc)
+        fresh = expenses_freshness(
+            {"as_of": "2026-10-06T20:00:00+00:00"},
+            now=now,
+        )
+        self.assertFalse(fresh["stale"])
+        self.assertIsNone(fresh["label"])
+        self.assertEqual(fresh["age_hours"], 1.0)
+
+    def test_missing_as_of_is_stale(self):
+        fresh = expenses_freshness({"source": "google_sheets"})
+        self.assertTrue(fresh["stale"])
+        self.assertIsNone(fresh["as_of"])
+        self.assertIn("as-of missing", fresh["label"])
+
+    def test_main_live_error_does_not_rewrite_snapshot(self):
+        with mock.patch(
+            "treasury.expenses_sync.sync_expenses",
+            return_value={
+                "source": "snapshot",
+                "as_of": "2026-10-03T20:00:00+00:00",
+                "live_error": "sheet down",
+            },
+        ), mock.patch("treasury.expenses_sync.write_expenses_snapshot") as write:
+            rc = expenses_main([])
+        self.assertEqual(rc, 1)
+        write.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -1,8 +1,8 @@
 /**
  * Deep-link Auto Fleet → FCC (#748).
  *
- * FCC listens on 127.0.0.1:8000 unless bound to 0.0.0.0 (FCC_BIND_HOST on
- * work/treasury, --host on master). Path /financial-command/index.html matches
+ * FCC listens on 127.0.0.1:8000 unless FCC_BIND_HOST=0.0.0.0 (that restores
+ * the old all-interfaces bind). Path /financial-command/index.html matches
  * financial-command/server.py. Do not invent a different port.
  *
  * Access paths:

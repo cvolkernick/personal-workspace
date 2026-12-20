@@ -12,10 +12,10 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from treasury.coinbase_usdc_sends import (  # noqa: E402
+from treasury.coinbase_usdc_sends import (
+    DEST_TEST_ID_PREFIX,
+    SOLANA_SELF_WALLET,  # noqa: E402
     IGNORE_TYPES,
-    JR_DEST_TEST_ID_PREFIX,
-    JR_SELF_SEND_DEST,
     PAY_FRIDAY_FIRST,
     PRISM_KEY_PATH,
     RENT_DEST_EMAIL,
@@ -29,7 +29,6 @@ from treasury.coinbase_usdc_sends import (  # noqa: E402
     is_excluded_send_id,
     is_usdc_send,
     load_send_book,
-    matches_jr_self_send,
     matches_rent,
     matches_thais,
     next_pay_friday,
@@ -294,54 +293,30 @@ class TestSendFilter(unittest.TestCase):
         self.assertFalse(str(PRISM_KEY_PATH).endswith("ynab_category_map.json"))
         self.assertIn("cdp-api-key.json", str(PRISM_KEY_PATH))
 
-    def test_write_send_book_filters_payload(self) -> None:
-        payload = {
-            "data": {
-                "transactions": [
-                    _send(),
-                    _send(id="lend", type="retail_defi_lend_withdrawal"),
-                ]
-            }
-        }
-        with tempfile.TemporaryDirectory() as tmp:
-            dest = Path(tmp) / "coinbase_usdc_sends.json"
-            book = write_send_book(payload, dest)
-            self.assertEqual(len(book["transactions"]), 1)
-            loaded = load_send_book(path=dest)
-            self.assertEqual(len(loaded), 1)
-            self.assertEqual(len(book.get("standing") or []), 3)
-            kinds = {r["kind"] for r in book["standing"]}
-            self.assertEqual(kinds, {"thais", "rent", "jr_self_send"})
-
-
-class TestStandingSendJoin427(unittest.TestCase):
-    """#427 dest/cadence rewrite. Fixtures only. No live-money."""
-
     def test_excluded_proof_and_dest_test_ids(self) -> None:
         self.assertTrue(is_excluded_send_id("baa3976e-3304-53f7-b168-e35f16325653"))
         self.assertTrue(is_excluded_send_id("baa3976e"))
         self.assertTrue(is_excluded_send_id("7b8bf83b-aaaa-bbbb-cccc-ddddeeeeffff"))
         self.assertTrue(is_excluded_send_id({"id": "7b8bf83b"}))
         self.assertIn(THAIS_PROOF_ID_PREFIX, "baa3976e-3304-53f7-b168-e35f16325653")
-        self.assertEqual(JR_DEST_TEST_ID_PREFIX, "7b8bf83b")
+        self.assertEqual(DEST_TEST_ID_PREFIX, "7b8bf83b")
         self.assertIn("baa3976e-3304-53f7-b168-e35f16325653", THAIS_EXCLUDED_SEND_IDS)
 
-    def test_thais_standing_dest_415_from_sep11(self) -> None:
+    def test_thais_standing_dest_900_on_sep10_network_object(self) -> None:
+        """Live Coinbase v2 puts network as {network_name, status, hash}."""
         standing = _send(
-            id="thais-415-sep11",
-            created_at="2026-09-11T17:00:00Z",
-            amount={"amount": "-415.00", "currency": "USDC"},
-            to={"resource": "address", "address": THAIS_DEST, "network": "solana"},
+            id="thais-900-sep10-netobj",
+            created_at="2026-09-10T17:00:00Z",
+            amount={"amount": "-900.00", "currency": "USDC"},
+            to={"resource": "address", "address": THAIS_DEST},
+            network={
+                "network_name": "solana",
+                "status": "pending",
+                "hash": "5xLiveSep10ThaisSend",
+            },
             description="",
         )
         self.assertTrue(matches_thais(standing))
-        self.assertFalse(matches_rent(standing))
-        self.assertFalse(matches_jr_self_send(standing))
-        book = collect_usdc_sends({"transactions": [standing]})
-        self.assertAlmostEqual(
-            actual_for_item(book, item_name="Thaís", month=date(2026, 9, 11)),
-            415.0,
-        )
 
     def test_weekly_208_never_paints(self) -> None:
         weekly = _send(
@@ -424,78 +399,7 @@ class TestStandingSendJoin427(unittest.TestCase):
         self.assertAlmostEqual(actual_for_item(book, item_name="Rent", month=date(2026, 9, 11)), 350.0)
         self.assertEqual(sum(1 for t in dailies if matches_rent(t)), 0)
 
-    def test_jr_self_send_70_not_rent_or_thais(self) -> None:
-        jr = _send(
-            id="jr-70-sep11",
-            created_at="2026-09-11T17:00:00Z",
-            amount={"amount": "-70.00", "currency": "USDC"},
-            to={"resource": "address", "address": JR_SELF_SEND_DEST, "network": "solana"},
-            description="",
-        )
-        dest_test = _send(
-            id="7b8bf83b-dest-test",
-            created_at="2026-08-30T16:00:00Z",
-            amount={"amount": "-5.00", "currency": "USDC"},
-            to={"resource": "address", "address": JR_SELF_SEND_DEST, "network": "solana"},
-            description="JR dest test",
-        )
-        self.assertTrue(matches_jr_self_send(jr))
-        self.assertFalse(matches_thais(jr))
-        self.assertFalse(matches_rent(jr))
-        self.assertFalse(matches_jr_self_send(dest_test))
-        self.assertFalse(matches_thais(dest_test))
-        self.assertFalse(matches_rent(dest_test))
-        book = collect_usdc_sends({"transactions": [jr, dest_test]})
-        self.assertAlmostEqual(
-            actual_for_item(book, item_name="JR self-send", month=date(2026, 9, 11)),
-            70.0,
-        )
-        self.assertEqual(actual_for_item(book, item_name="Rent", month=date(2026, 9, 11)), 0.0)
-        self.assertEqual(actual_for_item(book, item_name="Thaís", month=date(2026, 9, 11)), 0.0)
-
-    def test_next_standing_before_sep11_is_first_pay_friday(self) -> None:
-        nxt = next_pay_friday("2026-08-31")
-        self.assertEqual(nxt, PAY_FRIDAY_FIRST)
-        self.assertEqual(nxt.hour, 13)
-        rows = next_standing_sends("2026-08-31")
-        by_kind = {r["kind"]: r for r in rows}
-        self.assertEqual(by_kind["thais"]["amount"], 415.0)
-        self.assertEqual(by_kind["thais"]["dest"], THAIS_DEST)
-        self.assertEqual(by_kind["thais"]["network"], "solana")
-        self.assertEqual(by_kind["rent"]["amount"], 350.0)
-        self.assertEqual(by_kind["rent"]["dest"], RENT_DEST_EMAIL)
-        self.assertEqual(by_kind["jr_self_send"]["amount"], 70.0)
-        self.assertEqual(by_kind["jr_self_send"]["dest"], JR_SELF_SEND_DEST)
-        self.assertEqual(by_kind["jr_self_send"]["label"], "self-send")
-        self.assertEqual(by_kind["thais"]["next_date"], "2026-09-11")
-        later = next_pay_friday(datetime(2026, 9, 11, 14, 0, tzinfo=PAY_FRIDAY_FIRST.tzinfo))
-        self.assertEqual(later.date(), date(2026, 9, 25))
-
-
-class TestAugustThaisDestMatcher432(unittest.TestCase):
-    """#432: dest rewrite must not blank August dest-only 895."""
-
-    def test_aug10_dest_only_895_joins(self) -> None:
-        dest_only = _send(
-            id="aug10-thais-895-dest",
-            created_at="2026-08-10T14:00:00Z",
-            amount={"amount": "-895.00", "currency": "USDC"},
-            to={"resource": "address", "address": THAIS_DEST, "network": "solana"},
-            description="",
-        )
-        named = _send(id="aug10-thais-895-named")
-        self.assertAlmostEqual(THAIS_PRE_STANDING_AMOUNT, 895.0)
-        self.assertTrue(matches_thais(dest_only))
-        self.assertTrue(matches_thais(named))
-        self.assertFalse(matches_rent(dest_only))
-        self.assertFalse(matches_jr_self_send(dest_only))
-        book = collect_usdc_sends({"transactions": [dest_only]})
-        self.assertAlmostEqual(
-            actual_for_item(book, item_name="Thaís", month=date(2026, 8, 10)),
-            895.0,
-        )
-
-    def test_dest_415_isolated_to_sep11(self) -> None:
+    def test_dest_900_joins_sep10_415_no_longer_standing(self) -> None:
         early_415 = _send(
             id="thais-415-aug10",
             created_at="2026-08-10T17:00:00Z",
@@ -503,10 +407,17 @@ class TestAugustThaisDestMatcher432(unittest.TestCase):
             to={"resource": "address", "address": THAIS_DEST, "network": "solana"},
             description="",
         )
-        standing = _send(
+        legacy_415 = _send(
             id="thais-415-sep11",
             created_at="2026-09-11T17:00:00Z",
             amount={"amount": "-415.00", "currency": "USDC"},
+            to={"resource": "address", "address": THAIS_DEST, "network": "solana"},
+            description="",
+        )
+        standing = _send(
+            id="thais-900-sep10",
+            created_at="2026-09-10T17:00:00Z",
+            amount={"amount": "-900.00", "currency": "USDC"},
             to={"resource": "address", "address": THAIS_DEST, "network": "solana"},
             description="",
         )
@@ -518,16 +429,19 @@ class TestAugustThaisDestMatcher432(unittest.TestCase):
             description="",
         )
         self.assertFalse(matches_thais(early_415))
+        self.assertFalse(matches_thais(legacy_415))
         self.assertTrue(matches_thais(standing))
         self.assertTrue(matches_thais(dest_895))
-        book = collect_usdc_sends({"transactions": [early_415, standing, dest_895]})
+        book = collect_usdc_sends(
+            {"transactions": [early_415, legacy_415, standing, dest_895]}
+        )
         self.assertAlmostEqual(
             actual_for_item(book, item_name="Thaís", month=date(2026, 8, 10)),
             895.0,
         )
         self.assertAlmostEqual(
-            actual_for_item(book, item_name="Thaís", month=date(2026, 9, 11)),
-            415.0,
+            actual_for_item(book, item_name="Thaís", month=date(2026, 9, 10)),
+            900.0,
         )
 
     def test_baa3976e_excluded_on_standing_dest(self) -> None:

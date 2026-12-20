@@ -23,9 +23,10 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from treasury.adapters import SNAPSHOTS_DIR, load_json  # noqa: E402
+from treasury.adapters import SNAPSHOTS_DIR, load_json, save_json  # noqa: E402
 from treasury.expenses_sync import (  # noqa: E402
     by_source,
+    expenses_freshness,
     funded_unique_fleet_items,
     parse_sheet_date,
 )
@@ -440,7 +441,7 @@ def collect_data_requests(
             {
                 "field": "morpho_ltv_principal",
                 "why": "Cannot judge whether vault USDC should stay as loan buffer vs bill pay.",
-                "how": "Morpho GraphQL userByAddress on the Coinbase Borrow SCW — not Settings. Re-run treasury if the poller missed.",
+                "how": "Enter Morpho principal/collateral/LTV in FCC Settings.",
             }
         )
 
@@ -455,17 +456,23 @@ def collect_data_requests(
     ):
         age = _age_hours(snap.get("as_of")) if snap else None
         if snap and age is not None and age > max_h:
+            as_of_txt = snap.get("as_of") or "missing"
             reqs.append(
                 {
                     "field": f"{name}_freshness",
                     "why": (
-                        f"{name} snapshot is ~{age:.0f}h old (warn >{max_h:.0f}h); "
+                        f"{name} snapshot is {age:.1f}h old "
+                        f"(as of {as_of_txt}; warn >{max_h:.0f}h); "
                         "balances may be wrong until YNAB/sync refresh."
                     ),
                     "how": (
                         "FCC Refresh (live) or python3 treasury/ynab_sync.py"
                         if name in ("x_money", "one_card", "rh_checking")
-                        else f"Refresh via FCC or matching sync for {name}."
+                        else (
+                            "Pi expenses-refresh.timer, or python3 -m treasury.expenses_sync"
+                            if name == "expenses"
+                            else f"Refresh via FCC or matching sync for {name}."
+                        )
                     ),
                 }
             )
@@ -495,7 +502,7 @@ def collect_data_requests(
                 {
                     "field": "rh_trade_snapshot",
                     "why": "Robinhood trade snapshot stale — agentic BP/cash advisory may be wrong.",
-                    "how": "Run treasury/rh_refresh.sh or live MCP rh_sync.",
+                    "how": "On prism/Pi: treasury/rh_refresh.sh (SoT). Mac pulls; do not dual-write.",
                 }
             )
 
@@ -609,6 +616,7 @@ def build_coach_plan(
         "ok": True,
         "as_of_plan": t.isoformat(),
         "generated_at": datetime.now(timezone.utc).isoformat(),
+        "expenses_freshness": expenses_freshness(expenses),
         "summary": {
             "obligation_count": len(lines),
             "total_due": total_due,
@@ -662,7 +670,6 @@ def load_snapshots(directory: Path) -> Dict[str, Any]:
         "one_card": "one_card_latest.json",
         "rh_checking": "rh_checking_latest.json",
         "coinbase": "coinbase_latest.json",
-        "coinbase_usdc_sends": "coinbase_usdc_sends.json",
         "robinhood": "robinhood_latest.json",
         "treasury": "treasury_latest.json",
     }
@@ -698,10 +705,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         "\n" if args.pretty or args.out else ""
     )
     if args.out:
-        args.out.parent.mkdir(parents=True, exist_ok=True)
-        args.out.write_text(
-            json.dumps(plan, indent=2) + "\n", encoding="utf-8"
-        )
+        save_json(args.out, plan)
     # always print for CLI capture
     if args.pretty or not args.out:
         sys.stdout.write(json.dumps(plan, indent=2) + "\n" if args.pretty else json.dumps(plan) + "\n")

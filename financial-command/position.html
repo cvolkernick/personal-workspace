@@ -256,12 +256,13 @@
         <div class="sub" id="subtitle">Loading…</div>
       </div>
       <div class="controls">
-        <a class="btn" href="http://127.0.0.1:8795/" id="nav-horizon" title="Horizon macro (same host)">Horizon</a>
+        <a class="btn" href="/horizon/" id="nav-horizon" title="Horizon macro (same host)">Horizon</a>
         <a class="btn" href="index.html" id="nav-fcc">← FCC</a>
         <a class="btn" href="bias-spectrum.html" id="nav-bias-spectrum">Bias Spectrum</a>
         <a class="btn" href="watchlist.html" id="nav-watchlist">Watchlist</a>
         <a class="btn" href="interest-spectrum.html" id="nav-interest-spectrum">Interest Spectrum</a>
-        <a class="btn" href="http://127.0.0.1:8796/" id="nav-fleet" title="Auto Fleet ops (same host :8796)">Fleet</a>
+        <a class="btn" href="auto-fleet.html" id="nav-auto-fleet" title="Panamerica Auto business financials (FCC tab)">Auto Fleet</a>
+        <a class="btn" href="/fleet/" id="nav-fleet" title="Auto Fleet ops (same origin)">Fleet</a>
         <button type="button" class="primary" id="btn-refresh">Refresh</button>
       </div>
     </div>
@@ -463,7 +464,7 @@
       else if (st.core_allowlist) pills.push('<span class="pill core">core</span>');
       if (st.status) pills.push(`<span class="pill ${esc(st.status)}">${esc(st.status)}</span>`);
       if (st.priority) pills.push(`<span class="pill ${st.priority === "high" ? "high" : "watch"}">${esc(st.priority)} priority</span>`);
-      if (st.sleeve === "btc_digital_credit") pills.push('<span class="pill btc">BTC / digital credit</span>');
+      if (st.sleeve === "btc_digital_credit") pills.push('<span class="pill btc">Sound Money & Digital Credit</span>');
       if (st.sleeve === "stocks_growth") pills.push('<span class="pill stocks">stocks / growth</span>');
       pills.push('<span class="pill">auto-buy off</span>');
 
@@ -507,7 +508,7 @@
           <div class="grid-2">
             ${kv("New-money consider-share", esc(pct(st.consider_share_pct, "of next dollar")))}
             ${kv("Held book %", st.held ? esc(pct(st.book_pct, "of deployed equity")) : "Unheld")}
-            ${kv("Live value", st.held ? esc(money(st.market_value)) : "—")}
+            ${kv("Live value", !st.held ? "—" : (st.value_label === "price missing" || st.market_value == null ? "price missing" : esc(money(st.market_value))))}
             ${kv("Role", esc(st.role_label || "—"))}
             ${kv("Sleeve", esc(st.sleeve_label || "—"))}
             ${kv("Last verdict", esc(st.verdict || "—"))}

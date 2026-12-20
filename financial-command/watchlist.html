@@ -260,12 +260,15 @@
         <div class="sub" id="subtitle">Loading…</div>
       </div>
       <div class="controls">
-        <a class="btn" href="http://127.0.0.1:8795/" id="nav-horizon" title="Horizon macro (same host)">Horizon</a>
+        <a class="btn" href="/horizon/" id="nav-horizon" title="Horizon macro (same host)">Horizon</a>
         <a class="btn" href="index.html" id="nav-fcc">← FCC</a>
         <a class="btn" href="capital-flows.html" id="nav-capital-flows">Capital Flows</a>
+        <a class="btn" href="cash-streams.html" id="nav-cash-streams">Cash Streams</a>
+        <a class="btn" href="runway.html" id="nav-runway">Runway</a>
         <a class="btn" href="interest-spectrum.html" id="nav-interest-spectrum">Interest Spectrum</a>
         <a class="btn" href="bias-spectrum.html" id="nav-bias-spectrum">Bias Spectrum</a>
-        <a class="btn" href="http://127.0.0.1:8796/" id="nav-fleet" title="Auto Fleet ops (same host :8796)">Fleet</a>
+        <a class="btn" href="auto-fleet.html" id="nav-auto-fleet" title="Panamerica Auto business financials (FCC tab)">Auto Fleet</a>
+        <a class="btn" href="/fleet/" id="nav-fleet" title="Auto Fleet ops (same origin)">Fleet</a>
         <button type="button" class="primary" id="btn-refresh">Refresh</button>
       </div>
     </div>
@@ -514,6 +517,10 @@
           if (res.ok) data = await res.json();
         } catch (_) {}
         if (!data || !data.ok) throw new Error((data && data.error) || "API unavailable — start financial-command/server.py");
+        if (data.error) {
+          err.classList.remove("hidden");
+          err.textContent = data.error;
+        }
         render(data);
       } catch (e) {
         err.classList.remove("hidden");
@@ -537,8 +544,8 @@
         kv(
           "Book targets",
           targets.btc_digital_credit_pct != null
-            ? `${Math.round((targets.stocks_growth_pct || 0) * 100)}% stocks / ${Math.round(targets.btc_digital_credit_pct * 100)}% BTC-complex (60/40)`
-            : "60 / 40 modernized (stocks / BTC+)"
+            ? `${Math.round((targets.stocks_growth_pct || 0) * 100)}% stocks / ${Math.round(targets.btc_digital_credit_pct * 100)}% Sound Money & Digital Credit (60/40)`
+            : "60 / 40 modernized (stocks / Sound Money & Digital Credit)"
         ),
         kv("Deep-dive workflow", pol.deep_dive_workflow || "position-deep-dive"),
         kv("Portfolio research", pol.portfolio_research_workflow || "fund-manager-research"),
@@ -553,7 +560,7 @@
       const root = document.getElementById("entries");
       const entries = data.entries || [];
       if (!entries.length) {
-        root.innerHTML = `<section class="card"><p class="hint">No public watchlist entries yet. Add to investment/watchlist.json or run /fund-manager-research.</p></section>`;
+        root.innerHTML = `<section class="card"><p class="${data.error ? "error" : "hint"}">${esc(data.error || "No public watchlist entries yet. Add to investment/watchlist.json or run /fund-manager-research.")}</p></section>`;
       } else {
         root.innerHTML = entries
           .map((e) => {
@@ -609,7 +616,7 @@
       <button type="button" class="btn-full-dive" data-symbol="${esc(e.symbol)}">Open full deep dive</button>
       ${
         d.path
-          ? `<a href="/${esc(d.path)}" target="_blank" rel="noopener">Raw markdown</a>`
+          ? `<a href="https://github.com/cvolkernick/personal-workspace/blob/work/treasury/${esc(d.path)}" target="_blank" rel="noopener">Raw markdown</a>`
           : ""
       }
     </div>
@@ -675,7 +682,7 @@
     }
     ${
       briefPath
-        ? `<div class="controls" style="margin-top:0.65rem"><a href="/${esc(briefPath)}" target="_blank" rel="noopener">Open brief</a></div>`
+        ? `<div class="controls" style="margin-top:0.65rem"><a href="https://github.com/cvolkernick/personal-workspace/blob/work/treasury/${esc(briefPath)}" target="_blank" rel="noopener">Open brief</a></div>`
         : ""
     }
   </div>

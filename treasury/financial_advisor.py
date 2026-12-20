@@ -9,11 +9,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
-import shutil
-import subprocess
-import threading
-import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
@@ -25,38 +20,6 @@ DEFAULT_MODEL = os.environ.get("XAI_MODEL", "grok-4-1-fast-non-reasoning")
 AUTH_PATH = Path.home() / ".grok" / "auth.json"
 MAX_CONTEXT_CHARS = int(os.environ.get("FCC_ASK_MAX_CONTEXT_CHARS", "32000"))
 REQUEST_TIMEOUT = int(os.environ.get("FCC_ASK_TIMEOUT_SEC", "90"))
-GROK_LOGIN_TIMEOUT_SEC = int(os.environ.get("FCC_GROK_LOGIN_TIMEOUT_SEC", "480"))
-_GROK_LOGIN_PUBLIC_KEYS = (
-    "ok",
-    "started",
-    "already",
-    "phase",
-    "method",
-    "verification_uri",
-    "user_code",
-    "error",
-    "auth_ok",
-    "auth_source",
-    "expired",
-)
-_URI_RE = re.compile(r"https://[^\s>'\"\\]+")
-_CODE_LABEL_RE = re.compile(
-    r"(?:user[_\s-]?code|enter(?:\s+the)?\s+code|code)\s*[:=]\s*([A-Z0-9][A-Z0-9-]{3,24})",
-    re.I,
-)
-_CODE_BARE_RE = re.compile(r"\b([A-Z0-9]{4}-[A-Z0-9]{4})\b")
-_SECRET_LINE_RE = re.compile(
-    r"(?i)(access_token|refresh_token|id_token|client_secret|client_id|"
-    r"authorization:\s*bearer|device_code)\s*[:=]\s*\S+"
-)
-_login_lock = threading.Lock()
-_login_proc: subprocess.Popen[str] | None = None
-_login_output: list[str] = []
-_login_started_at: float | None = None
-_login_phase: str = "idle"
-_login_error: str | None = None
-_login_uri: str | None = None
-_login_user_code: str | None = None
 
 SYSTEM_PROMPT = """You are the Financial Advisor for the user's Financial Command Center (FCC).
 
@@ -73,6 +36,7 @@ Rules:
 - Flag stale or missing feeds when relevant (as_of ages, unknown LTV, empty X Money, etc.).
 - Coach allocations are **advisory only** — do not claim money was moved.
 - Fund manager is agentic-only; no advice to trade the primary brokerage margin book.
+- A fund weight or holding labeled `price missing` (or a null market_value) has no market price. Say "price missing". Never replace it with cost basis or average buy price.
 - Format replies in **GitHub-flavored Markdown** (## headings, bullets, **bold**, `code`).
 - When comparing options or numbers, use a **GFM pipe table** with a header row and
   a separator row (`| --- | --- |`). Keep one row per line; never put whole tables
@@ -190,242 +154,6 @@ def auth_status() -> dict[str, Any]:
     }
 
 
-def _which_grok() -> str | None:
-    override = (os.environ.get("FCC_GROK_BIN") or "").strip()
-    if override:
-        p = Path(override)
-        if p.is_file() and os.access(p, os.X_OK):
-            return str(p)
-    found = shutil.which("grok")
-    if found:
-        return found
-    for p in (
-        Path.home() / ".grok" / "bin" / "grok",
-        Path.home() / ".local" / "bin" / "grok",
-        Path("/opt/homebrew/bin/grok"),
-        Path("/usr/local/bin/grok"),
-    ):
-        if p.is_file() and os.access(p, os.X_OK):
-            return str(p)
-    return None
-
-
-def _redact_secrets(line: str) -> str:
-    text = (line or "").replace("\x00", "")
-    return _SECRET_LINE_RE.sub(r"\1=<redacted>", text)[:400]
-
-
-def _https_uri(raw: str | None) -> str | None:
-    uri = (raw or "").strip().rstrip(").,]>\"'")
-    if not uri.startswith("https://"):
-        return None
-    if any(tok in uri.lower() for tok in ("access_token", "refresh_token", "id_token")):
-        return None
-    return uri[:300]
-
-
-def parse_grok_login_output(blob: str) -> dict[str, str | None]:
-    """Pull public device-auth fields from grok CLI text. Never tokens."""
-    uri = None
-    for match in _URI_RE.finditer(blob or ""):
-        candidate = _https_uri(match.group(0))
-        if candidate:
-            uri = candidate
-            if any(n in candidate for n in ("auth.x.ai", "accounts.x.ai", "activate", "device")):
-                break
-    code = None
-    labeled = _CODE_LABEL_RE.search(blob or "")
-    if labeled:
-        code = labeled.group(1).strip().rstrip(").,")
-    if not code:
-        bare = _CODE_BARE_RE.search(blob or "")
-        if bare:
-            code = bare.group(1)
-    if code and len(code) > 32:
-        code = None
-    return {"verification_uri": uri, "user_code": code}
-
-
-def _public_login_view(*, started: bool = False, already: bool = False) -> dict[str, Any]:
-    auth = auth_status()
-    phase = _login_phase
-    out = {
-        "ok": phase == "ok",
-        "started": started or phase in ("starting", "pending"),
-        "already": already,
-        "phase": phase,
-        "method": "grok_cli",
-        "verification_uri": _https_uri(_login_uri),
-        "user_code": _login_user_code,
-        "error": _login_error,
-        "auth_ok": bool(auth.get("ok")),
-        "auth_source": auth.get("source"),
-        "expired": bool(auth.get("expired")),
-    }
-    return {k: out.get(k) for k in _GROK_LOGIN_PUBLIC_KEYS}
-
-
-def reset_grok_login_state(*, kill: bool = True) -> None:
-    """Test/helper: drop in-flight grok login state."""
-    global _login_proc, _login_started_at, _login_phase, _login_error
-    global _login_uri, _login_user_code
-    with _login_lock:
-        proc = _login_proc
-        if kill and proc is not None and proc.poll() is None:
-            try:
-                proc.terminate()
-                proc.wait(timeout=2)
-            except Exception:
-                try:
-                    proc.kill()
-                except Exception:
-                    pass
-        _login_proc = None
-        _login_output.clear()
-        _login_started_at = None
-        _login_phase = "idle"
-        _login_error = None
-        _login_uri = None
-        _login_user_code = None
-
-
-def _refresh_login_from_output_locked() -> None:
-    global _login_uri, _login_user_code
-    parsed = parse_grok_login_output("\n".join(_login_output))
-    if parsed.get("verification_uri"):
-        _login_uri = parsed["verification_uri"]
-    if parsed.get("user_code"):
-        _login_user_code = parsed["user_code"]
-    if _login_phase == "starting" and (_login_uri or _login_user_code):
-        _login_phase_set_pending()
-
-
-def _login_phase_set_pending() -> None:
-    global _login_phase
-    if _login_phase in ("starting", "idle"):
-        _login_phase = "pending"
-
-
-def _pump_grok_login(proc: subprocess.Popen[str]) -> None:
-    global _login_phase, _login_error, _login_proc
-    try:
-        stdout = proc.stdout
-        if stdout is not None:
-            try:
-                for raw in stdout:
-                    line = _redact_secrets(raw.rstrip("\n"))
-                    with _login_lock:
-                        _login_output.append(line)
-                        if len(_login_output) > 80:
-                            del _login_output[:20]
-                        _refresh_login_from_output_locked()
-            finally:
-                try:
-                    stdout.close()
-                except Exception:
-                    pass
-        code = proc.wait(timeout=GROK_LOGIN_TIMEOUT_SEC)
-        with _login_lock:
-            if code == 0:
-                _login_phase = "ok"
-                _login_error = None
-            else:
-                _login_phase = "fail"
-                tail = " ".join(_login_output[-4:]).strip()
-                _login_error = (
-                    _redact_secrets(tail)[:220]
-                    if tail
-                    else f"grok login exited {code}"
-                )
-    except subprocess.TimeoutExpired:
-        with _login_lock:
-            _login_phase = "fail"
-            _login_error = "Grok login timed out"
-        try:
-            proc.kill()
-        except Exception:
-            pass
-    except Exception as exc:
-        with _login_lock:
-            _login_phase = "fail"
-            _login_error = _redact_secrets(str(exc))[:220]
-    finally:
-        with _login_lock:
-            if _login_proc is proc:
-                _login_proc = None
-
-
-def start_grok_login() -> dict[str, Any]:
-    """Start the existing `grok login --device-auth` CLI. Public fields only."""
-    global _login_proc, _login_started_at, _login_phase, _login_error
-    global _login_uri, _login_user_code
-    with _login_lock:
-        proc = _login_proc
-        if proc is not None and proc.poll() is None:
-            _refresh_login_from_output_locked()
-            return _public_login_view(started=True, already=True)
-        grok = _which_grok()
-        if not grok:
-            _login_phase = "fail"
-            _login_error = "grok CLI not found"
-            _login_uri = None
-            _login_user_code = None
-            return _public_login_view(started=False)
-        _login_output.clear()
-        _login_uri = None
-        _login_user_code = None
-        _login_error = None
-        _login_phase = "starting"
-        _login_started_at = time.time()
-        try:
-            spawned = subprocess.Popen(
-                [grok, "login", "--device-auth"],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                bufsize=1,
-            )
-        except OSError as exc:
-            _login_phase = "fail"
-            _login_error = _redact_secrets(str(exc))[:220]
-            return _public_login_view(started=False)
-        _login_proc = spawned
-        threading.Thread(
-            target=_pump_grok_login,
-            args=(spawned,),
-            daemon=True,
-            name="fcc-grok-login",
-        ).start()
-    time.sleep(0.25)
-    with _login_lock:
-        _refresh_login_from_output_locked()
-        return _public_login_view(started=_login_phase in ("starting", "pending", "ok"))
-
-
-def grok_login_status() -> dict[str, Any]:
-    """Public snapshot of in-flight or last grok CLI login."""
-    global _login_phase, _login_error
-    with _login_lock:
-        proc = _login_proc
-        if proc is not None and proc.poll() is None:
-            if (
-                _login_started_at
-                and time.time() - _login_started_at > GROK_LOGIN_TIMEOUT_SEC
-            ):
-                try:
-                    proc.kill()
-                except Exception:
-                    pass
-                _login_phase = "fail"
-                _login_error = "Grok login timed out"
-            else:
-                _refresh_login_from_output_locked()
-        return _public_login_view(
-            started=_login_phase in ("starting", "pending"),
-            already=_login_phase in ("starting", "pending"),
-        )
-
-
 def _slim_actions(actions: list, limit: int = 8) -> list[dict[str, Any]]:
     out = []
     for a in actions[:limit]:
@@ -523,15 +251,40 @@ def build_treasury_context(
     for h in fma.get("holdings") or fma.get("positions") or []:
         if not isinstance(h, dict):
             continue
-        holdings.append(
-            {
-                "symbol": h.get("symbol") or h.get("ticker"),
-                "market_value": h.get("market_value") or h.get("value_usd"),
-                "qty": h.get("quantity") or h.get("qty"),
-            }
-        )
+        # An explicit null market_value is a missing price. Do not fill it
+        # from value_usd or any cost field.
+        if "market_value" in h and h.get("market_value") is None:
+            mv: Any = None
+            value_label = "price missing"
+        else:
+            mv = h.get("market_value")
+            if mv is None:
+                mv = h.get("value_usd")
+            value_label = None
+        row = {
+            "symbol": h.get("symbol") or h.get("ticker"),
+            "market_value": mv,
+            "qty": h.get("quantity") or h.get("qty"),
+        }
+        if value_label:
+            row["value_label"] = value_label
+        holdings.append(row)
         if len(holdings) >= 12:
             break
+
+    weights = fma.get("weights_of_deployed")
+    weights_label = None
+    if isinstance(weights, dict) and (
+        weights.get("btc_digital_credit") is None or weights.get("stocks_growth") is None
+    ):
+        missing_px = "missing_market_price" in str(fma.get("valuation") or "")
+        if not missing_px:
+            missing_px = any(
+                isinstance(p, dict) and "market_value" in p and p.get("market_value") is None
+                for p in (fma.get("positions") or fma.get("holdings") or [])
+            )
+        if missing_px:
+            weights_label = "price missing"
 
     return {
         "as_of": snap.get("as_of") or treasury.get("as_of"),
@@ -541,24 +294,14 @@ def build_treasury_context(
             "liquid_usdc": inp.get("liquid_usdc"),
             "vault_usdc": inp.get("vault_usdc") or man.get("vault_usdc"),
             "ltv": inp.get("ltv") if inp.get("ltv") is not None else man.get("ltv"),
-            "loan_principal_usdc": inp.get("loan_principal_usdc")
-            if inp.get("loan_principal_usdc") is not None
-            else man.get("loan_principal_usdc"),
-            "collateral_btc_usd": inp.get("collateral_btc_usd")
-            if inp.get("collateral_btc_usd") is not None
-            else man.get("collateral_btc_usd"),
-            "liquidation_price_btc_usd": inp.get("liquidation_price_btc_usd"),
-            "health_factor": inp.get("health_factor"),
+            "loan_principal_usdc": man.get("loan_principal_usdc"),
+            "collateral_btc_usd": man.get("collateral_btc_usd"),
             "card_balance": inp.get("card_balance") or oc.get("balance_owed") or man.get("card_balance"),
             "card_security_deposit_usdc": inp.get("card_security_deposit_usdc")
             or man.get("one_card_security_deposit_usdc"),
             "rh_checking_cash": inp.get("rh_checking_cash", rhc.get("cash")),
             "x_money_cash": inp.get("x_money_cash", xm.get("cash")),
             "x_money_apy_est": inp.get("x_money_apy_est", xm.get("apy_est")),
-            "solana_book_usd": inp.get("solana_book_usd"),
-            "solana_jr_strcusx": inp.get("solana_jr_strcusx"),
-            "solana_jr_strcusx_usd": inp.get("solana_jr_strcusx_usd"),
-            "solana_counts_toward_hy": False,
             "rh_buying_power": inp.get("rh_buying_power"),
             "expenses_upcoming_monthly": es.get("upcoming_expense_monthly")
             or es.get("personal_monthly")
@@ -598,18 +341,6 @@ def build_treasury_context(
             "source": xm.get("source"),
             "apy_est": xm.get("apy_est"),
         },
-        "solana": {
-            "wallet": (snap.get("solana") or {}).get("wallet") or inp.get("solana_wallet"),
-            "book_usd": inp.get("solana_book_usd") or (snap.get("solana") or {}).get("book_usd"),
-            "sol": inp.get("solana_sol") or (snap.get("solana") or {}).get("sol"),
-            "usdc": inp.get("solana_usdc") or (snap.get("solana") or {}).get("usdc"),
-            "jr_strcusx": inp.get("solana_jr_strcusx")
-            or (snap.get("solana") or {}).get("jr_strcusx"),
-            "jr_strcusx_usd": inp.get("solana_jr_strcusx_usd")
-            or (snap.get("solana") or {}).get("jr_strcusx_usd"),
-            "counts_toward_hy": False,
-            "source": (snap.get("solana") or {}).get("source"),
-        },
         "rh_checking": {
             "cash": rhc.get("cash"),
             "source": rhc.get("source"),
@@ -627,6 +358,7 @@ def build_treasury_context(
             "buying_power_usd": fma.get("buying_power_usd"),
             "pending_deposits_usd": fma.get("pending_deposits_usd"),
             "weights_of_deployed": fma.get("weights_of_deployed"),
+            **({"weights_label": weights_label} if weights_label else {}),
             "policy_live": (fm.get("policy_summary") or {}).get("live"),
             "holdings": holdings,
             "last_decision_summary": (
