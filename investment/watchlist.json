@@ -1,7 +1,7 @@
 {
   "version": 2,
-  "as_of": "2026-12-19",
-  "purpose": "Owner-interested equities tagged to dynamic sub-sleeves for the Agentic Fund 3-level dynamic allocation waterfall (Chris 2026-12-19 12:37 AM ET). Status=ready names in the winning sub-sleeve auto-buy without per-buy approval, including first-time tickers; buy-only from new deposits, never sell.",
+  "as_of": "2026-12-20",
+  "purpose": "Owner-interested equities tagged to dynamic sub-sleeves for the Agentic Fund 3-level dynamic allocation waterfall (Chris 2026-12-19 12:37 AM ET). Status=ready names in the winning sub-sleeve auto-buy without per-buy approval, including first-time tickers; buy-only from new deposits, never sell. Chris 2026-12-20 locked Agentic Fund sleeve structure (relayed by Grok): Stocks 60% = Autonomy & Robotics (autonomy_robotics) 20 / AI Infrastructure (ai_infra) 20 / Cybersecurity (cybersecurity) 10 / Energy (energy) 10; Sound Money 40% = BTC+DC 35 + GLDM 5 unchanged. RKLB removed; META added to AI Infrastructure; BE unblocked and active in Energy.",
   "policy": {
     "auto_buy": true,
     "prefer_core_allowlist_for_rebalance": true,
@@ -44,17 +44,17 @@
         "ai_power"
       ],
       "sleeve_if_owned": "stocks_growth",
-      "status": "pass",
-      "priority": "dropped",
+      "status": "ready",
+      "priority": "medium",
       "thesis_fit": "Solid-oxide fuel cells / on-site generation; potential beneficiary of AI/data-center power demand and broader electrification — fits open energy theme under stocks/growth.",
       "added": "2026-07-22",
       "added_by": "owner",
       "deep_dive_required_before_buy": true,
       "last_deep_dive": "2026-08-31",
       "last_deep_dive_path": "investment/research/BE_deep_dive.md",
-      "last_verdict": "pass_owner_exit_2026_09_03_do_not_reseat",
-      "next_catalyst": "none — owner exit; do not size",
-      "notes": "OWNER EXIT 2026-09-03: Chris sold BE; 50/50 into TSLA+SPCX. BE OFF Agentic holdings, OFF watchlist #1 / NVDA-GOOGL-BE trio, OFF Monday theme-gap / DCA / deploy consider. Do NOT re-add to Monday theme-gap. Status=pass/dropped. 2026-09-08 incident: fund-manager morning deploy still bought $5 BE (0.018062 @ ~$276.82, order 6aa014ee-32a3-4b03-80ae-b29db0b9a0cf) because this entry was still status=ready — corrected same day. Prior notes (historical): Post-Q2'26 refresh 2026-08-04. Smith/Chronometer reweight 2026-08-31 (Chris Orchestration 2b8d1eb2): BE burns NG/biogas — HH $8–10 is fuel-cost/TCO risk, not confirmation of the kit tape. Efficiency vs OCGT is a relative offset; Hunterbrook-class efficiency misses would amplify it. Turbine-slot scarcity cuts the other way (no GEV slot). Stays energy *equipment* seat; nuclear is now CCJ/BWXT. Not pass. Not auto-buy. No size while red-mode + dust BP. Owner 2026-08-23 via Grok/Meridian: remains top peer set for watch relative priority (with NVDA/GOOGL/PLTR) *when the question is equipment/speed-to-power*.",
+      "last_verdict": "ready_chris_2026_12_20_unblocked_energy",
+      "next_catalyst": "none",
+      "notes": "REACTIVATED 2026-12-20: Chris's locked Agentic Fund sleeve structure puts BE in the Energy dynamic pool (10% whole fund), removes BE from guardrails.blocked_symbols, and allowlists it. Prior notes (historical): OWNER EXIT 2026-09-03: Chris sold BE; 50/50 into TSLA+SPCX. BE OFF Agentic holdings, OFF watchlist #1 / NVDA-GOOGL-BE trio, OFF Monday theme-gap / DCA / deploy consider. Do NOT re-add to Monday theme-gap. Status=pass/dropped. 2026-09-08 incident: fund-manager morning deploy still bought $5 BE (0.018062 @ ~$276.82, order 6aa014ee-32a3-4b03-80ae-b29db0b9a0cf) because this entry was still status=ready — corrected same day. Prior notes (historical): Post-Q2'26 refresh 2026-08-04. Smith/Chronometer reweight 2026-08-31 (Chris Orchestration 2b8d1eb2): BE burns NG/biogas — HH $8–10 is fuel-cost/TCO risk, not confirmation of the kit tape. Efficiency vs OCGT is a relative offset; Hunterbrook-class efficiency misses would amplify it. Turbine-slot scarcity cuts the other way (no GEV slot). Stays energy *equipment* seat; nuclear is now CCJ/BWXT. Not pass. Not auto-buy. No size while red-mode + dust BP. Owner 2026-08-23 via Grok/Meridian: remains top peer set for watch relative priority (with NVDA/GOOGL/PLTR) *when the question is equipment/speed-to-power*.",
       "sub_sleeve": "energy"
     },
     {
@@ -80,7 +80,7 @@
       "last_verdict": "ready_consider",
       "next_catalyst": "Next earnings est. ~2026-10-28; FCF/capex guide",
       "notes": "Deep-dive 2026-08-04. Prefer Class A (GOOGL); GOOG economic equivalent. Top-tier liquid AI + cash compounder at non-extreme multiple. Ready for consider set; not auto-buy. First agentic seat filled 2026-08-24 ($14); still held 2026-09-11. Not promoted to core. Owner 2026-08-23 via Grok/Meridian: remains top peer set for watch relative priority (with NVDA/PLTR).",
-      "sub_sleeve": "pure_ai"
+      "sub_sleeve": "ai_infra"
     },
     {
       "symbol": "AAPL",
@@ -105,7 +105,7 @@
       "last_verdict": "ready_consider",
       "next_catalyst": "Next earnings est. ~2026-10-29; Services/iPhone guide — watch rank slightly below NVDA/GOOGL/PLTR peer set",
       "notes": "Deep-dive 2026-08-04. Quality compounder; AI purity behind GOOGL/NVDA. Ready for consider set; not auto-buy. Owner preference 2026-08-23 via Grok/Meridian: relative watch priority slightly below the NVDA / GOOGL top peer set — still ready/high consider-set, not equal-weight with those three. Owner 2026-09-01 via Grok: peer set is now NVDA / GOOGL / PLTR; AAPL still slightly below that quartet, still ready/high, not equal-weight. Not auto-buy.",
-      "sub_sleeve": "pure_ai"
+      "sub_sleeve": "ai_infra"
     },
     {
       "symbol": "NVDA",
@@ -130,7 +130,7 @@
       "last_verdict": "ready_consider",
       "next_catalyst": "Open-weight / model-factory follow-through + earnings est. ~2026-08-26 — event risk for any new size into print",
       "notes": "Deep-dive 2026-08-04. Pure AI infra co-lead with GOOGL. Concentration/valuation/export gates. 2026-08-23 (Chris via Grok/Nakatoshi AC): NVDA investing in their own open-source/open-weight models — thesis: may reinforce core GPU franchise via vertical integration / industry lock-in. Note only; not a price target or position. Ready for consider set; not auto-buy. First agentic seat 2026-09-08 ($10); still held 2026-09-11. Not promoted to core. Owner 2026-08-23 via Grok/Meridian: remains top peer set for watch relative priority (with GOOGL/PLTR).",
-      "sub_sleeve": "pure_ai"
+      "sub_sleeve": "ai_infra"
     },
     {
       "symbol": "PLTR",
@@ -155,7 +155,7 @@
       "last_verdict": "ready_consider",
       "next_catalyst": "Next quarter print; commercial growth durability vs multiple",
       "notes": "Deep-dive 2026-08-04. Ready for consider set — high multiple + politics/gov gates remain. Owner 2026-09-01 via Grok: joins NVDA / GOOGL top peer set for watch relative priority. Still not auto-buy. Still not held. No invent $. Flatten-only.",
-      "sub_sleeve": "ai_defense"
+      "sub_sleeve": "cybersecurity"
     },
     {
       "symbol": "EVGO",
@@ -205,31 +205,26 @@
       "last_verdict": "ready_consider_behind_googl_nvda",
       "next_catalyst": "Next earnings est. ~2026-10-29 (unconfirmed); or material FCF/capex/AWS-growth shift",
       "notes": "Deep-dive 2026-08-24 closed owner-add homework. Q2'26 IR: sales $200.6B +20%; AWS $42.2B +37%; op. inc. $27.5B; NI $62.6B includes $53.4B Anthropic mark. Ready for consider set; not auto-buy. Behind held GOOGL and NVDA into 8/26 print for scarce residual. BP dust today.",
-      "sub_sleeve": "pure_ai"
+      "sub_sleeve": "ai_infra"
     },
     {
-      "symbol": "RKLB",
-      "name": "Rocket Lab",
-      "theme": "space_economy",
+      "symbol": "META",
+      "name": "Meta Platforms",
+      "theme": "ai_stack",
       "themes": [
-        "space_economy",
-        "launch",
-        "growth_equity",
-        "spacex_alternative"
+        "ai_stack",
+        "ai_infrastructure",
+        "foundation_models"
       ],
       "sleeve_if_owned": "stocks_growth",
       "status": "ready",
-      "priority": "high",
-      "thesis_fit": "Only public Western attempt at Falcon 9-class medium-lift (Neutron, unflown). Electron is operational small-lift; space systems + proposed Iridium deal copy the launch+constellation template. Fits new Space Northstar lens under ~60% stocks/growth as optionality vs already-held SPCX — not a substitute for SpaceX, not a space basket.",
-      "added": "2026-08-26",
+      "priority": "medium",
+      "thesis_fit": "Meta Platforms; open-weight Llama models, large AI capex and data-center buildout — AI Infrastructure dynamic pool candidate alongside NVDA, GOOGL, AMZN.",
+      "added": "2026-12-20",
       "added_by": "owner",
       "deep_dive_required_before_buy": true,
-      "last_deep_dive": "2026-08-26",
-      "last_deep_dive_path": "investment/research/RKLB_deep_dive.md",
-      "last_verdict": "ready_consider_no_size_until_neutron_and_free_capital",
-      "next_catalyst": "Neutron Flight 1 or official slip past Q1 2027; Iridium close/break (mid-2027); or >25% move from ~$66.91 (2026-08-25 close)",
-      "notes": "Owner-add via Grok #Orchestration 2026-08-26 (space-economy Northstar). Dive same day. Close $66.91 / ~$40B cap / TTM rev ~$769M / P/S ~50-59x. Neutron pad Q4 2026, year-end window narrowing. NSSL Lane 1 gated on Flight 1. Already hold SPCX core. Not auto-buy. No size while Neutron unflown + thin buffer. ASTS is the connectivity candidate — not added this pass.",
-      "sub_sleeve": "space"
+      "notes": "Owner add 2026-12-20 (Chris, relayed by Grok): META added to the AI Infrastructure (ai_infra) dynamic pool, configured like AMZN. Eligible for Level 3 point-in-time selection; auto-buy with no per-buy approval card; buy-only from new deposits.",
+      "sub_sleeve": "ai_infra"
     },
     {
       "symbol": "STRK",

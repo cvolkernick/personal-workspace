@@ -143,7 +143,7 @@ class FakeClient:
 
 
 def gpol(live=True):
-    return gate.GatePolicy(True, "", ("buy",), ("BE",), live=live, min_trade_usd=1.0)
+    return gate.GatePolicy(True, "", ("buy",), ("ZZBLOCK",), live=live, min_trade_usd=1.0)
 
 
 def buy(sym="STRC", usd=2.5, **kw):
@@ -215,7 +215,7 @@ class TestAllowlist(Base):
             "STRC", "SATA", "STRK", "SATS", "MSTR", "ASST", "BITA", "IBIT",
             "MARA", "RIOT", "CLSK", "IREN", "WULF", "TSLA", "SPCX",
             "PLTR", "CRWD", "S", "CCJ", "GEV", "VRT", "OKLO", "GLDM",
-            "NVDA", "GOOGL", "AMZN", "AAPL", "ASML", "RKLB", "BWXT", "VST", "CEG", "EVGO",
+            "NVDA", "GOOGL", "AMZN", "AAPL", "ASML", "META", "BWXT", "VST", "CEG", "EVGO", "BE",
         })
         self.assertEqual({k: float(v) for k, v in cfg["fixed_weights"].items()},
                          {"STRC": 0.25, "SATA": 0.25, "STRK": 0.15, "SATS": 0.10,
@@ -230,15 +230,24 @@ class TestAllowlist(Base):
         pct = {n: float(sl["pct"]) for n, sl in dep["sleeves"].items()}
         self.assertEqual(pct, {
             "btc_digital_credit": 35, "gldm": 5,
-            "autonomy": 17.5, "space": 17.5, "pure_ai": 5,
-            "ai_defense": 10, "energy": 10,
+            "autonomy_robotics": 20, "ai_infra": 20,
+            "cybersecurity": 10, "energy": 10,
         })
         btc = dep["sleeves"]["btc_digital_credit"]
         self.assertNotIn("IBIT", btc["members"])
         self.assertIn("IBIT", btc["count_also"])
         self.assertEqual(btc["residual_to"], ("MSTR", "ASST", "BITA"))
         self.assertEqual(dep["sleeves"]["energy"]["selection"], "dynamic_pool")
-        self.assertIn("AMZN", dep["sleeves"]["pure_ai"]["seed_symbols"])
+        self.assertIn("AMZN", dep["sleeves"]["ai_infra"]["seed_symbols"])
+        self.assertIn("META", dep["sleeves"]["ai_infra"]["seed_symbols"])
+        self.assertIn("SPCX", dep["sleeves"]["ai_infra"]["seed_symbols"])
+        self.assertNotIn("RKLB", cfg["allowlist"])  # removed by Chris 2026-12-20
+        self.assertNotIn("BE", cfg["blocked"])  # BE unblocked by Chris 2026-12-20
+        self.assertEqual(
+            {k: SHIPPED_POLICY["targets"]["deploy"]["sleeves"][k].get("display_name") for k in ("autonomy_robotics", "ai_infra", "cybersecurity", "energy")},
+            {"autonomy_robotics": "Autonomy & Robotics", "ai_infra": "AI Infrastructure",
+             "cybersecurity": "Cybersecurity", "energy": "Energy"},
+        )
         self.assertNotIn("ANT", cfg["allowlist"])  # removed by Chris 2026-12-19 10:49 PM ET
         sats_guards = SHIPPED_POLICY["sleeves"]["btc_digital_credit"].get("sats_guards") or {}
         for key in ("btc_floor_usd", "stop_buy_active", "stop_buy_reason", "stop_buy_triggers", "limit_price_max_usd"):
@@ -1393,7 +1402,7 @@ class TestUnderweightFirst(Base):
 
     def _mara_below_cost_book(self, mara_avg_cost):
         """Every sleeve near target except energy, where MARA is far below cost."""
-        return [pos("TSLA", 1, 175), pos("SPCX", 1, 175), pos("NVDA", 1, 50),
+        return [pos("TSLA", 1, 210), pos("SPCX", 1, 175), pos("NVDA", 1, 50),
                 pos("PLTR", 1, 50), pos("CRWD", 1, 25), pos("S", 1, 25), pos("GLDM", 1, 50),
                 pos("CCJ", 1, 40), pos("GEV", 1, 20), pos("VRT", 1, 20), pos("OKLO", 1, 10),
                 self._below_cost("MARA", 1, mara_avg_cost, 2),
