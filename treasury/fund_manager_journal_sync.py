@@ -52,7 +52,7 @@ from treasury.pi_ops_alert import (  # noqa: E402
 JOURNAL_REL = "investment/fund_manager_journal.md"
 JSONL_REL = "treasury/snapshots/fund_manager_decisions.jsonl"
 COMMIT_PATHS: Tuple[str, ...] = (JOURNAL_REL, JSONL_REL)
-DEFAULT_BRANCH = "work/treasury"
+DEFAULT_BRANCH = "master"
 _FORCE_FLAGS = ("--force", "--force-with-lease")
 _NETWORK_GIT = frozenset({"pull", "push", "fetch", "ls-remote"})
 _KIND_RE = re.compile(r"[^a-z0-9_-]+")
@@ -633,7 +633,7 @@ def sync_journal(
     dry_run: bool = False,
     notify: bool = True,
 ) -> Dict[str, Any]:
-    """Commit journal (+ JSONL if dirty) to origin/work/treasury.
+    """Commit journal (+ JSONL if dirty) to origin/master.
 
     Live clone (#742): GitHub git API, zero local ``git commit``/``push``.
     Other checkouts: local git + insteadOf auth (#737). Never force-push.

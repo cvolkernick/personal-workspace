@@ -1192,7 +1192,7 @@ class FCCHandler(SimpleHTTPRequestHandler):
                     "canonical": True,
                     "workspace_root": str(ROOT),
                     "config_path": str(ROOT / "treasury" / "config.json"),
-                    "branch_expected": "work/treasury",
+                    "branch_expected": "master",
                     "features": [
                         "braiins",
                         "btc_network",

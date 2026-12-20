@@ -59,7 +59,7 @@ class TestFundManagerProducerDeploy(unittest.TestCase):
     def test_pi_units_pin_journal_branch(self) -> None:
         for name in ("fund-manager.service", "fund-manager-bp-poll.service"):
             text = (DEPLOY / name).read_text(encoding="utf-8")
-            self.assertIn("FM_JOURNAL_BRANCH=work/treasury", text)
+            self.assertIn("FM_JOURNAL_BRANCH=master", text)
             self.assertIn("FCC_HOST_TAG=prism", text)
             self.assertIn("FCC_LIVE_TREE=main", text)
             # Auth is load_scheduler_env + insteadOf, not a unit EnvironmentFile (#737).

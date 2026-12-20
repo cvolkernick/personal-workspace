@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Product → git branch map (issue #560).
 
-Pi FCC live root (prism ``~/personal-workspace``) may only land ``work/treasury``.
-FitDash SoT is ``master`` (Vercel). Never pull ``master`` or ``work/holistic``
-onto the FCC checkout — that is the 2026-09-09 Jul-index / wrong-tree incident.
+Pi FCC live root (prism ``~/personal-workspace``) lands ``master`` only.
+Since the 2026-12-20 cutover (#1477 reconciled ``work/treasury`` into ``master``)
+``master`` is the single source of truth for FCC/treasury and FitDash.
+Never pull ``work/treasury`` or ``work/holistic`` onto the FCC checkout.
 
 Used by ``deploy/workspace_sync.sh`` (refuse before any git mutation) and as
 the PR-base lock for FCC-only landings.
@@ -11,7 +12,7 @@ the PR-base lock for FCC-only landings.
 Sync roles (``SYNC_ROLE`` in the workspace-sync unit, ``--checkout``/``--role``
 here). Each role has an explicit branch allowlist; an unknown role fails closed.
 
-- ``fcc-live`` (default when unset): prism FCC live root, ``work/treasury`` only.
+- ``fcc-live`` (default when unset): prism FCC live root, ``master`` only.
 - ``backup-host``: a non-FCC box (finley / B2 puller) that runs code from
   ``master`` and serves no FCC; ``master`` only.
 """
@@ -22,9 +23,9 @@ import argparse
 import sys
 from typing import Iterable, Optional
 
-ALLOWED_FCC_LIVE_SYNC_BRANCHES = frozenset({"work/treasury"})
+ALLOWED_FCC_LIVE_SYNC_BRANCHES = frozenset({"master"})
 # Incident cases called out in #560 AC; anything outside the allowlist is refused.
-REFUSED_FCC_LIVE_SYNC_BRANCHES = frozenset({"master", "main", "work/holistic"})
+REFUSED_FCC_LIVE_SYNC_BRANCHES = frozenset({"work/treasury", "main", "work/holistic"})
 
 DEFAULT_SYNC_ROLE = "fcc-live"
 # Role -> branches that role may land. Not listed = refused (fail closed).
@@ -34,8 +35,8 @@ SYNC_ROLE_BRANCHES: dict[str, frozenset[str]] = {
 }
 
 PRODUCT_SOT: dict[str, str] = {
-    "fcc": "work/treasury",
-    "treasury": "work/treasury",
+    "fcc": "master",
+    "treasury": "master",
     "fitdash": "master",
 }
 
@@ -75,7 +76,7 @@ def check_sync_branch(branch: str, *, checkout: str = DEFAULT_SYNC_ROLE) -> str:
     """Return *branch* if this checkout (sync role) may land it; raise otherwise.
 
     ``checkout='fcc-live'`` is the prism ``~/personal-workspace`` FCC root
-    (``work/treasury`` only). ``checkout='backup-host'`` is a non-FCC box that
+    (``master`` only). ``checkout='backup-host'`` is a non-FCC box that
     runs ``master`` (``master`` only). Any other role is refused (fail closed).
     """
     b = (branch or "").strip()
@@ -97,7 +98,7 @@ def check_sync_branch(branch: str, *, checkout: str = DEFAULT_SYNC_ROLE) -> str:
     if b not in ALLOWED_FCC_LIVE_SYNC_BRANCHES:
         raise SyncBranchRefused(
             f"FCC live root refuses SYNC_BRANCH={b or 'unset'} "
-            f"(allowlist: work/treasury only; never master or work/holistic)"
+            f"(allowlist: master only; never work/treasury or work/holistic)"
         )
     return b
 
@@ -113,26 +114,24 @@ def pr_base_for_product(product: str) -> str:
 def pr_base_for_paths(paths: Iterable[str]) -> str:
     """PR base for a set of paths.
 
-    FCC-only → ``work/treasury``. FitDash / platform / deploy → ``master``.
-    Mixing FCC with anything else is refused so a merge cannot reset the FCC
-    live tip onto master.
+    Everything → ``master`` (FCC live root syncs origin/master since 2026-12-20).
+    Mixing FCC with anything else is still refused so FCC and FitDash changes
+    land in separate PRs.
     """
     kinds = {classify_path(p) for p in paths if (p or "").strip()}
     if not kinds:
         return "master"
     if "fcc" in kinds and kinds - {"fcc"}:
         raise MixedProductError(
-            "FCC paths must PR into work/treasury only; "
-            "split non-FCC files into a separate PR (do not reset FCC tip to master)"
+            "FCC paths must PR into master separately; "
+            "split non-FCC files into a separate PR"
         )
-    if kinds == {"fcc"}:
-        return "work/treasury"
     return "master"
 
 
 def map_rows() -> list[tuple[str, str, str]]:
     return [
-        ("FCC + treasury", "work/treasury", "Pi live root; refuse master / work/holistic pulls"),
+        ("FCC + treasury", "master", "Pi live root; refuse work/treasury / work/holistic pulls"),
         ("FitDash", "master", "Vercel production; Mac worktrees OK; not the FCC checkout"),
     ]
 
