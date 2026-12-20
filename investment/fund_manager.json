@@ -165,12 +165,12 @@
   "approval": {
     "require_user_confirm": false,
     "require_owner_feedback": false,
-    "notes": "No per-trade pop-up and no per-buy yes (Chris 2026-11-24 4:04 PM ET (card t7739s171722, relayed by Grok) dropped the per-buy rule for GLDM and theme buys too). Kill switch: withdraw agentic capital, set live:false, or FM_BROKER_DISABLE=1."
+    "notes": "No per-trade pop-up and no per-buy approval card, including first-time watchlist tickers (Chris 2026-12-19 12:37 AM ET; earlier 2026-11-24 dropped per-buy for GLDM and theme buys). Strictly buy-only from new deposits; no sells. Kill switch: withdraw agentic capital, set live:false, or FM_BROKER_DISABLED=1."
   },
   "limits": {
     "max_single_order_notional_usd": null,
     "max_position_pct": null,
-    "min_trade_notional_usd": 1.0,
+    "min_trade_notional_usd": 1,
     "notes": "No max notional — agent discretion. Optional min avoids dust orders."
   },
   "targets": {
@@ -178,13 +178,14 @@
     "stocks_growth_pct": 0.6,
     "band_pct": 0.05,
     "cash_is_unallocated": true,
-    "notes": "Modernized 60/40. The 40 is Sound Money & Digital Credit: BTC + digital credit 35 and GLDM 5. Stocks 60 (TSLA 20 / SPCX 20 / AI defense 10 / energy 10). Since 2026-11-24 (Chris, card t7739s171722) deposits deploy via targets.deploy (underweight_first): most underweight sleeve first, buy-only, no IBIT new money, GLDM and theme buys auto. Cash counts as unallocated until deployed.",
+    "notes": "Modernized 60/40. Level 1: Stocks 60% vs Sound Money & Digital Credit 40% (BTC + digital credit 35% + GLDM 5%). Level 2: most underweight sub-sleeve; every Stocks sub-sleeve is a dynamic pool (Autonomy 17.5%, Space 17.5%, Pure AI 5%, AI Defense 10%, Energy 10%). Level 3: point-in-time ticker selection across current holdings + watchlist candidates tagged to the winning sub-sleeve, splitting new capital across one or more names at dynamic weights. Auto-buy with NO per-buy approval card, including first-time watchlist tickers. Strictly buy-only from new deposits; no sells. Cash counts as unallocated until deployed.",
     "sound_money_display_name": "Sound Money & Digital Credit",
     "symbol_targets": {
       "bias_pin_sot": "investment/consider_share.json",
       "pins": {
-        "TSLA": 33.33,
-        "SPCX": 33.33,
+        "TSLA": 29.17,
+        "SPCX": 29.17,
+        "NVDA": 8.33,
         "PLTR": 8.33,
         "CRWD": 4.17,
         "S": 4.17,
@@ -192,40 +193,63 @@
         "GEV": 3.33,
         "VRT": 3.33,
         "OKLO": 1.67,
-        "MARA": 1.67
+        "MARA": 1.66
       },
-      "notes": "Chris 2026-11-17 Agentic 1752. BASIS IS PERCENT OF THE STOCKS SLEEVE (sum 100), the same basis this file already used. Chris's wording was whole-fund: TSLA 20 / SPCX 20 / AI defense 10 (PLTR 5, CRWD 2.5, S 2.5) / energy 10 (CCJ 4, GEV 2, VRT 2, OKLO 1, MARA 1) = 60% of the fund. whole_fund_pct records that wording; pins are sleeve-basis (TSLA 33.33, SPCX 33.33, PLTR 8.33, CRWD 4.17, S 4.17, CCJ 6.67, GEV 3.33, VRT 3.33, OKLO 1.67, MARA 1.67). consider_share.json remains bias_pin_sot and matches these numbers. Buy-only. Deposits go to the sleeve furthest behind its whole-fund target first (targets.deploy underweight_first, 2026-11-24); there is no fixed AI-defense-before-energy order. Theme buys auto-execute, buy-only, with no per-buy yes since Chris 2026-11-24 4:04 PM ET (card t7739s171722). MARA is an energy pin, not a BTC miner.",
+      "notes": "Chris 2026-12-19 12:37 AM ET: fixed Stocks ticker pins replaced by 3-level dynamic_waterfall sub-sleeve pools (Autonomy 17.5 / Space 17.5 / Pure AI 5 / AI Defense 10 / Energy 10 = 60% whole fund; Sound Money = 35% BTC+DC + 5% GLDM = 40%). Pins preserved as reference seed weights (sum 100 of stocks sleeve). Auto-buy with no per-buy approval, including first-time watchlist tickers. Buy-only, no sells.",
       "whole_fund_pct": {
-        "TSLA": 20.0,
-        "SPCX": 20.0,
-        "PLTR": 5.0,
+        "TSLA": 17.5,
+        "SPCX": 17.5,
+        "NVDA": 5,
+        "PLTR": 5,
         "CRWD": 2.5,
         "S": 2.5,
-        "CCJ": 4.0,
-        "GEV": 2.0,
-        "VRT": 2.0,
-        "OKLO": 1.0,
-        "MARA": 1.0
+        "CCJ": 4,
+        "GEV": 2,
+        "VRT": 2,
+        "OKLO": 1,
+        "MARA": 1
       },
       "basis": "percent_of_stocks_growth_sleeve",
       "sum_to": 100,
       "whole_fund_sleeve_pct": 60
     },
     "deploy": {
-      "mode": "underweight_first",
-      "as_of": "2026-11-24",
-      "ruled_by": "Chris 2026-11-24 4:04 PM ET (card t7739s171722, relayed by Grok)",
-      "fill": "most_underweight_sleeve_first_by_usd_gap",
+      "mode": "dynamic_waterfall",
+      "as_of": "2026-12-19",
+      "ruled_by": "Chris 2026-12-19 12:37 AM ET (relayed by Nakatoshi/Grok); ANT removed from watchlist 2026-12-19 10:49 PM ET",
+      "fill": "level1_macro_underweight_then_level2_sub_sleeve_then_level3_dynamic_pool",
       "basis": "whole_fund_pct of invested value plus this run's cash",
       "buy_only": true,
       "no_sells": true,
       "no_margin": true,
       "per_buy_user_confirm": false,
-      "min_leg_usd": 1.0,
+      "allow_first_time_watchlist_auto_buy": true,
+      "min_leg_usd": 1,
       "sub_min_legs": "skipped; cash rolls to the next deposit",
+      "macro_sleeves": {
+        "stocks_growth": {
+          "whole_fund_pct": 60,
+          "sub_sleeves": [
+            "autonomy",
+            "space",
+            "pure_ai",
+            "ai_defense",
+            "energy"
+          ]
+        },
+        "sound_money": {
+          "whole_fund_pct": 40,
+          "sub_sleeves": [
+            "btc_digital_credit",
+            "gldm"
+          ]
+        }
+      },
       "sleeves": {
         "btc_digital_credit": {
+          "macro": "sound_money",
           "whole_fund_pct": 35,
+          "selection": "fixed_underweight",
           "members": {
             "STRC": 25,
             "SATA": 25,
@@ -247,46 +271,73 @@
             "ASST",
             "BITA"
           ],
-          "notes": "11/10 ruling inside the sleeve. IBIT gets no new money (held IBIT and miners still count toward the 35). A guarded member's share (on guardrails.blocked_symbols, or held by theme_buy_hold) goes to MSTR/ASST/BITA. SATS has no stop-buy guard since Chris 2026-12-08 2:19 PM ET."
+          "notes": "11/10 ruling inside the sleeve. IBIT gets no new money (held IBIT and miners still count toward the 35). A guarded member's share goes to MSTR/ASST/BITA. SATS has no stop-buy guard since Chris 2026-12-08 2:19 PM ET."
         },
         "gldm": {
+          "macro": "sound_money",
           "whole_fund_pct": 5,
+          "selection": "fixed_underweight",
           "members": {
             "GLDM": 100
           }
         },
-        "tsla": {
-          "whole_fund_pct": 20,
-          "members": {
-            "TSLA": 100
-          }
+        "autonomy": {
+          "macro": "stocks_growth",
+          "whole_fund_pct": 17.5,
+          "selection": "dynamic_pool",
+          "seed_symbols": [
+            "TSLA"
+          ]
         },
-        "spcx": {
-          "whole_fund_pct": 20,
-          "members": {
-            "SPCX": 100
-          }
+        "space": {
+          "macro": "stocks_growth",
+          "whole_fund_pct": 17.5,
+          "selection": "dynamic_pool",
+          "seed_symbols": [
+            "SPCX",
+            "RKLB"
+          ]
+        },
+        "pure_ai": {
+          "macro": "stocks_growth",
+          "whole_fund_pct": 5,
+          "selection": "dynamic_pool",
+          "seed_symbols": [
+            "NVDA",
+            "GOOGL",
+            "AMZN",
+            "AAPL",
+            "ASML"
+          ]
         },
         "ai_defense": {
+          "macro": "stocks_growth",
           "whole_fund_pct": 10,
-          "members": {
-            "PLTR": 50,
-            "CRWD": 25,
-            "S": 25
-          }
+          "selection": "dynamic_pool",
+          "seed_symbols": [
+            "PLTR",
+            "CRWD",
+            "S"
+          ]
         },
         "energy": {
+          "macro": "stocks_growth",
           "whole_fund_pct": 10,
-          "members": {
-            "CCJ": 40,
-            "GEV": 20,
-            "VRT": 20,
-            "OKLO": 10,
-            "MARA": 10
-          }
+          "selection": "dynamic_pool",
+          "seed_symbols": [
+            "CCJ",
+            "GEV",
+            "VRT",
+            "OKLO",
+            "MARA",
+            "BWXT",
+            "VST",
+            "CEG",
+            "EVGO"
+          ]
         }
       },
-      "notes": "Deposit deploy fills the sleeve with the largest dollar gap to its whole-fund target first, then the next; inside a sleeve the most underweight member first. Market dollar orders for every name (SATS included). Auto-executed; no per-buy approval and no pending queue. Read by treasury/fund_manager_broker._plan_underweight."
+      "notes": "3-level dynamic allocation waterfall (Chris 2026-12-19 12:37 AM ET): Level 1 picks underweight macro side (60% Stocks vs 40% Sound Money & Digital Credit); Level 2 picks most underweight sub-sleeve inside the light macro side (Stocks dynamic pools: Autonomy 17.5%, Space 17.5%, Pure AI 5%, AI Defense 10%, Energy 10%; Sound Money: BTC+DC 35%, GLDM 5%); Level 3 evaluates current holdings + watchlist candidates tagged to the winning sub-sleeve and splits new capital across one or more tradable names at dynamic weights. Auto-executed with NO per-buy approval card, including first-time watchlist tickers. Strictly buy-only from new deposits; never sells. Read by treasury/fund_manager_broker._plan_dynamic_waterfall."
     },
     "whole_fund_targets_2026_11_24": {
       "TSLA": 20,
@@ -308,6 +359,15 @@
       "BITA": 2.8,
       "IBIT": 0,
       "GLDM": 5
+    },
+    "whole_fund_sub_sleeves_2026_12_19": {
+      "autonomy": 17.5,
+      "space": 17.5,
+      "pure_ai": 5,
+      "ai_defense": 10,
+      "energy": 10,
+      "btc_digital_credit": 35,
+      "gldm": 5
     }
   },
   "sleeves": {
@@ -436,7 +496,7 @@
         "MSTR": 0.09,
         "ASST": 0.08,
         "BITA": 0.08,
-        "floating": 0.0,
+        "floating": 0,
         "floating_universe": [
           "MSTR",
           "ASST",
@@ -471,7 +531,17 @@
         "GEV",
         "VRT",
         "OKLO",
-        "MARA"
+        "MARA",
+        "NVDA",
+        "GOOGL",
+        "AMZN",
+        "AAPL",
+        "ASML",
+        "RKLB",
+        "BWXT",
+        "VST",
+        "CEG",
+        "EVGO"
       ],
       "watchlist_symbols": [
         "GOOGL",
@@ -538,7 +608,7 @@
   },
   "watchlist": {
     "path": "investment/watchlist.json",
-    "auto_buy": false,
+    "auto_buy": true,
     "owner_watchlist_means_active_interest": true,
     "on_owner_add": "queue_position_deep_dive_immediately",
     "post_deep_dive_default_status": "ready",
@@ -546,7 +616,7 @@
     "deep_dive_workflow": "position-deep-dive",
     "portfolio_research_workflow": "fund-manager-research",
     "deep_dive_report_dir": "investment/research",
-    "on_review": "Scout/Thesis MUST include every status=ready watchlist name in the consider set each allocation assessment (alongside held + unheld core). Reject with reasons if not sized. Prefer core allowlist for routine rebalance when relative value favors it; strong theme bias. Owner-added names must not stall on monitor without a dive. Agents may PROPOSE new names (start as monitor → auto-queue dive → ready). Never auto-buy.",
+    "on_review": "Scout/Thesis MUST include every status=ready watchlist name tagged to the winning sub-sleeve alongside current holdings in Level 3 point-in-time selection. Auto-buy enabled with no per-buy approval card, including first-time watchlist tickers (Chris 2026-12-19 12:37 AM ET). Strictly buy-only from new deposits.",
     "agent_may_propose_additions": true,
     "notes": "Owner 2026-08-04: watchlist = active allocation interest. Auto deep-dive on add; default status ready after dive (pass only if explicit); periodic refresh. Discovery/proposal ≠ order authority."
   },
@@ -689,7 +759,17 @@
         "GEV",
         "VRT",
         "OKLO",
-        "GLDM"
+        "GLDM",
+        "NVDA",
+        "GOOGL",
+        "AMZN",
+        "AAPL",
+        "ASML",
+        "RKLB",
+        "BWXT",
+        "VST",
+        "CEG",
+        "EVGO"
       ],
       "order_type": "market",
       "dollar_based": true,
@@ -732,15 +812,15 @@
           "2027-11-26": "13:00"
         }
       },
-      "min_order_notional_usd": 1.0,
-      "max_order_notional_usd": 75.0,
-      "max_daily_notional_usd": 150.0,
-      "max_run_notional_usd": 160.0,
-      "min_investable_usd": 5.0,
+      "min_order_notional_usd": 1,
+      "max_order_notional_usd": 75,
+      "max_daily_notional_usd": 150,
+      "max_run_notional_usd": 160,
+      "min_investable_usd": 5,
       "one_buy_run_per_et_day": true,
-      "weight_tolerance_usd": 1.0,
+      "weight_tolerance_usd": 1,
       "weight_tolerance_pct": 0.05,
-      "fold_below_usd": 1.0,
+      "fold_below_usd": 1,
       "fold_into": "MSTR",
       "honor_ai_floating": false,
       "dedupe_window_hours": 24,

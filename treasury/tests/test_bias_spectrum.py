@@ -404,7 +404,7 @@ class TestBiasSpectrumBuilder(unittest.TestCase):
         self.assertNotIn("$100", raw)
         self.assertNotIn("monthly $100", raw.lower())
         data = json.loads(raw)
-        self.assertEqual(data["as_of"], "2026-11-17")
+        self.assertEqual(data["as_of"], "2026-12-19")
         self.assertEqual(data["schema"], "fcc_consider_share_stamps_v0")
         self.assertEqual(data["unit"], "new_money_consider_share_pct")
         self.assertEqual(data["sum_to"], 100)
@@ -412,8 +412,9 @@ class TestBiasSpectrumBuilder(unittest.TestCase):
         self.assertEqual(
             data["pins"],
             {
-                "TSLA": 33.33,
-                "SPCX": 33.33,
+                "TSLA": 29.17,
+                "SPCX": 29.17,
+                "NVDA": 8.33,
                 "PLTR": 8.33,
                 "CRWD": 4.17,
                 "S": 4.17,
@@ -421,24 +422,18 @@ class TestBiasSpectrumBuilder(unittest.TestCase):
                 "GEV": 3.33,
                 "VRT": 3.33,
                 "OKLO": 1.67,
-                "MARA": 1.67,
+                "MARA": 1.66,
             },
         )
         self.assertAlmostEqual(sum(data["pins"].values()), 100.0, places=2)
         self.assertAlmostEqual(sum(data["whole_fund_pct"].values()), 60.0, places=2)
         self.assertEqual(data["whole_fund_pct"]["MARA"], 1.0)
+        self.assertEqual(data["whole_fund_pct"]["NVDA"], 5.0)
         self.assertNotIn("BITA", data["pins"])
         self.assertNotIn("STRC", data["pins"])
-        self.assertNotIn("NVDA", data["pins"])
         self.assertNotIn("CRK", data["pins"])
         self.assertNotIn("ETR", data["pins"])
-        notes = data["notes"]
-        self.assertIn("supersedes", notes.lower())
-        self.assertIn("BITA", notes)
-        self.assertIn("STRC", notes)
-        self.assertIn("MARA", notes)
-        self.assertIn("NVDA", notes)
-        self.assertIn("50%", notes)
+        self.assertIn("dynamic", data["notes"].lower())
         self.assertEqual(
             data["reallocate"],
             {
@@ -455,7 +450,7 @@ class TestBiasSpectrumBuilder(unittest.TestCase):
         # #1093: never a forced rebalance (no sell-to-rebalance); was false before the guard
         self.assertTrue(data["not_a_forced_rebalance"])
         self.assertTrue(data["authoritative_for_bias_pins"])
-        self.assertIn("theme-gap", data["notes"])
+        self.assertIn("dynamic waterfall", data["notes"])
         self.assertIn("stocks sleeve", data["notes"].lower())
 
     def test_two_pin_overlay_unpins_bita_strc_mara_nvda(self) -> None:
@@ -501,7 +496,7 @@ class TestBiasSpectrumBuilder(unittest.TestCase):
             self.assertIn("NOT a sleeve target", by[sym]["notes"])
             self.assertIn("NOT an order", by[sym]["notes"])
         self.assertTrue(by["MARA"]["consider_share_stamp"])
-        superseded = {"BITA": 2.0, "STRC": 5.0, "NVDA": 5.0}
+        superseded = {"BITA": 2.0, "STRC": 5.0}
         for sym, old_pin in superseded.items():
             self.assertIn(sym, by)
             self.assertFalse(by[sym].get("consider_share_stamp"))

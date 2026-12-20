@@ -315,7 +315,8 @@ def load_adapter_config(policy_path: Optional[Path] = None) -> Tuple[Optional[Di
     else:
         gldm_frac = ZERO
     blocked = ((data.get("guardrails") or {}).get("blocked_symbols")) or []
-    deploy, deploy_err = _load_deploy_targets(data, allow)
+    wl_entries = _load_watchlist_entries(policy_path)
+    deploy, deploy_err = _load_deploy_targets(data, allow, wl_entries)
     if deploy_err:
         return None, deploy_err
     stock_pins = load_stock_pins(p)
@@ -374,9 +375,60 @@ def load_adapter_config(policy_path: Optional[Path] = None) -> Tuple[Optional[Di
 # --------------------------------------------------------------------------
 
 DEPLOY_MODE_UNDERWEIGHT = "underweight_first"
+DEPLOY_MODE_DYNAMIC_WATERFALL = "dynamic_waterfall"
+
+_THEME_TO_SUB_SLEEVE: Dict[str, str] = {
+    "autonomy": "autonomy",
+    "space": "space",
+    "space_economy": "space",
+    "pure_ai": "pure_ai",
+    "ai_stack": "pure_ai",
+    "ai_defense": "ai_defense",
+    "energy": "energy",
+    "nuclear": "energy",
+    "ai_power": "energy",
+    "digital_credit": "btc_digital_credit",
+}
 
 
-def _load_deploy_targets(data: Dict[str, Any], allow: List[str]) -> Tuple[Optional[Dict[str, Any]], str]:
+def _load_watchlist_entries(policy_path: Optional[Path] = None) -> List[Dict[str, Any]]:
+    """Best-effort load of investment/watchlist.json entries for Level 3 pool discovery."""
+    candidates: List[Path] = []
+    if policy_path is not None:
+        candidates.append(Path(policy_path).parent / "watchlist.json")
+    candidates.append(ROOT / "investment" / "watchlist.json")
+    for p in candidates:
+        if p.is_file():
+            try:
+                raw = json.loads(p.read_text(encoding="utf-8"))
+                entries = raw.get("entries")
+                if isinstance(entries, list):
+                    return [e for e in entries if isinstance(e, dict)]
+            except Exception:
+                return []
+    return []
+
+
+def _entry_sub_sleeve(entry: Dict[str, Any]) -> Optional[str]:
+    explicit = entry.get("sub_sleeve")
+    if explicit is not None:
+        val = str(explicit).strip().lower()
+        return val or None
+    theme = str(entry.get("theme") or "").strip().lower()
+    if theme in _THEME_TO_SUB_SLEEVE:
+        return _THEME_TO_SUB_SLEEVE[theme]
+    for t in entry.get("themes") or []:
+        tl = str(t or "").strip().lower()
+        if tl in _THEME_TO_SUB_SLEEVE:
+            return _THEME_TO_SUB_SLEEVE[tl]
+    return None
+
+
+def _load_deploy_targets(
+    data: Dict[str, Any],
+    allow: List[str],
+    watchlist_entries: Optional[List[Dict[str, Any]]] = None,
+) -> Tuple[Optional[Dict[str, Any]], str]:
     """Parse ``targets.deploy``. Missing block or another mode => None (legacy planner).
 
     Shape: ``{"mode": "underweight_first", "sleeves": {name: {"whole_fund_pct": n,
@@ -386,7 +438,12 @@ def _load_deploy_targets(data: Dict[str, Any], allow: List[str]) -> Tuple[Option
     symbol_allowlist. ``count_toward_sleeve`` names (e.g. IBIT, miners) count
     toward the sleeve's held value but get no new money."""
     raw = ((data.get("targets") or {}).get("deploy"))
-    if not isinstance(raw, dict) or str(raw.get("mode") or "") != DEPLOY_MODE_UNDERWEIGHT:
+    if not isinstance(raw, dict):
+        return None, ""
+    mode = str(raw.get("mode") or "")
+    if mode == DEPLOY_MODE_DYNAMIC_WATERFALL:
+        return _load_dynamic_waterfall_targets(raw, allow, watchlist_entries)
+    if mode != DEPLOY_MODE_UNDERWEIGHT:
         return None, ""
     sleeves_raw = raw.get("sleeves")
     if not isinstance(sleeves_raw, dict) or not sleeves_raw:
@@ -557,6 +614,423 @@ def allocate_underweight_first(
     report["uninvested_usd"] = float(_cents(remaining))
     return legs, report
 
+
+def _load_dynamic_waterfall_targets(
+    raw: Dict[str, Any],
+    allow: List[str],
+    watchlist_entries: Optional[List[Dict[str, Any]]] = None,
+) -> Tuple[Optional[Dict[str, Any]], str]:
+    """Parse targets.deploy for mode == dynamic_waterfall (3-level waterfall)."""
+    macro_raw = raw.get("macro_sleeves")
+    if not isinstance(macro_raw, dict) or not macro_raw:
+        return None, "targets.deploy.macro_sleeves missing"
+    sleeves_raw = raw.get("sleeves")
+    if not isinstance(sleeves_raw, dict) or not sleeves_raw:
+        return None, "targets.deploy.sleeves missing"
+
+    sleeves: Dict[str, Dict[str, Any]] = {}
+    seen: Dict[str, str] = {}
+    total_sub = ZERO
+
+    for name, spec in sleeves_raw.items():
+        if not isinstance(spec, dict):
+            return None, f"targets.deploy.sleeves.{name} malformed"
+        pct = _d(spec.get("whole_fund_pct"))
+        if pct is None or pct < 0:
+            return None, f"targets.deploy.sleeves.{name}.whole_fund_pct malformed"
+        selection = str(spec.get("selection") or ("dynamic_pool" if spec.get("seed_symbols") else "fixed_underweight"))
+        if selection not in ("fixed_underweight", "dynamic_pool"):
+            return None, f"targets.deploy.sleeves.{name}.selection invalid ({selection})"
+
+        members: Dict[str, Decimal] = {}
+        seed_symbols: List[str] = []
+        if selection == "fixed_underweight":
+            members_raw = spec.get("members") if isinstance(spec.get("members"), dict) else {}
+            for sym, w in members_raw.items():
+                ws = _d(w)
+                sym_u = str(sym).strip().upper()
+                if ws is None or ws < 0 or not _TICKER_RE.match(sym_u):
+                    return None, f"targets.deploy.sleeves.{name}.members.{sym} malformed"
+                if sym_u not in allow:
+                    return None, f"targets.deploy member {sym_u} not on symbol_allowlist"
+                if sym_u in seen:
+                    return None, f"targets.deploy member {sym_u} in two sleeves ({seen[sym_u]}, {name})"
+                seen[sym_u] = str(name)
+                members[sym_u] = ws
+            if not members or abs(sum(members.values(), ZERO) - 100) > Decimal("0.01"):
+                return None, f"targets.deploy.sleeves.{name}.members must sum to 100"
+        else:
+            raw_seeds = _upper_list(spec.get("seed_symbols"))
+            if not raw_seeds:
+                return None, f"targets.deploy.sleeves.{name}.seed_symbols missing"
+            for sym_u in raw_seeds:
+                if not _TICKER_RE.match(sym_u):
+                    return None, f"targets.deploy.sleeves.{name}.seed_symbols.{sym_u} malformed"
+                if sym_u not in allow:
+                    return None, f"targets.deploy seed {sym_u} not on symbol_allowlist"
+                if sym_u in seen:
+                    return None, f"targets.deploy symbol {sym_u} in two sleeves ({seen[sym_u]}, {name})"
+                seen[sym_u] = str(name)
+                seed_symbols.append(sym_u)
+
+        count_also = tuple(
+            s for s in _upper_list(spec.get("count_toward_sleeve")) if s not in members and s not in seed_symbols
+        )
+        for sym_u in count_also:
+            if sym_u in seen:
+                return None, f"targets.deploy symbol {sym_u} in two sleeves ({seen[sym_u]}, {name})"
+            seen[sym_u] = str(name)
+        residual = tuple(s for s in _upper_list(spec.get("guard_residual_to")) if s in members)
+        sleeves[str(name)] = {
+            "pct": pct,
+            "selection": selection,
+            "members": members,
+            "seed_symbols": tuple(seed_symbols),
+            "count_also": count_also,
+            "residual_to": residual,
+            "macro": str(spec.get("macro") or ""),
+        }
+        total_sub += pct
+
+    if abs(total_sub - 100) > Decimal("0.01"):
+        return None, "targets.deploy sleeve whole_fund_pct must sum to 100"
+
+    macro_sleeves: Dict[str, Dict[str, Any]] = {}
+    macro_total = ZERO
+    sub_assigned: Dict[str, str] = {}
+    for m_name, m_spec in macro_raw.items():
+        if not isinstance(m_spec, dict):
+            return None, f"targets.deploy.macro_sleeves.{m_name} malformed"
+        m_pct = _d(m_spec.get("whole_fund_pct"))
+        if m_pct is None or m_pct < 0:
+            return None, f"targets.deploy.macro_sleeves.{m_name}.whole_fund_pct malformed"
+        subs = [str(s) for s in (m_spec.get("sub_sleeves") or []) if str(s)]
+        if not subs:
+            return None, f"targets.deploy.macro_sleeves.{m_name}.sub_sleeves missing"
+        sub_sum = ZERO
+        for s_name in subs:
+            if s_name not in sleeves:
+                return None, f"targets.deploy.macro_sleeves.{m_name} references unknown sub-sleeve {s_name}"
+            if s_name in sub_assigned:
+                return None, f"targets.deploy sub-sleeve {s_name} in two macro sleeves ({sub_assigned[s_name]}, {m_name})"
+            sub_assigned[s_name] = str(m_name)
+            sleeves[s_name]["macro"] = str(m_name)
+            sub_sum += sleeves[s_name]["pct"]
+        if abs(sub_sum - m_pct) > Decimal("0.01"):
+            return None, f"targets.deploy.macro_sleeves.{m_name} sub_sleeves sum to {sub_sum}, expected {m_pct}"
+        macro_sleeves[str(m_name)] = {"pct": m_pct, "sub_sleeves": tuple(subs)}
+        macro_total += m_pct
+
+    if abs(macro_total - 100) > Decimal("0.01"):
+        return None, "targets.deploy.macro_sleeves whole_fund_pct must sum to 100"
+
+    for entry in watchlist_entries or []:
+        if str(entry.get("status") or "").strip().lower() == "pass":
+            continue
+        sym_u = str(entry.get("symbol") or "").strip().upper()
+        sub = _entry_sub_sleeve(entry)
+        if sym_u and sub and sub in sleeves and sym_u not in seen:
+            seen[sym_u] = sub
+
+    return {
+        "mode": DEPLOY_MODE_DYNAMIC_WATERFALL,
+        "macro_sleeves": macro_sleeves,
+        "sleeves": sleeves,
+        "sleeve_of": dict(seen),
+        "macro_of": dict(sub_assigned),
+        "min_leg": _d(raw.get("min_leg_usd")) or Decimal("1"),
+        "per_buy_user_confirm": bool(raw.get("per_buy_user_confirm", False)),
+        "allow_first_time_watchlist_auto_buy": bool(raw.get("allow_first_time_watchlist_auto_buy", True)),
+    }, ""
+
+
+def discover_dynamic_pool_candidates(
+    sleeve_name: str,
+    sleeve_spec: Dict[str, Any],
+    held: Dict[str, Decimal],
+    sleeve_of: Dict[str, str],
+    watchlist_entries: Optional[List[Dict[str, Any]]],
+    allowlist: List[str],
+    guarded: Dict[str, str],
+    quotes: Optional[Dict[str, Optional[Decimal]]] = None,
+    tradable: Optional[Dict[str, bool]] = None,
+) -> Tuple[List[str], List[Dict[str, Any]]]:
+    """Pull all current holdings + watchlist candidates tagged to sleeve_name,
+    filtering out guarded/blocked, non-allowlisted, and non-tradable/unquoted
+    (e.g. pre-IPO) tickers safely."""
+    raw_pool: List[str] = []
+    seen_pool: set = set()
+
+    def _add(sym: str) -> None:
+        s = str(sym or "").strip().upper()
+        if s and s not in seen_pool:
+            seen_pool.add(s)
+            raw_pool.append(s)
+
+    for s in sleeve_spec.get("seed_symbols") or ():
+        _add(s)
+    for s, mv in sorted(held.items()):
+        if mv > 0 and sleeve_of.get(s) == sleeve_name:
+            _add(s)
+    for entry in watchlist_entries or []:
+        if str(entry.get("status") or "").strip().lower() == "pass":
+            continue
+        if _entry_sub_sleeve(entry) == sleeve_name:
+            _add(entry.get("symbol") or "")
+
+    eligible: List[str] = []
+    skipped: List[Dict[str, Any]] = []
+    for sym in raw_pool:
+        if sym in guarded:
+            skipped.append({"symbol": sym, "sleeve": sleeve_name, "reason": f"guarded: {guarded[sym]}"})
+            continue
+        if sym not in allowlist:
+            skipped.append({"symbol": sym, "sleeve": sleeve_name, "reason": "not on symbol_allowlist"})
+            continue
+        if tradable is not None and tradable.get(sym) is False:
+            skipped.append({"symbol": sym, "sleeve": sleeve_name, "reason": "not_tradable_or_unquoted"})
+            continue
+        if quotes is not None and sym in quotes:
+            q = quotes[sym]
+            if q is None or q <= 0:
+                skipped.append({"symbol": sym, "sleeve": sleeve_name, "reason": "not_tradable_or_unquoted"})
+                continue
+        eligible.append(sym)
+    return eligible, skipped
+
+
+def allocate_dynamic_waterfall(
+    run_total: Decimal,
+    held: Dict[str, Decimal],
+    invested: Decimal,
+    cfg: Dict[str, Any],
+    guarded: Dict[str, str],
+    *,
+    proposed: Optional[Dict[str, Decimal]] = None,
+    watchlist_entries: Optional[List[Dict[str, Any]]] = None,
+    candidate_scores: Optional[Dict[str, Decimal]] = None,
+    quotes: Optional[Dict[str, Optional[Decimal]]] = None,
+    tradable: Optional[Dict[str, bool]] = None,
+) -> Tuple[Dict[str, Decimal], Dict[str, Any]]:
+    """3-level dynamic allocation waterfall (Chris 2026-12-19 12:37 AM ET)."""
+    dep = cfg["deploy"]
+    min_leg = max(dep.get("min_leg") or Decimal("1"), cfg.get("min_order") or Decimal("1"))
+    max_order = cfg["max_order"]
+    allowlist = cfg["allowlist"]
+    proposed = proposed or {}
+    candidate_scores = candidate_scores or {}
+
+    sleeve_of = dict(dep["sleeve_of"])
+    for entry in watchlist_entries or []:
+        if str(entry.get("status") or "").strip().lower() == "pass":
+            continue
+        sym_u = str(entry.get("symbol") or "").strip().upper()
+        sub = _entry_sub_sleeve(entry)
+        if sym_u and sub and sub in dep["sleeves"] and sym_u not in sleeve_of:
+            sleeve_of[sym_u] = sub
+
+    total_after = invested + run_total
+    report: Dict[str, Any] = {
+        "mode": DEPLOY_MODE_DYNAMIC_WATERFALL,
+        "total_after_usd": float(total_after),
+        "level1_macro": {},
+        "level2_sub_sleeves": {},
+        "level3_selection": {},
+        "sleeves": {},
+        "skipped": [],
+    }
+
+    sub_held_map: Dict[str, Decimal] = {name: ZERO for name in dep["sleeves"]}
+    for sym, mv in held.items():
+        if mv <= 0:
+            continue
+        sname = sleeve_of.get(sym)
+        if sname in sub_held_map:
+            sub_held_map[sname] += mv
+
+    macro_gaps: List[Tuple[Decimal, str]] = []
+    for m_name, m_spec in dep["macro_sleeves"].items():
+        m_held = sum((sub_held_map.get(sn, ZERO) for sn in m_spec["sub_sleeves"]), ZERO)
+        m_tgt = total_after * m_spec["pct"] / Decimal(100)
+        m_gap = m_tgt - m_held
+        report["level1_macro"][m_name] = {
+            "held_usd": float(_cents(m_held)),
+            "pct_now": float(round(m_held / invested * 100, 2)) if invested > 0 else 0.0,
+            "target_pct": float(m_spec["pct"]),
+            "gap_usd": float(_cents(m_gap)),
+        }
+        if m_gap > 0:
+            macro_gaps.append((m_gap, m_name))
+    macro_gaps.sort(key=lambda x: (-x[0], x[1]))
+
+    for s_name, sl in dep["sleeves"].items():
+        sh = sub_held_map.get(s_name, ZERO)
+        stgt = total_after * sl["pct"] / Decimal(100)
+        sgap = stgt - sh
+        entry_info = {
+            "macro": sl.get("macro", ""),
+            "selection": sl.get("selection", "fixed_underweight"),
+            "held_usd": float(_cents(sh)),
+            "pct_now": float(round(sh / invested * 100, 2)) if invested > 0 else 0.0,
+            "target_pct": float(sl["pct"]),
+            "gap_usd": float(_cents(sgap)),
+        }
+        report["level2_sub_sleeves"][s_name] = entry_info
+        report["sleeves"][s_name] = entry_info
+
+    remaining = _cents(run_total)
+    legs: Dict[str, Decimal] = {}
+
+    for m_gap, m_name in macro_gaps:
+        if remaining < min_leg:
+            break
+        m_spec = dep["macro_sleeves"][m_name]
+        macro_budget = _cents(min(remaining, m_gap))
+        macro_spent = ZERO
+
+        sub_gaps: List[Tuple[Decimal, str]] = []
+        for s_name in m_spec["sub_sleeves"]:
+            sl = dep["sleeves"][s_name]
+            sh = sub_held_map.get(s_name, ZERO)
+            sgap = total_after * sl["pct"] / Decimal(100) - sh
+            if sgap > 0:
+                sub_gaps.append((sgap, s_name))
+        sub_gaps.sort(key=lambda x: (-x[0], x[1]))
+
+        for s_gap, s_name in sub_gaps:
+            macro_left = macro_budget - macro_spent
+            if macro_left < min_leg:
+                break
+            sl = dep["sleeves"][s_name]
+            sub_budget = _cents(min(macro_left, s_gap))
+            if sub_budget < min_leg:
+                continue
+
+            if sl["selection"] == "fixed_underweight":
+                weights = dict(sl["members"])
+                moved = ZERO
+                for sym in list(weights):
+                    if sym in guarded:
+                        moved += weights.pop(sym)
+                if moved > 0:
+                    res = [s for s in sl["residual_to"] if s in weights]
+                    res_w = sum((sl["members"][s] for s in res), ZERO)
+                    if res and res_w > 0:
+                        for s in res:
+                            weights[s] += moved * sl["members"][s] / res_w
+                if not weights:
+                    report["skipped"].append({"sleeve": s_name, "reason": "every member guarded"})
+                    continue
+                mgaps = []
+                for sym, w in weights.items():
+                    g = total_after * sl["pct"] / Decimal(100) * w / Decimal(100) - held.get(sym, ZERO)
+                    if g > 0:
+                        mgaps.append((g, sym))
+                mgaps.sort(key=lambda x: (-x[0], x[1]))
+                spent = ZERO
+                for g, sym in mgaps:
+                    left = sub_budget - spent
+                    if left < min_leg:
+                        break
+                    take = _cents(min(left, g, max_order))
+                    if take < min_leg:
+                        report["skipped"].append({
+                            "symbol": sym, "sleeve": s_name, "usd": float(take),
+                            "reason": f"under ${min_leg} minimum leg; rolls to next deposit",
+                        })
+                        continue
+                    legs[sym] = legs.get(sym, ZERO) + take
+                    spent += take
+                macro_spent += spent
+                continue
+
+            eligible, skipped = discover_dynamic_pool_candidates(
+                s_name, sl, held, sleeve_of, watchlist_entries, allowlist, guarded,
+                quotes=quotes, tradable=tradable,
+            )
+            report["skipped"].extend(skipped)
+            if not eligible:
+                report["skipped"].append({
+                    "sleeve": s_name, "reason": "no eligible tradable candidates in dynamic pool",
+                })
+                continue
+
+            prop_elig = {s: proposed[s] for s in eligible if proposed.get(s, ZERO) > 0}
+            score_elig = {s: candidate_scores[s] for s in eligible if candidate_scores.get(s, ZERO) > 0}
+            dyn_weights: Dict[str, Decimal] = {}
+            source = ""
+            if prop_elig:
+                source = "proposed_dynamic_weights"
+                ptot = sum(prop_elig.values(), ZERO)
+                for s, amt in prop_elig.items():
+                    dyn_weights[s] = amt / ptot
+            elif score_elig:
+                source = "candidate_scores"
+                stot = sum(score_elig.values(), ZERO)
+                for s, sc in score_elig.items():
+                    dyn_weights[s] = sc / stot
+            else:
+                source = "deterministic_underweight_pool"
+                sh_total = sub_held_map.get(s_name, ZERO)
+                eq_target = (sh_total + sub_budget) / Decimal(len(eligible))
+                pos_gaps = {s: eq_target - held.get(s, ZERO) for s in eligible if eq_target - held.get(s, ZERO) > 0}
+                if pos_gaps:
+                    gtot = sum(pos_gaps.values(), ZERO)
+                    for s, g in pos_gaps.items():
+                        dyn_weights[s] = g / gtot
+                else:
+                    w_eq = Decimal(1) / Decimal(len(eligible))
+                    for s in eligible:
+                        dyn_weights[s] = w_eq
+
+            ordered = sorted(dyn_weights.items(), key=lambda x: (-x[1], x[0]))
+            spent = ZERO
+            alloc_sub: Dict[str, Decimal] = {}
+            for idx, (sym, w) in enumerate(ordered):
+                left = sub_budget - spent
+                if left < min_leg:
+                    break
+                raw_take = left if idx == len(ordered) - 1 else _cents(sub_budget * w)
+                take = _cents(min(left, raw_take, max_order))
+                if take < min_leg:
+                    report["skipped"].append({
+                        "symbol": sym, "sleeve": s_name, "usd": float(take),
+                        "reason": f"under ${min_leg} minimum leg; rolls to next deposit",
+                    })
+                    continue
+                legs[sym] = legs.get(sym, ZERO) + take
+                alloc_sub[sym] = alloc_sub.get(sym, ZERO) + take
+                spent += take
+
+            spill_left = sub_budget - spent
+            if spill_left >= min_leg:
+                for sym in eligible:
+                    if spill_left < min_leg:
+                        break
+                    cur_leg = legs.get(sym, ZERO)
+                    room = max_order - cur_leg
+                    if room < min_leg:
+                        continue
+                    take = _cents(min(spill_left, room))
+                    if take >= min_leg:
+                        legs[sym] = cur_leg + take
+                        alloc_sub[sym] = alloc_sub.get(sym, ZERO) + take
+                        spent += take
+                        spill_left -= take
+
+            macro_spent += spent
+            report["level3_selection"][s_name] = {
+                "source": source,
+                "pool": eligible,
+                "chosen_weights": {s: float(round(w, 4)) for s, w in ordered},
+                "allocated_usd": {s: float(v) for s, v in alloc_sub.items()},
+                "skipped_candidates": skipped,
+            }
+
+        remaining -= macro_spent
+
+    report["uninvested_usd"] = float(_cents(remaining))
+    return legs, report
 
 def _load_calendar(raw: Any) -> Tuple[Optional[Dict[str, Any]], str]:
     """``execution.broker_adapter.market_calendar`` -> {years, holidays, early_close}.
@@ -1536,7 +2010,13 @@ def _plan(buys, snapshot, policy_path, ledger_path, now, persist, client=None, a
             }
         share = (bv["btc"] / invested) if invested > 0 else ZERO
         info["btc_share_before"] = float(round(share, 4))
-        if (cfg.get("deploy") or {}).get("mode") == DEPLOY_MODE_UNDERWEIGHT:
+        dep_mode = (cfg.get("deploy") or {}).get("mode")
+        if dep_mode == DEPLOY_MODE_DYNAMIC_WATERFALL:
+            return _plan_dynamic_waterfall(
+                cfg, snapshot, quotes, invested, run_total, proposed, info, led, now, run_date, persist, done,
+                policy_path=policy_path,
+            )
+        if dep_mode == DEPLOY_MODE_UNDERWEIGHT:
             return _plan_underweight(
                 cfg, snapshot, quotes, invested, run_total, proposed, info, led, now, run_date, persist, done,
             )
@@ -1804,6 +2284,77 @@ def _plan_underweight(cfg, snapshot, quotes, invested, run_total, proposed, info
     ]
     return orders, info
 
+
+def _plan_dynamic_waterfall(
+    cfg, snapshot, quotes, invested, run_total, proposed, info, led, now, run_date, persist, done,
+    *, policy_path=None, watchlist_entries=None, candidate_scores=None, tradable=None,
+):
+    """3-level dynamic allocation waterfall (Chris 2026-12-19 12:37 AM ET).
+    Every eligible leg -- including first-time watchlist tickers -- is an auto
+    market dollar buy (no per-buy approval card, no pending queue, buy-only)."""
+    ag = _snapshot_agentic(snapshot) or {}
+    held: Dict[str, Decimal] = {}
+    for pos in ag.get("positions") or []:
+        if not isinstance(pos, dict):
+            continue
+        sym = str(pos.get("symbol") or "").strip().upper()
+        mv = _market_value(pos, quotes)
+        if sym and mv is not None and mv > 0:
+            held[sym] = held.get(sym, ZERO) + mv
+    guarded = guarded_symbols(cfg, now)
+    wl_entries = watchlist_entries if watchlist_entries is not None else _load_watchlist_entries(policy_path)
+    info["deploy_mode"] = DEPLOY_MODE_DYNAMIC_WATERFALL
+    info["guarded"] = dict(guarded)
+    info["auto_buy_first_time_watchlist"] = True
+    thesis = thesis_check_flags(cfg)
+    info["thesis_check_flags"] = thesis
+    for sym, why in thesis["flagged"].items():
+        info["notes"].append(f"{sym} flagged for thesis check (advisory, buy not blocked): {why}")
+    info["pending_approvals"] = []
+    legs, report = allocate_dynamic_waterfall(
+        run_total, held, invested, cfg, guarded,
+        proposed=proposed, watchlist_entries=wl_entries,
+        candidate_scores=candidate_scores, quotes=quotes, tradable=tradable,
+    )
+    info["waterfall_report"] = report
+    info["underweight_report"] = report
+    sleeve_of = cfg["deploy"]["sleeve_of"]
+    info["symbol_pct_now"] = {s: float(round(v / invested * 100, 2)) for s, v in held.items()} if invested > 0 else {}
+    repaired: List[str] = []
+    tol = max(cfg["tol_usd"], cfg["tol_pct"] * run_total)
+    for s in set(proposed) | set(legs):
+        if abs(proposed.get(s, ZERO) - legs.get(s, ZERO)) > tol:
+            repaired.append(f"{s} ${proposed.get(s, ZERO):.2f} -> ${legs.get(s, ZERO):.2f} (dynamic-waterfall plan)")
+    for sym, why in guarded.items():
+        info["notes"].append(f"{sym} gets no new money: {why}")
+    if report.get("uninvested_usd"):
+        info["notes"].append(f"${report['uninvested_usd']:.2f} left uninvested (sub-minimum; rolls to next deposit)")
+    if not legs:
+        return done(S_BELOW_MIN, "no leg at or over the minimum after dynamic-waterfall allocation")
+    run_id = f"{run_date}T{now.astimezone(_ET).strftime('%H%M%S')}-{uuid.uuid4().hex[:6]}"
+    status = P_REPAIRED if repaired else P_PLANNED
+    info.update(
+        status=status, run_id=run_id, repairs=repaired, floating_source="none (dynamic_waterfall 2026-12-19)",
+        legs=[{"symbol": s, "notional_usd": float(v), "sleeve": sleeve_of.get(s, "")} for s, v in legs.items()],
+    )
+    info["summary"] = (
+        f"{status} run {run_id} (dynamic_waterfall): "
+        + ", ".join(f"{s} ${v:.2f}" for s, v in legs.items())
+        + f" | valuation {info.get('valuation')}"
+    )
+    if persist:
+        led.data["runs"][run_id] = {
+            "run_date": run_date, "status": status, "created_at": now.isoformat(),
+            "legs": {s: f"{v:.2f}" for s, v in legs.items()}, "repairs": repaired,
+        }
+        led.prune(now)
+        led.save()
+    orders = [
+        {"symbol": s, "side": "buy", "notional_usd": float(v), "purpose": "deploy", "run_id": run_id,
+         "sleeve": sleeve_of.get(s, "")}
+        for s, v in legs.items()
+    ]
+    return orders, info
 
 def _apply_fixed_leg_guards(fixed: Dict[str, Decimal], cfg: Dict[str, Any], client: Optional["RobinhoodClient"],
                             info: Dict[str, Any]) -> Tuple[Dict[str, Decimal], Optional["RobinhoodClient"]]:

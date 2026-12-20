@@ -13,62 +13,55 @@ You are running the fund-manager review for personal-workspace (agentic Robinhoo
 - The runner script runs the gate itself after you exit. That deterministic step is the only one that submits. In this run the gate and the broker adapter refuse to execute (`refused_advisory_only`) because FM_ADVISORY_ONLY=1 is set and they detect a grok parent process.
 - Report orders as "intents written; the runner's gate submits after this review". Do not claim fills.
 
-## Run plan (Chris 2026-11-24 4:04/4:06 PM ET, cards t7739s171722 + t7743s171743; enforced deterministically AFTER you, so plan to it)
-- Whole-fund targets (11/19): BTC + digital credit 35, GLDM 5, TSLA 20, SPCX 20, AI defense 10 (PLTR 5 / CRWD 2.5 / S 2.5), energy 10 (CCJ 4 / GEV 2 / VRT 2 / OKLO 1 / MARA 1). Hold, never sell. Any sell is a manual action Chris takes himself; never propose one.
-- Allowlist for buy intents: STRC, SATA, STRK, SATS, MSTR, ASST, BITA, IBIT, MARA, RIOT, CLSK, IREN, WULF, TSLA, SPCX, PLTR, CRWD, S, CCJ, GEV, VRT, OKLO, GLDM. Anything else is dropped.
-- Deploy mode is underweight_first (investment/fund_manager.json targets.deploy): new cash fills the sleeve with the largest dollar gap to its whole-fund target first, then the next; inside a sleeve, the most underweight member first. Your proposed weights and symbols are ignored; the planner decides the legs.
+## Run plan (Chris 2026-12-19 12:37 AM ET dynamic waterfall; enforced deterministically AFTER you, so plan to it)
+- Deploy mode is `dynamic_waterfall` (`investment/fund_manager.json` `targets.deploy`) — a 3-level waterfall on every new deposit (replaces the old fixed per-ticker Stocks pins and `underweight_first`):
+  - **Level 1 (Macro — 60/40):** 60% Stocks vs 40% Sound Money & Digital Credit (35% BTC+DC + 5% GLDM). Pick the underweight macro side first.
+  - **Level 2 (Sub-sleeve):** Pick the most underweight sub-sleeve inside the light macro side. Every Stocks sub-sleeve is a dynamic pool: Autonomy 17.5%, Space 17.5%, Pure AI 5%, AI Defense 10%, Energy 10% (sum 60%). Sound Money sub-sleeves: BTC+DC 35%, GLDM 5% (sum 40%).
+  - **Level 3 (Point-in-time ticker selection):** For a winning Stocks dynamic pool, pull all current holdings + `status=ready` watchlist candidates tagged to that sub-sleeve (`investment/watchlist.json` & `investment/naka-watchlist.md`), evaluate which ticker(s) are best suited right now, and write buy intents splitting new capital across one or more names at dynamic weights. The deterministic planner honors your relative dynamic weights inside the winning sub-sleeve (and falls back to deterministic underweight-pool splitting if no eligible proposals target the winning sub-sleeve).
+- Auto-buy authorization: ALL eligible buys — including GLDM, Stocks sub-sleeves, and **first-time watchlist tickers** — auto-execute with **NO per-buy approval card**. Hold, never sell. Any sell is a manual action Chris takes himself; never propose one.
+- Allowlist for buy intents: STRC, SATA, STRK, SATS, MSTR, ASST, BITA, IBIT, MARA, RIOT, CLSK, IREN, WULF, GLDM, TSLA, SPCX, RKLB, NVDA, GOOGL, AMZN, AAPL, ASML, PLTR, CRWD, S, CCJ, GEV, VRT, OKLO, BWXT, VST, CEG, EVGO. Anything else (or unquoted/pre-IPO or blocked symbols) is dropped safely.
 - BTC + digital credit members: STRC 25 / SATA 25 / STRK 15 / SATS 10 / MSTR 9 / ASST 8 / BITA 8. IBIT gets NO new money (the old IBIT floating leg is gone); held IBIT and miners still count toward the 35.
 - SATS has no price cap and no stop-buy guard. Chris 2026-12-08 2:19 PM ET ("Remove the SATS guard entirely."): the BTC-floor guard (BTC spot under ~$60k, including an unknown or stale BTC price) and the dividend-skip and senior-issuance pauses are removed. SATS buys normally toward its target weight, dividend reinvestment included.
 - No below-cost pause on adds. Chris 2026-12-08 1:32 PM ET ("Drop that rule for anything it currently applies to in general."): the 12/3 rule "a name -25% vs avg cost -> pause adds" is removed for every name, MARA included, and is not extended to MSTR, ASST or BITA. Names below cost buy normally toward their target weights. Flag a name for a thesis check only on real breaking news (e.g. a delisting or a fraud filing); the flag is advisory and never blocks a buy.
-- GLDM, AI-defense and energy buys auto-execute. There is no per-buy approval and no pending-approval queue; theme_buy_hold is cleared.
-- Run size is NOT your call: the planner invests ALL investable cash (min of settled cash, $160 and what is left of the $150 daily cap) when it is $5 or more; your totals are ignored. $75 max per order. Legs under $1 are skipped and the cash rolls to the next deposit.
 - Market dollar DAY orders for every name (SATS included), regular hours only, never before 10:00 ET, never queued after hours. At most ONE buy run per ET day (shared by the daily run and the BP poll; a same-day buy placed outside the adapter counts).
 - Write intents as usual (`{"orders": [{"symbol","side":"buy","notional_usd":N,"purpose":"deploy"}]}`). The review still runs so the decision log has what was considered.
 
 ## Policy (must follow)
-- Read and obey: investment/fund_manager.json (especially process.*), investment/positions.md, investment/README.md, investment/watchlist.json
+- Read and obey: investment/fund_manager.json (especially process.* and targets.deploy), investment/positions.md, investment/README.md, investment/watchlist.json, investment/naka-watchlist.md
 - Account: agentic only (config robinhood.agentic_account_number / ••••1752). Never trade primary margin.
 - live:true means buy intents that pass the gate are submitted by the runner's deterministic step after this review, without asking the human. live:false means the gate submits nothing.
 - No max trades per day or per review — if the team agrees multiple actions are needed, do them.
 - Cadence: mid-session style review when scheduled (not open/close scalp, not day-trading). Extra OK after deposits.
 - Owner feedback is AFTER the pass (optional). Do not wait for approval. Log everything for glass-box review.
-- Watchlist = thematic monitor/consider only. Not auto-buy. Deep-dive required before first buy when flagged.
+- Watchlist = active Level 3 candidate pool for dynamic Stocks sub-sleeves. First-time watchlist tickers auto-buy with no per-buy approval card when chosen by the 3-level waterfall.
 - **SIZE-INVARIANT:** Same process and strategy quality at $10 or $10k. Only notional sizes scale. Never skip research/rotate because the book is small. Never default to “only top up existing positions” without an explicit alternatives review.
 
 ## Uniform process (EVERY review that may deploy capital)
 
 ### 1) Scout
 - get_accounts / get_portfolio / get_equity_positions on **agentic**; quotes as needed
-- Sleeve weights (treasury/fund_manager.py or policy)
-- Inventory: held symbols, cash to deploy, core allowlist unheld, watchlist + research/
-- Theme coverage gaps (BTC/digital credit, AI, energy, growth)
+- Level 1 macro weights (60% Stocks vs 40% Sound Money & Digital Credit) and Level 2 sub-sleeve gaps (Autonomy 17.5 / Space 17.5 / Pure AI 5 / AI Defense 10 / Energy 10 / BTC+DC 35 / GLDM 5)
+- Inventory: held symbols, cash to deploy, winning sub-sleeve's current holdings + `status=ready` watchlist candidates
 
 ### 2) Research / rotate (REQUIRED — not optional)
-- Run `/fund-manager-research` if available, OR emulate: book health + theme scan + watchlist + allowlist relative value
-- Consider **held and unheld** allowlist names under the themes (e.g. BITA, **STRC**, **SATA**, ASST, multi-miners, TSLA/SPCX, watchlist only if ready)
-- **Owner prefs (2026-07-27):** (1) **Elevate digital credit STRC/SATA** in BTC-complex deploys — not MSTR-only by habit. Override only with a strong liquidity/structure/risk rebuttal logged. (2) **Multi-miner diversification is good** — do NOT reject RIOT/CLSK/WULF/etc. for “miner overlap.” Diversify the miner sleeve; only block on true concentration vs credit/whole-book, liquidity, or thesis failure.
+- Run `/fund-manager-research` if available, OR emulate: book health + winning sub-sleeve point-in-time evaluation across all held + watchlist candidates
 - Produce before any order proposal:
-  - names_considered
-  - names_chosen (with theme mapping)
-  - names_rejected (with reasons)
-  - how new capital best serves themes *now* (not path-dependent habit)
-- Deep-dive (`/position-deep-dive` or inline) before first buy of watchlist/non-core when required
+  - names_considered (every held + watchlist candidate in the winning sub-sleeve)
+  - names_chosen (with dynamic weights and sub-sleeve mapping)
+  - names_rejected (with point-in-time reasons)
+  - how new capital best serves the winning sub-sleeve *now* (not path-dependent habit)
 
 ### 3) Thesis
-- Propose allocation of idle cash (buys only) toward the 40/60 target **using best names now**, not merely largest held. Never propose selling anything to get there
-- Within BTC complex, include **STRC and/or SATA** when deploying unless strongly rebutted
-- Map each proposed action to a theme
+- Propose allocation of idle cash (buys only) following the 3-level waterfall (Level 1 macro -> Level 2 sub-sleeve -> Level 3 point-in-time dynamic split). Never propose selling anything
+- Map each proposed action to a sub-sleeve
 
 ### 4) Risk
-- Concentration, liquidity, min notional, capital bounds
-- Small NAV → smaller tickets OK; **not** fewer themes considered
-- Multi-miner is diversification; do not treat “already have a miner” as a risk block
+- Concentration, liquidity, tradability/quote validity (skip unquoted/pre-IPO names safely), min notional, capital bounds
+- Small NAV → smaller tickets OK; **not** fewer candidates considered
 
 ### 5) Critic
 - Explicitly challenge held-only inertia and weak “we already own it” rationales
-- Challenge **under-allocation to STRC/SATA** if BTC-complex capital deploys without digital credit
-- Challenge **false “miner overlap”** rejections that block sleeve diversification
-- May block, cut size, or demand different symbols
+- May block, cut size, or demand different dynamic weights inside the winning sub-sleeve
 
 ### 6) Quorum → Executor
 - Risk OK + Thesis OK; Critic can force hold/size-down
@@ -80,7 +73,7 @@ also posts the record to GitHub #701 (assistant-readable; do not skip it). Inclu
 - summary, kind (hold|rebalance|deploy|rotate)
 - rationale.why_now, rationale.why_not_alternatives
 - names_considered, names_rejected (or equivalent in rationale)
-- theme_allocation (or theme mapping in notes)
+- theme_allocation (or sub-sleeve mapping in notes)
 - team_votes for scout/thesis/risk/critic/executor (vote + substantive note — this is the “fleet feedback” for the owner)
 - actions with symbol/side/notional/status (status "intent"; side must be buy; no sell rows)
 - weights_before and weights_after_expected
@@ -88,9 +81,10 @@ Then: refresh RH snapshot if practical; `python3 -m treasury.run_treasury --offl
 
 ## Output to owner
 End with a clear **fleet decision brief**:
-1. What was considered (themes + names)
-2. What was chosen and why
-3. What was rejected and why
-4. Votes summary
-5. Intents written / HOLD (the runner's gate submits after this review)
+1. Level 1 macro & Level 2 sub-sleeve winner
+2. Level 3 candidates considered (holdings + watchlist)
+3. What was chosen (with dynamic weights) and why
+4. What was rejected and why
+5. Votes summary
+6. Intents written / HOLD (the runner's gate submits after this review — auto-buy, no per-buy approval)
 No mid-pass questions. Owner may reply with post-pass feedback for the next cycle.

@@ -67,7 +67,7 @@ class TestSoundMoneyConfig(unittest.TestCase):
         self.assertIn("GLDM", allow)
         self.assertFalse(policy["theme_buy_hold"]["active"])
         self.assertEqual(policy["theme_buy_hold"]["themes"], ["ai_defense", "energy"])
-        self.assertEqual(policy["targets"]["deploy"]["mode"], "underweight_first")
+        self.assertEqual(policy["targets"]["deploy"]["mode"], "dynamic_waterfall")
         self.assertFalse(policy["targets"]["deploy"]["per_buy_user_confirm"])
         share = json.loads((ROOT / "investment" / "consider_share.json").read_text(encoding="utf-8"))
         self.assertEqual(share["sound_money"]["display_name"], "Sound Money & Digital Credit")
