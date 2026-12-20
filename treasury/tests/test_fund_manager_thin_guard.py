@@ -28,8 +28,9 @@ from treasury import fund_manager_broker as broker
 from treasury import fund_manager_order_gate as gate
 
 PIN_SUM = {
-    "TSLA": Decimal("33.33"),
-    "SPCX": Decimal("33.33"),
+    "TSLA": Decimal("29.17"),
+    "SPCX": Decimal("29.17"),
+    "NVDA": Decimal("8.33"),
     "PLTR": Decimal("8.33"),
     "CRWD": Decimal("4.17"),
     "S": Decimal("4.17"),
@@ -37,11 +38,12 @@ PIN_SUM = {
     "GEV": Decimal("3.33"),
     "VRT": Decimal("3.33"),
     "OKLO": Decimal("1.67"),
-    "MARA": Decimal("1.67"),
+    "MARA": Decimal("1.66"),
 }
 WHOLE = {
-    "TSLA": Decimal("20"),
-    "SPCX": Decimal("20"),
+    "TSLA": Decimal("17.5"),
+    "SPCX": Decimal("17.5"),
+    "NVDA": Decimal("5"),
     "PLTR": Decimal("5"),
     "CRWD": Decimal("2.5"),
     "S": Decimal("2.5"),
@@ -197,7 +199,7 @@ class TestBrokerUnavailable(Base):
 class TestPinsAndThemes(Base):
     def test_pin_weights_sum_and_basis(self):
         cs = json.loads((ROOT / "investment" / "consider_share.json").read_text(encoding="utf-8"))
-        fm_policy = json.loads((ROOT / "treasury" / "tests" / "fixtures" / "fund_manager_legacy_2026_11_23.json").read_text(encoding="utf-8"))
+        fm_policy = json.loads((ROOT / "investment" / "fund_manager.json").read_text(encoding="utf-8"))
         self.assertEqual(cs["basis"], "percent_of_stocks_growth_sleeve")
         self.assertEqual({k: Decimal(str(v)) for k, v in cs["pins"].items()}, PIN_SUM)
         self.assertEqual({k: Decimal(str(v)) for k, v in cs["whole_fund_pct"].items()}, WHOLE)

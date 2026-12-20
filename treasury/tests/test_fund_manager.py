@@ -76,7 +76,7 @@ class TestFundPolicy(unittest.TestCase):
         entries = { (e.get("symbol") or "").upper(): e for e in (wl.get("entries") or []) }
         self.assertIn("BE", entries)
         self.assertEqual(entries["BE"].get("status"), "pass")
-        self.assertFalse((wl.get("policy") or {}).get("auto_buy", True))
+        self.assertTrue((wl.get("policy") or {}).get("auto_buy", False))
         p = load_fund_policy()
         self.assertEqual((p.get("watchlist") or {}).get("path"), "investment/watchlist.json")
         self.assertIn("BE", [str(s).upper() for s in ((p.get("guardrails") or {}).get("blocked_symbols") or [])])
@@ -159,7 +159,7 @@ class TestFundPolicy(unittest.TestCase):
         pin_map = pins.get("pins") or {}
         self.assertEqual(
             sorted(pin_map),
-            ["CCJ", "CRWD", "GEV", "MARA", "OKLO", "PLTR", "S", "SPCX", "TSLA", "VRT"],
+            ["CCJ", "CRWD", "GEV", "MARA", "NVDA", "OKLO", "PLTR", "S", "SPCX", "TSLA", "VRT"],
         )
         self.assertAlmostEqual(sum(float(v) for v in pin_map.values()), 100.0, places=2)
         self.assertIn("MARA", pin_map)

@@ -215,6 +215,7 @@ class TestAllowlist(Base):
             "STRC", "SATA", "STRK", "SATS", "MSTR", "ASST", "BITA", "IBIT",
             "MARA", "RIOT", "CLSK", "IREN", "WULF", "TSLA", "SPCX",
             "PLTR", "CRWD", "S", "CCJ", "GEV", "VRT", "OKLO", "GLDM",
+            "NVDA", "GOOGL", "AMZN", "AAPL", "ASML", "RKLB", "BWXT", "VST", "CEG", "EVGO",
         })
         self.assertEqual({k: float(v) for k, v in cfg["fixed_weights"].items()},
                          {"STRC": 0.25, "SATA": 0.25, "STRK": 0.15, "SATS": 0.10,
@@ -225,16 +226,20 @@ class TestAllowlist(Base):
         self.assertTrue(cfg["gldm_auto_execute"])
         self.assertFalse(cfg["theme_buy_hold"].get("active"))
         dep = cfg["deploy"]
-        self.assertEqual(dep["mode"], "underweight_first")
+        self.assertEqual(dep["mode"], "dynamic_waterfall")
         pct = {n: float(sl["pct"]) for n, sl in dep["sleeves"].items()}
-        self.assertEqual(pct, {"btc_digital_credit": 35, "gldm": 5, "tsla": 20, "spcx": 20,
-                               "ai_defense": 10, "energy": 10})
+        self.assertEqual(pct, {
+            "btc_digital_credit": 35, "gldm": 5,
+            "autonomy": 17.5, "space": 17.5, "pure_ai": 5,
+            "ai_defense": 10, "energy": 10,
+        })
         btc = dep["sleeves"]["btc_digital_credit"]
         self.assertNotIn("IBIT", btc["members"])
         self.assertIn("IBIT", btc["count_also"])
         self.assertEqual(btc["residual_to"], ("MSTR", "ASST", "BITA"))
-        self.assertEqual({k: float(v) for k, v in dep["sleeves"]["energy"]["members"].items()},
-                         {"CCJ": 40, "GEV": 20, "VRT": 20, "OKLO": 10, "MARA": 10})
+        self.assertEqual(dep["sleeves"]["energy"]["selection"], "dynamic_pool")
+        self.assertIn("AMZN", dep["sleeves"]["pure_ai"]["seed_symbols"])
+        self.assertNotIn("ANT", cfg["allowlist"])  # removed by Chris 2026-12-19 10:49 PM ET
         sats_guards = SHIPPED_POLICY["sleeves"]["btc_digital_credit"].get("sats_guards") or {}
         for key in ("btc_floor_usd", "stop_buy_active", "stop_buy_reason", "stop_buy_triggers", "limit_price_max_usd"):
             self.assertNotIn(key, sats_guards)  # Chris 2026-12-08 2:19 PM ET: SATS guard removed
@@ -245,13 +250,14 @@ class TestAllowlist(Base):
 
     def test_prompt_describes_underweight_first_not_ibit_fold(self):
         text = (ROOT / "treasury" / "fund_manager_daily_prompt.txt").read_text(encoding="utf-8")
-        self.assertIn("underweight_first", text)
+        self.assertIn("dynamic_waterfall", text)
         self.assertIn("IBIT gets NO new money", text)
         self.assertIn("SATS has no price cap", text)
         self.assertNotIn("BTC spot under $60,000", text)
         self.assertIn("no stop-buy guard", text)
         self.assertIn("No below-cost pause on adds", text)
-        self.assertIn("GLDM, AI-defense and energy buys auto-execute", text)
+        self.assertIn("NO per-buy approval card", text)
+        self.assertIn("first-time watchlist tickers", text)
         self.assertNotIn("The floating 25% is always IBIT", text)
         self.assertNotIn("$95 or less", text)
         self.assertNotIn("ONLY choose how the floating 35% splits", text)
@@ -1338,10 +1344,12 @@ class TestUnderweightFirst(Base):
         positions = [pos("STRC", 0.5, 100), pos("TSLA", 1, 25), pos("SPCX", 1, 25)]
         orders, info = self.plan([], snapshot=snap(cash=10.0, positions=positions))
         legs = self.legs(info)
-        # total after = 110: ai_defense gap 11, energy gap 11 (tie -> name order), gldm 5.5.
-        # All $10 goes to ai_defense, most underweight member first: PLTR 5.50, CRWD 2.75, S 1.75.
-        self.assertEqual(legs, {"PLTR": 5.5, "CRWD": 2.75, "S": 1.75})
-        self.assertEqual(info["deploy_mode"], "underweight_first")
+        # total after = 110: Level 1 picks stocks_growth ($50 vs $66 target);
+        # Level 2 picks ai_defense ($11 gap, tied with energy -> name order);
+        # Level 3 splits $10 across the empty ai_defense dynamic pool (CRWD, PLTR, S).
+        self.assertEqual(set(legs), {"PLTR", "CRWD", "S"})
+        self.assertAlmostEqual(sum(legs.values()), 10.0, places=2)
+        self.assertEqual(info["deploy_mode"], "dynamic_waterfall")
         self.assertTrue(all(o["side"] == "buy" for o in orders))
 
     def test_no_ibit_and_gldm_auto(self):
@@ -1384,10 +1392,11 @@ class TestUnderweightFirst(Base):
         return {"symbol": sym, "quantity": str(qty), "average_buy_price": str(avg_cost), "last_price": str(last)}
 
     def _mara_below_cost_book(self, mara_avg_cost):
-        """Every sleeve near target except energy, where only MARA is short."""
-        return [pos("TSLA", 1, 200), pos("SPCX", 1, 200), pos("PLTR", 1, 50), pos("CRWD", 1, 25),
-                pos("S", 1, 25), pos("GLDM", 1, 50), pos("CCJ", 1, 40), pos("GEV", 1, 20), pos("VRT", 1, 20),
-                pos("OKLO", 1, 10), self._below_cost("MARA", 1, mara_avg_cost, 2),
+        """Every sleeve near target except energy, where MARA is far below cost."""
+        return [pos("TSLA", 1, 175), pos("SPCX", 1, 175), pos("NVDA", 1, 50),
+                pos("PLTR", 1, 50), pos("CRWD", 1, 25), pos("S", 1, 25), pos("GLDM", 1, 50),
+                pos("CCJ", 1, 40), pos("GEV", 1, 20), pos("VRT", 1, 20), pos("OKLO", 1, 10),
+                self._below_cost("MARA", 1, mara_avg_cost, 2),
                 pos("STRC", 1, 87.5), pos("SATA", 1, 87.5), pos("STRK", 1, 52.5), pos("SATS", 1, 35),
                 pos("MSTR", 1, 31.5), pos("ASST", 1, 28), pos("BITA", 1, 28)]
 
