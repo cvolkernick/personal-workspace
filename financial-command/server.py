@@ -13,6 +13,7 @@ Serves static UI + APIs:
   GET  /api/auto-fleet — Panamerica Auto business financials (Pi snapshot, read-only)
   GET  /api/interest-spectrum — APR/APY visual spectrum (no invented rates)
   GET  /api/bias-spectrum — new-money consider-share (core + ready watchlist; not book weight)
+  GET  /api/fund-waterfall — dynamic 3-level Agentic Fund allocation waterfall (fund_manager.json + watchlist.json)
   GET  /api/position?symbol=STRC — ticker dossier (stance, dive, policy, related)
   GET  /api/braiins       — Braiins Pool mining snapshot summary
   GET  /api/btc-network   — Bitcoin network hashrate, difficulty, hashprice/HP7 (mempool.space)
@@ -145,6 +146,7 @@ from treasury.watchlist_dashboard import (  # noqa: E402
 )
 from treasury.interest_spectrum import build_interest_spectrum  # noqa: E402
 from treasury.bias_spectrum import build_bias_spectrum  # noqa: E402
+from treasury.fund_waterfall import build_fund_waterfall  # noqa: E402
 from treasury.position_dossier import get_position_dossier  # noqa: E402
 from treasury.cash_streams import load_cash_streams, load_rolling_cash_series  # noqa: E402
 from treasury.runway import load_runway  # noqa: E402
@@ -1202,6 +1204,7 @@ class FCCHandler(SimpleHTTPRequestHandler):
                         "runway",
                         "interest_spectrum",
                         "bias_spectrum",
+                        "fund_waterfall",
                         "position_dossier",
                         "planned_actual",
                         "coinbase_sends",
@@ -1326,6 +1329,12 @@ class FCCHandler(SimpleHTTPRequestHandler):
         if path == "/api/bias-spectrum":
             try:
                 self._json(200, build_bias_spectrum())
+            except Exception as e:
+                self._json(500, {"ok": False, "error": str(e)})
+            return
+        if path == "/api/fund-waterfall":
+            try:
+                self._json(200, build_fund_waterfall())
             except Exception as e:
                 self._json(500, {"ok": False, "error": str(e)})
             return

@@ -1164,6 +1164,382 @@
     .pie-breakdown td:nth-child(2),
     .pie-breakdown th:nth-child(3),
     .pie-breakdown td:nth-child(3) { text-align: right; }
+
+    /* Agentic Fund 3-level dynamic allocation waterfall */
+    .fm-waterfall {
+      margin-top: 0.9rem;
+      background: #0b1118;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 0.85rem 0.95rem 0.95rem;
+    }
+    .wf-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.45rem 0.75rem;
+      margin-bottom: 0.75rem;
+    }
+    .wf-head-title {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+    }
+    .wf-head h3 {
+      margin: 0;
+      font-size: 0.88rem;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+      color: var(--text);
+    }
+    .wf-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.35rem;
+      align-items: center;
+    }
+    .wf-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.25rem;
+      font-size: 0.68rem;
+      font-weight: 600;
+      padding: 0.16rem 0.5rem;
+      border-radius: 999px;
+      background: #131d28;
+      border: 1px solid var(--border);
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .wf-pill.green {
+      background: rgba(61, 214, 140, 0.1);
+      border-color: rgba(61, 214, 140, 0.35);
+      color: var(--green);
+    }
+    .wf-pill.blue {
+      background: rgba(91, 159, 212, 0.12);
+      border-color: rgba(91, 159, 212, 0.35);
+      color: #8cc4f0;
+    }
+    .wf-pill.gold {
+      background: rgba(245, 197, 66, 0.1);
+      border-color: rgba(245, 197, 66, 0.35);
+      color: var(--yellow);
+    }
+    .wf-pill.red {
+      background: rgba(255, 107, 107, 0.12);
+      border-color: rgba(255, 107, 107, 0.38);
+      color: var(--red);
+    }
+    .wf-flow {
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 0;
+    }
+    .wf-entry {
+      background: linear-gradient(135deg, #101b28 0%, #0e151c 100%);
+      border: 1px solid #294158;
+      border-radius: 10px;
+      padding: 0.6rem 0.85rem;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.45rem 0.75rem;
+    }
+    .wf-entry-main {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+    }
+    .wf-entry-badge {
+      font-size: 0.66rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      padding: 0.15rem 0.45rem;
+      border-radius: 6px;
+      background: rgba(61, 214, 140, 0.14);
+      border: 1px solid rgba(61, 214, 140, 0.4);
+      color: var(--green);
+    }
+    .wf-entry-title {
+      font-size: 0.86rem;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .wf-entry-sub {
+      font-size: 0.74rem;
+      color: var(--muted);
+    }
+    .wf-connector {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 22px;
+      color: #46617b;
+    }
+    .wf-connector svg {
+      display: block;
+    }
+    .wf-stage {
+      background: #0e151c;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 0.68rem 0.8rem 0.78rem;
+    }
+    .wf-stage-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.35rem 0.65rem;
+      margin-bottom: 0.55rem;
+    }
+    .wf-stage-label {
+      font-size: 0.68rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+    }
+    .wf-stage-rule {
+      font-size: 0.71rem;
+      color: #9cb4ca;
+    }
+    .wf-l1-grid {
+      display: grid;
+      grid-template-columns: 1.45fr 1fr;
+      gap: 0.65rem;
+    }
+    @media (max-width: 780px) {
+      .wf-l1-grid { grid-template-columns: 1fr; }
+    }
+    .wf-macro {
+      border-radius: 9px;
+      padding: 0.6rem 0.75rem;
+      border: 1px solid var(--border);
+      background: #111a24;
+    }
+    .wf-macro.stocks {
+      border-color: #27425e;
+      background: linear-gradient(180deg, rgba(26, 48, 74, 0.55) 0%, #101822 100%);
+    }
+    .wf-macro.sound {
+      border-color: #5b4b1e;
+      background: linear-gradient(180deg, rgba(64, 48, 18, 0.5) 0%, #14171c 100%);
+    }
+    .wf-macro-top {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 0.5rem;
+    }
+    .wf-macro-name {
+      font-size: 0.84rem;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .wf-macro-pct {
+      font-size: 1.05rem;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+    }
+    .wf-macro.stocks .wf-macro-pct { color: #8cc4f0; }
+    .wf-macro.sound .wf-macro-pct { color: var(--yellow); }
+    .wf-macro-bar {
+      height: 5px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.06);
+      margin-top: 0.42rem;
+      overflow: hidden;
+    }
+    .wf-macro-bar > span {
+      display: block;
+      height: 100%;
+      border-radius: 999px;
+    }
+    .wf-macro.stocks .wf-macro-bar > span { background: #5b9fd4; }
+    .wf-macro.sound .wf-macro-bar > span { background: #f5c542; }
+    .wf-macro-meta {
+      margin-top: 0.35rem;
+      font-size: 0.7rem;
+      color: var(--muted);
+    }
+    .wf-l2-cols {
+      display: grid;
+      grid-template-columns: 1.45fr 1fr;
+      gap: 0.7rem;
+      align-items: start;
+    }
+    @media (max-width: 860px) {
+      .wf-l2-cols { grid-template-columns: 1fr; }
+    }
+    .wf-l2-group {
+      display: flex;
+      flex-direction: column;
+      gap: 0.48rem;
+      min-width: 0;
+    }
+    .wf-l2-group-head {
+      font-size: 0.71rem;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 0.1rem;
+    }
+    .wf-l2-group-head.stocks { color: #8cc4f0; }
+    .wf-l2-group-head.sound { color: var(--yellow); }
+    .wf-sub-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.55rem;
+    }
+    .wf-sub-grid.single {
+      grid-template-columns: 1fr;
+    }
+    @media (max-width: 560px) {
+      .wf-sub-grid { grid-template-columns: 1fr; }
+    }
+    .wf-sub {
+      background: #101822;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 0.55rem 0.65rem;
+      min-width: 0;
+    }
+    .wf-sub.stocks { border-top: 2px solid #4d8ec2; }
+    .wf-sub.sound { border-top: 2px solid #d9ad36; }
+    .wf-sub-top {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 0.4rem;
+      margin-bottom: 0.25rem;
+    }
+    .wf-sub-name {
+      font-size: 0.8rem;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .wf-sub-pct {
+      font-size: 0.82rem;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .wf-sub.stocks .wf-sub-pct { color: #8cc4f0; }
+    .wf-sub.sound .wf-sub-pct { color: var(--yellow); }
+    .wf-sub-mode {
+      font-size: 0.66rem;
+      color: var(--muted);
+      margin-bottom: 0.42rem;
+    }
+    .wf-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.28rem;
+    }
+    .wf-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.22rem;
+      font-size: 0.69rem;
+      font-weight: 600;
+      padding: 0.14rem 0.42rem;
+      border-radius: 6px;
+      background: #172331;
+      border: 1px solid #26394e;
+      color: #d7e7f5;
+      font-variant-numeric: tabular-nums;
+      line-height: 1.25;
+    }
+    .wf-chip.sound {
+      background: #28200f;
+      border-color: #55451d;
+      color: #f6dc8b;
+    }
+    .wf-chip .wt {
+      font-weight: 500;
+      color: var(--muted);
+      font-size: 0.64rem;
+    }
+    .wf-chip.sound .wt { color: #cbb574; }
+    .wf-chip.no-new {
+      background: rgba(240, 138, 60, 0.1);
+      border: 1px dashed rgba(240, 138, 60, 0.5);
+      color: var(--orange);
+    }
+    .wf-chip.excluded {
+      background: rgba(255, 107, 107, 0.1);
+      border: 1px dashed rgba(255, 107, 107, 0.45);
+      color: var(--red);
+      text-decoration: line-through;
+    }
+    .wf-sub-note {
+      margin-top: 0.38rem;
+      font-size: 0.67rem;
+      color: var(--muted);
+      line-height: 1.35;
+    }
+    .wf-l3-pipe {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr auto 1fr auto 1.15fr;
+      gap: 0.4rem;
+      align-items: stretch;
+    }
+    @media (max-width: 920px) {
+      .wf-l3-pipe {
+        grid-template-columns: 1fr;
+      }
+      .wf-l3-arrow {
+        transform: rotate(90deg);
+        margin: -0.1rem auto;
+      }
+    }
+    .wf-l3-step {
+      background: #101822;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 0.55rem 0.65rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.25rem;
+    }
+    .wf-l3-step.exec {
+      border-color: rgba(61, 214, 140, 0.4);
+      background: linear-gradient(180deg, rgba(61, 214, 140, 0.08) 0%, #101822 100%);
+    }
+    .wf-l3-kicker {
+      font-size: 0.64rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: #7eb8e8;
+    }
+    .wf-l3-step.exec .wf-l3-kicker { color: var(--green); }
+    .wf-l3-title {
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .wf-l3-body {
+      font-size: 0.7rem;
+      color: var(--muted);
+      line-height: 1.38;
+    }
+    .wf-l3-arrow {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #46617b;
+    }
     .alloc-row {
       background: #0e151c;
       border: 1px solid var(--border);
@@ -2743,6 +3119,9 @@
         </div>
       </div>
       <div class="fm-pies" id="fm-pies"></div>
+      <div class="fm-waterfall" id="fm-waterfall" aria-label="Agentic Fund 3-level dynamic allocation waterfall">
+        <p class="hint" style="margin:0">Loading Agentic Fund allocation waterfall…</p>
+      </div>
       <details style="margin-top:0.55rem">
         <summary class="hint" style="cursor:pointer">Decision log</summary>
         <div id="fund-manager-decisions" style="margin-top:0.35rem"></div>
@@ -7145,9 +7524,290 @@
         /* Safari <14 */
       }
     }
+    function wfFmtPct(n) {
+      const v = Number(n);
+      if (!Number.isFinite(v)) return "0%";
+      return (Number.isInteger(v) ? String(v) : v.toFixed(1).replace(/\.0$/, "")) + "%";
+    }
+
+    function wfDownArrowSvg() {
+      return (
+        '<div class="wf-connector" aria-hidden="true">' +
+        '<svg width="24" height="22" viewBox="0 0 24 22" fill="none">' +
+        '<line x1="12" y1="0" x2="12" y2="15" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>' +
+        '<path d="M7.5 11.5L12 16.8L16.5 11.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>' +
+        "</svg></div>"
+      );
+    }
+
+    function wfRightArrowSvg() {
+      return (
+        '<div class="wf-l3-arrow" aria-hidden="true">' +
+        '<svg width="16" height="16" viewBox="0 0 16 16" fill="none">' +
+        '<line x1="1" y1="8" x2="12" y2="8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>' +
+        '<path d="M8.5 4.5L12.5 8L8.5 11.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>' +
+        "</svg></div>"
+      );
+    }
+
+    function renderFundWaterfall(wf) {
+      const host = document.getElementById("fm-waterfall");
+      if (!host) return;
+      if (!wf || !wf.ok || !Array.isArray(wf.level1_macro)) {
+        host.innerHTML =
+          '<p class="hint" style="margin:0">' +
+          escapeHtml((wf && wf.error) || "Allocation waterfall unavailable.") +
+          "</p>";
+        return;
+      }
+
+      const rules = wf.rules || {};
+      const guard = wf.guardrails || {};
+      const blocked = Array.isArray(guard.blocked_symbols) ? guard.blocked_symbols : [];
+      const l1 = wf.level1_macro || [];
+      const l3 = wf.level3 || {};
+      const exec = l3.execution || {};
+
+      const headerPills = [
+        rules.buy_only ? '<span class="wf-pill green">Buy-only</span>' : "",
+        rules.no_sells ? '<span class="wf-pill green">No sells</span>' : "",
+        !rules.per_buy_user_confirm
+          ? '<span class="wf-pill blue">Auto-buy · no per-buy card</span>'
+          : '<span class="wf-pill gold">Per-buy approval</span>',
+        blocked.length
+          ? '<span class="wf-pill red">Blocked: ' + escapeHtml(blocked.join(", ")) + "</span>"
+          : '<span class="wf-pill">0 blocked</span>',
+      ]
+        .filter(Boolean)
+        .join("");
+
+      const l1Html = l1
+        .map((m) => {
+          const isSound = m.key === "sound_money";
+          const cls = isSound ? "sound" : "stocks";
+          const subs = Array.isArray(m.sub_sleeves) ? m.sub_sleeves : [];
+          const subSummary = subs
+            .map((s) => escapeHtml(s.display_name) + " " + wfFmtPct(s.whole_fund_pct))
+            .join(" · ");
+          const barW = Math.max(0, Math.min(100, Number(m.whole_fund_pct) || 0));
+          return (
+            '<div class="wf-macro ' + cls + '">' +
+            '<div class="wf-macro-top">' +
+            '<span class="wf-macro-name">' + escapeHtml(m.display_name) + "</span>" +
+            '<span class="wf-macro-pct">' + wfFmtPct(m.whole_fund_pct) + "</span>" +
+            "</div>" +
+            '<div class="wf-macro-bar"><span style="width:' + barW + '%"></span></div>' +
+            '<div class="wf-macro-meta">' + subSummary + "</div>" +
+            "</div>"
+          );
+        })
+        .join("");
+
+      const l2Html = l1
+        .map((m) => {
+          const isSound = m.key === "sound_money";
+          const cls = isSound ? "sound" : "stocks";
+          const subs = Array.isArray(m.sub_sleeves) ? m.sub_sleeves : [];
+          const gridCls = isSound ? "wf-sub-grid single" : "wf-sub-grid";
+
+          const cards = subs
+            .map((sub) => {
+              const tickers = Array.isArray(sub.tickers) ? sub.tickers : [];
+              const excluded = Array.isArray(sub.excluded_tickers) ? sub.excluded_tickers : [];
+              const noNew = Array.isArray(sub.no_new_money_symbols)
+                ? sub.no_new_money_symbols
+                : [];
+              const modeLabel =
+                sub.selection === "fixed_underweight"
+                  ? "Fixed underweight"
+                  : "Dynamic pool · " + tickers.length + " active";
+
+              const chips = tickers
+                .map((t) => {
+                  const wt =
+                    t.weight_pct != null && Number.isFinite(Number(t.weight_pct))
+                      ? ' <span class="wt">' + wfFmtPct(t.weight_pct) + "</span>"
+                      : "";
+                  const title =
+                    t.source === "watchlist"
+                      ? "Active watchlist candidate"
+                      : t.source === "seed+watchlist"
+                        ? "Seed + active watchlist"
+                        : t.source === "member"
+                          ? "Fixed sleeve member"
+                          : "Seed symbol";
+                  return (
+                    '<span class="wf-chip ' +
+                    cls +
+                    '" title="' +
+                    escapeHtml(title) +
+                    '">' +
+                    escapeHtml(t.symbol) +
+                    wt +
+                    "</span>"
+                  );
+                })
+                .join("");
+
+              const hasIbitNoNew = noNew.includes("IBIT");
+              const otherNoNew = noNew.filter((s) => s !== "IBIT");
+              const ibitBadge = hasIbitNoNew
+                ? '<span class="wf-chip no-new" title="Counts toward sleeve weight; receives $0 new money">IBIT · $0 new money</span>'
+                : "";
+
+              const exclChips = excluded
+                .map(
+                  (e) =>
+                    '<span class="wf-chip excluded" title="' +
+                    escapeHtml(e.reason || "excluded") +
+                    '">' +
+                    escapeHtml(e.symbol) +
+                    "</span>"
+                )
+                .join("");
+
+              const extraNote = otherNoNew.length
+                ? '<div class="wf-sub-note">Also counts toward ' +
+                  wfFmtPct(sub.whole_fund_pct) +
+                  " ($0 new money): " +
+                  escapeHtml(otherNoNew.join(" · ")) +
+                  "</div>"
+                : "";
+
+              return (
+                '<div class="wf-sub ' + cls + '" data-sub-sleeve="' + escapeHtml(sub.key) + '">' +
+                '<div class="wf-sub-top">' +
+                '<span class="wf-sub-name">' + escapeHtml(sub.display_name) + "</span>" +
+                '<span class="wf-sub-pct">' + wfFmtPct(sub.whole_fund_pct) + "</span>" +
+                "</div>" +
+                '<div class="wf-sub-mode">' + escapeHtml(modeLabel) + "</div>" +
+                '<div class="wf-chips">' + chips + ibitBadge + exclChips + "</div>" +
+                extraNote +
+                "</div>"
+              );
+            })
+            .join("");
+
+          return (
+            '<div class="wf-l2-group">' +
+            '<div class="wf-l2-group-head ' + cls + '">' +
+            "<span>" + escapeHtml(m.display_name) + "</span>" +
+            "<span>" + wfFmtPct(m.whole_fund_pct) + " total</span>" +
+            "</div>" +
+            '<div class="' + gridCls + '">' + cards + "</div>" +
+            "</div>"
+          );
+        })
+        .join("");
+
+      const sourcesText = (l3.sources || []).map(escapeHtml).join(" + ");
+      const filtersText = (l3.filters || []).map(escapeHtml).join(" · ");
+      const weightsText = (l3.weight_fallback || []).map(escapeHtml).join(" → ");
+      const execPoints = [
+        exec.auto_buy ? "No per-buy approval card" : "Per-buy approval required",
+        exec.allow_first_time_watchlist_auto_buy
+          ? "First-time watchlist buys allowed"
+          : "Held symbols only",
+        exec.buy_only && exec.no_sells ? "Buy-only / no-sell" : "Rebalance enabled",
+      ]
+        .map(escapeHtml)
+        .join(" · ");
+
+      const minLeg = rules.min_leg_usd != null ? "$" + Number(rules.min_leg_usd).toFixed(0) : "$1";
+
+      host.innerHTML =
+        '<div class="wf-head">' +
+        '<div class="wf-head-title">' +
+        "<h3>3-Level Dynamic Allocation Waterfall</h3>" +
+        (wf.as_of
+          ? '<span class="wf-pill">Live policy · ' + escapeHtml(wf.as_of) + "</span>"
+          : "") +
+        "</div>" +
+        '<div class="wf-pills">' + headerPills + "</div>" +
+        "</div>" +
+        '<div class="wf-flow">' +
+        '<div class="wf-entry">' +
+        '<div class="wf-entry-main">' +
+        '<span class="wf-entry-badge">Entry</span>' +
+        '<span class="wf-entry-title">New Cash Deposit</span>' +
+        "</div>" +
+        '<span class="wf-entry-sub">Buy-only from new deposits · no selling to rebalance · min leg ' +
+        escapeHtml(minLeg) +
+        "</span>" +
+        "</div>" +
+        wfDownArrowSvg() +
+        '<div class="wf-stage">' +
+        '<div class="wf-stage-head">' +
+        '<span class="wf-stage-label">Level 1 · Macro Split</span>' +
+        '<span class="wf-stage-rule">Route new cash to the most underweight macro side</span>' +
+        "</div>" +
+        '<div class="wf-l1-grid">' + l1Html + "</div>" +
+        "</div>" +
+        wfDownArrowSvg() +
+        '<div class="wf-stage">' +
+        '<div class="wf-stage-head">' +
+        '<span class="wf-stage-label">Level 2 · Sub-Sleeves</span>' +
+        '<span class="wf-stage-rule">Pick the most underweight pool inside the winning macro side</span>' +
+        "</div>" +
+        '<div class="wf-l2-cols">' + l2Html + "</div>" +
+        "</div>" +
+        wfDownArrowSvg() +
+        '<div class="wf-stage">' +
+        '<div class="wf-stage-head">' +
+        '<span class="wf-stage-label">Level 3 · Point-in-Time Ticker Selection → Execution</span>' +
+        '<span class="wf-stage-rule">Live from fund_manager.json + watchlist.json (' +
+        escapeHtml(String(guard.symbol_allowlist_count || 0)) +
+        " allowlisted)</span>" +
+        "</div>" +
+        '<div class="wf-l3-pipe">' +
+        '<div class="wf-l3-step">' +
+        '<span class="wf-l3-kicker">1 · Pool</span>' +
+        '<span class="wf-l3-title">Candidate Universe</span>' +
+        '<span class="wf-l3-body">' + sourcesText + "</span>" +
+        "</div>" +
+        wfRightArrowSvg() +
+        '<div class="wf-l3-step">' +
+        '<span class="wf-l3-kicker">2 · Filter</span>' +
+        '<span class="wf-l3-title">Guardrails &amp; Quotes</span>' +
+        '<span class="wf-l3-body">Skip ' + filtersText + "</span>" +
+        "</div>" +
+        wfRightArrowSvg() +
+        '<div class="wf-l3-step">' +
+        '<span class="wf-l3-kicker">3 · Weights</span>' +
+        '<span class="wf-l3-title">Dynamic Fallback</span>' +
+        '<span class="wf-l3-body">' + weightsText + "</span>" +
+        "</div>" +
+        wfRightArrowSvg() +
+        '<div class="wf-l3-step exec">' +
+        '<span class="wf-l3-kicker">4 · Execute</span>' +
+        '<span class="wf-l3-title">Auto-Buy Execution</span>' +
+        '<span class="wf-l3-body">' + execPoints + "</span>" +
+        "</div>" +
+        "</div>" +
+        "</div>" +
+        "</div>";
+    }
+
+    async function loadFundWaterfall() {
+      const host = document.getElementById("fm-waterfall");
+      if (!host) return;
+      try {
+        const res = await fetch("/api/fund-waterfall?ts=" + Date.now());
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const data = await res.json();
+        renderFundWaterfall(data);
+      } catch (e) {
+        host.innerHTML =
+          '<p class="hint" style="margin:0">Could not load allocation waterfall (' +
+          escapeHtml(e.message || "error") +
+          ").</p>";
+      }
+    }
+
     initFccMobileShell();
 
     loadTreasury();
+    loadFundWaterfall();
   </script>
   <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
   <script src="nav-horizon.js"></script>
