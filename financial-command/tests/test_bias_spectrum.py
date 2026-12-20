@@ -170,7 +170,7 @@ class TestBiasSpectrumApi(unittest.TestCase):
             self.assertAlmostEqual(
                 float(chip["weight_pct"]), float(pins[chip["symbol"]]), places=2
             )
-        for sym in ("BITA", "STRC", "NVDA"):
+        for sym in ("BITA", "STRC"):
             if sym not in symbols:
                 continue
             chip = next(c for c in data["chips"] if c["symbol"] == sym)

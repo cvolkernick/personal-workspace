@@ -305,11 +305,11 @@ class TestHoldings(unittest.TestCase):
         self.assertNotIn("price missing", h["note"])
         rows = {r["symbol"]: r for r in h["rows"]}
         self.assertEqual(rows["TSLA"]["stocks_sleeve_weight_pct"], 50.0)
-        # Sleeve pin is 33.33 (20% of the whole fund). 50.0 - 33.33 rounds to 16.7pp.
-        self.assertEqual(rows["TSLA"]["drift_pp"], 16.7)
+        # Sleeve pin is 29.17 (17.5% of the whole fund). 50.0 - 29.17 rounds to 20.8pp.
+        self.assertEqual(rows["TSLA"]["drift_pp"], 20.8)
         self.assertEqual(rows["SPCX"]["stocks_sleeve_weight_pct"], 37.5)
-        self.assertEqual(rows["SPCX"]["drift_pp"], 4.2)
-        self.assertEqual(rows["SPCX"]["target_pct"], 33.3)
+        self.assertEqual(rows["SPCX"]["drift_pp"], 8.3)
+        self.assertEqual(rows["SPCX"]["target_pct"], 29.2)
         self.assertEqual(rows["TSLA"]["weight_nav_pct"], 20.0)
         self.assertFalse(rows["TSLA"]["price_missing"])
         self.assertNotIn("drift_pp", rows["MSTR"])
