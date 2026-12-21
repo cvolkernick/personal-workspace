@@ -495,3 +495,69 @@
     grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
   }
 }
+
+/* Autonomous Swarm Control Strip */
+.sb-swarm-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem 1rem;
+  background: var(--panel, #121a22);
+  border: 1px solid var(--border, #1e2a36);
+  border-radius: 12px;
+  padding: 0.55rem 0.9rem;
+}
+.sb-swarm-left,
+.sb-swarm-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem;
+}
+.sb-swarm-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  border-radius: 999px;
+  padding: 0.22rem 0.65rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+.sb-swarm-active {
+  background: rgba(61, 214, 140, 0.16);
+  color: var(--green, #3dd68c);
+  border: 1px solid rgba(61, 214, 140, 0.45);
+}
+.sb-swarm-paused {
+  background: rgba(245, 197, 66, 0.16);
+  color: var(--yellow, #f5c542);
+  border: 1px solid rgba(245, 197, 66, 0.45);
+}
+.sb-swarm-hint {
+  font-size: 0.75rem;
+  color: var(--yellow, #f5c542);
+}
+.sb-claim-count {
+  color: var(--muted, #8aa0b5);
+  font-size: 0.74rem;
+}
+.sb-btn-swarm {
+  background: rgba(91, 159, 212, 0.14);
+  color: var(--text, #e7eef5);
+  border: 1px solid rgba(91, 159, 212, 0.45);
+  border-radius: 8px;
+  padding: 0.35rem 0.75rem;
+  font-size: 0.8rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+.sb-btn-swarm:hover:not(:disabled) {
+  background: rgba(91, 159, 212, 0.26);
+  border-color: var(--accent, #5b9fd4);
+}
+.sb-btn-swarm:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
