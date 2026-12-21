@@ -203,7 +203,8 @@ class TileCopy(unittest.TestCase):
         self.assertIn("Last 7 days", html)
         self.assertIn("Last 7 days · ${dates}${cap}${weekBit}", app)
         self.assertIn("This week (Mon–Sun)", app)
-        self.assertNotIn("monday_to_date", app)
+        self.assertIn('data-muscle-window="rolling7d"', html)
+        self.assertIn('data-muscle-window="week"', html)
         self.assertIn('id="muscle-body-map"', html)
         today = html[html.find('id="today-hub"') : html.find('id="muscle-sets-card"')]
         self.assertNotIn("muscle-body-map", today)
