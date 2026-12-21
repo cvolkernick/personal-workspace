@@ -4386,7 +4386,68 @@
       return { stale: false, reason: "" };
     }
 
+    // Live feed health from /api/feed-health (recomputed at read, shared X Money
+    // truth with the runway cockpit). Falls back to stored evaluation block.
+    let liveFeedHealth = null;
+    async function loadLiveFeedHealth() {
+      try {
+        const res = await fetch("/api/feed-health?ts=" + Date.now(), { cache: "no-store" });
+        if (!res.ok) return;
+        const body = await res.json();
+        if (body && body.ok && Array.isArray(body.feed_health) && body.feed_health.length) {
+          liveFeedHealth = body;
+          const t = window.__treasury;
+          const ev = (t && t.evaluation) || {};
+          renderFeedHealthPanel(liveFeedHealth, liveFeedHealth.ring_fenced_liquidity || ev.ring_fenced_liquidity || null);
+          renderGlanceStaleDetails(liveFeedHealth);
+        }
+      } catch (_) { /* keep stored evaluation rendering */ }
+    }
+
+    function staleDetailsOf(dq) {
+      if (!dq) return [];
+      if (Array.isArray(dq.stale_details)) return dq.stale_details;
+      const rows = Array.isArray(dq.feed_health) ? dq.feed_health : [];
+      return rows.filter((r) => r && (r.stale || r.status === "missing" || r.status === "error")).map((r) => r.detail || r);
+    }
+
+    function staleDetailHtml(d) {
+      const label = d.label || d.id || "";
+      const synced = d.last_synced_label || (d.age_hours != null ? "last synced " + Number(d.age_hours).toFixed(1) + "h ago" : "");
+      return "<li><strong>" + escapeHtml(label) + "</strong>" +
+        (synced ? ": " + escapeHtml(synced) : "") +
+        (d.reason ? ' — <span style="color:var(--yellow)">' + escapeHtml(d.reason) + "</span>" : "") +
+        (d.action ? ' <span class="hint">→ ' + escapeHtml(d.action) + "</span>" : "") +
+        "</li>";
+    }
+
+    function renderGlanceStaleDetails(dq) {
+      const line = document.getElementById("feeds-line");
+      if (!line) return;
+      let box = document.getElementById("glance-stale-details");
+      const stale = staleDetailsOf(dq);
+      if (!box) {
+        box = document.createElement("ul");
+        box.id = "glance-stale-details";
+        box.className = "hint";
+        box.style.margin = "0.3rem 0 0";
+        box.style.paddingLeft = "1.1rem";
+        line.parentNode.insertBefore(box, line.nextSibling);
+      }
+      if (!stale.length) {
+        box.innerHTML = "";
+        box.style.display = "none";
+        return;
+      }
+      box.style.display = "";
+      box.innerHTML = stale.map(staleDetailHtml).join("");
+    }
+
     function renderFeedHealthPanel(dq, rf) {
+      if (liveFeedHealth && dq !== liveFeedHealth && Array.isArray(liveFeedHealth.feed_health) && liveFeedHealth.feed_health.length) {
+        rf = rf || liveFeedHealth.ring_fenced_liquidity || null;
+        dq = liveFeedHealth;
+      }
       const sumEl = document.getElementById("feed-health-summary");
       const tblEl = document.getElementById("feed-health-table");
       const rfEl = document.getElementById("ring-fence-summary");
@@ -4421,6 +4482,11 @@
               '<td style="padding:0.25rem">' + escapeHtml(age) + '</td>' +
               '<td style="padding:0.25rem">' + escapeHtml(r.status || "—") +
               (r.error ? " (" + escapeHtml(String(r.error).slice(0, 60)) + ")" : "") +
+              (r.detail && r.detail.stale
+                ? '<div class="hint" style="margin:0.1rem 0 0">' + escapeHtml(r.detail.last_synced_label || "") +
+                  (r.detail.reason ? " — " + escapeHtml(r.detail.reason) : "") +
+                  (r.detail.action ? " → " + escapeHtml(r.detail.action) : "") + "</div>"
+                : "") +
               '</td></tr>'
             );
           }).join("") +
@@ -4647,6 +4713,8 @@
       }
       document.getElementById("feeds-line").classList.add("feeds-dots");
       renderFeedHealthPanel(ev.data_quality || {}, ev.ring_fenced_liquidity || null);
+      renderGlanceStaleDetails(liveFeedHealth || ev.data_quality || {});
+      loadLiveFeedHealth();
 
       // Actions: single-slide carousel; cash_stack first
       const sorted = [...actions].sort((a, b) => {
