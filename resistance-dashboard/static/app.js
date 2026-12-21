@@ -901,6 +901,8 @@
       const weight = nested.weight_lbs != null && nested.weight_lbs !== "" ? nested.weight_lbs : ex.weight_lbs;
       const sets = nested.sets != null ? nested.sets : ex.sets;
       const reps = nested.reps != null ? nested.reps : ex.reps;
+      const unlogged = (nested.load_source === "unlogged" || ex.load_source === "unlogged") && (weight == null || weight === "");
+      if (unlogged && sets != null && reps != null) return { weight_lbs: null, sets, reps, unlogged: true };
       if (weight == null || weight === "" || sets == null || reps == null) continue;
       return { weight_lbs: weight, sets, reps };
     }
@@ -912,6 +914,34 @@
    * Reads weight, then reps, then sets, like the boxes under it:
    * "Plan 50 for 6 × 4 · Last 50 for 5 × 2".
    */
+  function catalogUnitHint(name, data) {
+    const src = data || (typeof state !== "undefined" ? state : null) || {};
+    const cat = (src.workout_store && src.workout_store.catalog) || (typeof catalogForLogMatch === "function" ? catalogForLogMatch() : null) || {};
+    const list = Array.isArray(cat.exercises) ? cat.exercises : [];
+    const wanted = typeof normExerciseName === "function" ? normExerciseName(name) : String(name || "").trim().toLowerCase();
+    let ex = null;
+    if (wanted) {
+      ex = list.find((e) => e && (
+        (typeof normExerciseName === "function" ? normExerciseName(e.name) : String(e.name || "").trim().toLowerCase()) === wanted ||
+        String(e.id || "").toLowerCase() === wanted
+      )) || null;
+    }
+    if (ex && (ex.weight_unit_hint || ex.unit_hint)) {
+      return String(ex.weight_unit_hint || ex.unit_hint).trim();
+    }
+    const nm = String((ex && ex.name) || name || "").toLowerCase();
+    const equip = Array.isArray(ex && ex.equipment) ? ex.equipment.map((e) => String(e || "").toLowerCase()) : [];
+    if (nm.includes("assisted") || equip.includes("assisted_bodyweight")) return "lbs counterbalance";
+    if (equip.some((e) => e.includes("dumbbell")) || nm.startsWith("db ") || nm.includes("dumbbell")) return "lbs per dumbbell";
+    if (equip.some((e) => e.includes("kettlebell")) || nm.startsWith("kb ") || nm.includes("kettlebell")) return "lbs per kettlebell";
+    if (equip.some((e) => e.includes("smith")) || nm.includes("smith")) return "lbs (plates + bar)";
+    if (equip.some((e) => e.includes("barbell") || e.includes("ez_bar") || e.includes("trap_bar"))) return "lbs total (bar + plates)";
+    if (equip.some((e) => e.includes("plate_loaded") || e.includes("sled")) || nm.includes("leg press")) return "lbs (plates loaded)";
+    if (equip.some((e) => e.includes("cable") || e.includes("machine") || e.includes("pulley") || e.includes("stack") || e.includes("pec_deck"))) return "lbs (pin stack)";
+    if (equip.length && equip.every((e) => ["bodyweight", "pullup_bar", "dip_bars", "bench", "mat"].includes(e))) return "lbs added (or BW)";
+    return "lbs";
+  }
+
   function logReferenceText(name, data) {
     const src = data || state || {};
     const parts = [];
@@ -929,6 +959,10 @@
       const load = fmtLogLoad(last.weight_lbs);
       if (load) parts.push(`Last ${load} for ${last.reps} × ${last.sets}`);
     }
+    if (!parts.length && name && plan && plan.unlogged) {
+      const hint = typeof catalogUnitHint === "function" ? catalogUnitHint(name, src) : "lbs";
+      parts.push(`Enter starting weight (${hint})`);
+    }
     return parts.join(" · ");
   }
 
@@ -940,6 +974,18 @@
     const name = sel ? String(sel.value || "").trim() : "";
     const text = name ? logReferenceText(name, data) : "";
     line.textContent = text;
+    if (name && card.querySelectorAll) {
+      const hint = typeof catalogUnitHint === "function" ? catalogUnitHint(name, data) : "lbs";
+      const isUnlogged = !text || text.indexOf("Enter starting weight") !== -1;
+      card.querySelectorAll(".set-weight").forEach((inp) => {
+        if (!inp || typeof inp.setAttribute !== "function") return;
+        if (isUnlogged) {
+          inp.setAttribute("placeholder", `Enter starting weight (${hint})`);
+        } else {
+          inp.removeAttribute("placeholder");
+        }
+      });
+    }
     return text;
   }
 
@@ -4456,7 +4502,7 @@
             ? `<p class="inv-grams-prompt compact muted">Grams optional — planner will use servings.</p>`
             : ""
         }
-        ${reason ? `<div class="inv-reason compact" title="${String(s.reason || "").replace(/"/g, "&quot;")}">${reason}${String(s.reason || "").length > 140 ? "…" : ""}</div>` : ""}
+        <div class="inv-reason compact" title="${String(s.reason || s.need || "Closes remaining macro or pantry role gap.").replace(/"/g, "&quot;")}">Why: ${reason || "Closes remaining macro or pantry role gap."}${String(s.reason || "").length > 140 ? "…" : ""}</div>
         ${invMacroStrip(s, true)}
         <div class="actions inv-card-actions compact">
           <button type="button" class="primary btn-suggest-apply" data-action="suggest-apply"
@@ -7322,9 +7368,15 @@
       items.forEach((ex) => {
         const rx = ex.prescription || {};
         const numericLoad = rx.weight_lbs != null && rx.weight_lbs !== "" && Number(rx.weight_lbs) > 0;
+        const isUnloggedLift =
+          !numericLoad &&
+          (rx.load_source === "unlogged" || ex.load_source === "unlogged" || !ex.last);
+        const unitHint = rx.weight_unit_hint || ex.weight_unit_hint || catalogUnitHint(ex.name);
         const loadToken = numericLoad
           ? ""
-          : (rx.weight_text || ex.weight_text || "BW / choose load");
+          : isUnloggedLift
+            ? "Set starting weight"
+            : (rx.weight_text || ex.weight_text || "BW / choose load");
         const rxCore = formatRx(numericLoad ? rx.weight_lbs : null, rx.reps, rx.sets);
         const rxLabel = loadToken ? `${loadToken} \u00d7 ${rxCore}` : rxCore;
         const muscles = (ex.primary_muscles || []).join(", ");
@@ -7342,7 +7394,18 @@
             · ${ex.movement || ""} · ${muscles}</div>
           <div class="meta muted" style="font-size:0.85rem">${ex.rationale || last}${
           credits ? ` · credits: ${credits}` : ""
-        }</div>
+        }</div>${
+          isUnloggedLift
+            ? `<div class="inline-start-weight" data-start-wrap="${escQuest(ex.name || "")}">
+                <button type="button" class="btn-set-start-weight" data-inline-start-weight
+                  data-lift-name="${escQuest(ex.name || "")}"
+                  data-lift-reps="${escQuest(String(rx.reps || ""))}"
+                  data-lift-sets="${escQuest(String(rx.sets || ""))}"
+                  data-unit-hint="${escQuest(unitHint)}">Set starting weight</button>
+                <span class="unit-hint">(${escQuest(unitHint)})</span>
+              </div>`
+            : ""
+        }
         </li>`;
       });
       html += `</ul>`;
@@ -7373,6 +7436,10 @@
     const honesty = Array.isArray(plan.honesty) ? plan.honesty : [];
     const notes = plan.notes || {};
     let html = `<div class="meal-plan-panel">`;
+    const remMacro = (plan && plan.remaining_before_plan) || (typeof state !== "undefined" && state && state.coach && state.coach.today && state.coach.today.nutrition && state.coach.today.nutrition.remaining) || null;
+    if (remMacro && (remMacro.calories != null || remMacro.protein_g != null)) {
+      html += `<p class="muted meal-remaining-note">Derived from remaining macros: ${fmtNum(remMacro.calories)} kcal · ${fmtNum(remMacro.protein_g)}g P · ${fmtNum(remMacro.carbs_g)}g C · ${fmtNum(remMacro.fat_g)}g F</p>`;
+    }
     html += `<p class="muted" style="margin:0 0 0.5rem;font-size:0.85rem">${plan.message || ""}</p>`;
     if (plan.mode === "ingredient_fallback" && meals.length) {
       html += `<p class="meal-fallback-flag">Ingredient fallback — mixed pantry plate, not a library recipe.</p>`;
@@ -8090,12 +8157,20 @@
       const groupCleared = trainingGroup
         ? !!g.completed
         : g.completed || !open.length;
-      html += `<div class="quest-group${groupCleared ? " is-done" : ""}" data-group="${escQuest(g.group || "")}">
+      const isSleepStrip = String(g.group || "") === "sleep";
+      html += `<div class="quest-group${groupCleared ? " is-done" : ""}${isSleepStrip ? " quest-group-sleep-strip" : ""}" data-group="${escQuest(g.group || "")}">
         <div class="quest-group-head">
           <span class="quest-group-emoji">${emoji}</span>
           <span class="quest-group-title">${escQuest(g.title || g.group || "Group")}</span>
           <span class="quest-group-prog">${gDone}/${gTot}</span>
         </div>`;
+      if (trainingGroup) {
+        const wPlan = (typeof state !== "undefined" && state && state.workout_store && state.workout_store.plan) || (typeof state !== "undefined" && state && state.coach && state.coach.today && state.coach.today.workout) || null;
+        const stLabel = wPlan && wPlan.session_type ? String(wPlan.session_type).toUpperCase() : "";
+        html += `<div class="today-training-merge-bar muted">
+          <span>${stLabel ? `Today's ${escQuest(stLabel)} workout · one-tap logs to session store` : "Today's workout · one-tap logs to session store"}</span>
+        </div>`;
+      }
       if (!visible.length) {
         html += `<div class="quest-group-done">Cleared ✓</div>`;
       } else {
@@ -8124,6 +8199,21 @@
           const card = questCardParts(it, label);
           // Leaf with task_id + list_id is a real control (never native disabled —
           // disabled buttons drop clicks so document delegation cannot bind them).
+          const isUnloggedQuest =
+            !done &&
+            String(it.slug || "").indexOf("ex-") === 0 &&
+            (it.load_source === "unlogged" || (it.rx && it.rx.weight_lbs == null));
+          const qUnitHint = it.weight_unit_hint || (isUnloggedQuest ? catalogUnitHint(it.name || label) : "");
+          const startBtnHtml = isUnloggedQuest
+            ? `<div class="inline-start-weight" data-start-wrap="${escQuest(it.name || label)}">
+                <button type="button" class="btn-set-start-weight" data-inline-start-weight
+                  data-lift-name="${escQuest(it.name || label)}"
+                  data-lift-reps="${escQuest(String((it.rx && it.rx.reps) || ""))}"
+                  data-lift-sets="${escQuest(String((it.rx && it.rx.sets) || ""))}"
+                  data-unit-hint="${escQuest(qUnitHint)}">Set starting weight</button>
+                <span class="unit-hint">(${escQuest(qUnitHint)})</span>
+              </div>`
+            : "";
           return `<button type="button" class="quest-card${ready ? "" : " quest-card-pending"}${done ? " is-done" : ""}"
             data-task-id="${escQuest(tid)}" data-list-id="${escQuest(lid)}" data-parent-id="${escQuest(pid)}"
             data-group="${escQuest(g.group || "")}" data-title="${escQuest(it.title || "")}"
@@ -8132,7 +8222,7 @@
             aria-label="${verb}: ${escQuest(card.spoken)}">
             <span class="quest-card-mark" aria-hidden="true"></span>
             ${card.html}
-          </button>`;
+          </button>${startBtnHtml}`;
         };
         Object.keys(byMeal).forEach((mealLab) => {
           html += `<div class="quest-meal-bucket">
@@ -9214,18 +9304,38 @@
     return states[raw] || states.gap;
   }
 
+  function muscleWindowReport(report, winMode) {
+    const mode = winMode === "week" ? "week" : "rolling7d";
+    const muscles = (report && report.muscle_sets) || {};
+    const bodyMap =
+      mode === "week" && Array.isArray(report && report.body_map_week)
+        ? report.body_map_week
+        : (report && report.body_map) || [];
+    const setsFor = (id) => {
+      const row = muscles[id] || {};
+      if (mode === "week" && row.monday_to_date != null) return Number(row.monday_to_date) || 0;
+      return Number(row.proper_sets) || 0;
+    };
+    return {
+      mode,
+      bodyMap,
+      setsFor,
+      windowObj: mode === "week" ? (report && report.week_window) : (report && report.window),
+    };
+  }
+
   function paintMuscleBodyMap(report) {
     const root = $("muscle-body-map");
     if (!root) return;
     const detail = $("muscle-map-detail");
-    const rows = (report && report.body_map) || [];
+    const ui = paintMuscleBodyMap.ui || (paintMuscleBodyMap.ui = { active: null, filter: null, window: "rolling7d", showZero: false });
+    if (!ui.window) ui.window = "rolling7d";
+    const winRep = typeof muscleWindowReport === "function" ? muscleWindowReport(report, ui.window) : { mode: "rolling7d", bodyMap: (report && report.body_map) || [], setsFor: (id) => Number(((report && report.muscle_sets && report.muscle_sets[id]) || {}).proper_sets) || 0, windowObj: report && report.window };
+    const rows = winRep.bodyMap || [];
     const byId = {};
     rows.forEach((row) => {
       if (row && row.id) byId[row.id] = row;
     });
-    // Shared UI state lives on the function so re-renders keep the active
-    // muscle / status filter without module-level bindings.
-    const ui = paintMuscleBodyMap.ui || (paintMuscleBodyMap.ui = { active: null, filter: null });
     const applyState = () => {
       // Always read the latest redraw's statuses: handlers bound on the
       // first draw must not keep stale colors after a data refresh.
@@ -9322,6 +9432,20 @@
             if (views && views.classList) views.classList.toggle("is-single", view !== "both");
           });
         });
+        root.querySelectorAll("[data-muscle-window]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const win = btn.getAttribute("data-muscle-window") === "week" ? "week" : "rolling7d";
+            ui.window = win;
+            root.querySelectorAll("[data-muscle-window]").forEach((b) => {
+              const on = b.getAttribute("data-muscle-window") === win;
+              b.setAttribute("aria-pressed", on ? "true" : "false");
+              if (b.classList) b.classList.toggle("active", on);
+            });
+            if (typeof renderMuscleSets === "function" && typeof state !== "undefined" && state) {
+              renderMuscleSets(state);
+            }
+          });
+        });
       }
     }
     applyState();
@@ -9360,16 +9484,18 @@
       adductors: "adductors",
       abductors: "abductors",
     };
+    const uiState = paintMuscleBodyMap.ui || (paintMuscleBodyMap.ui = { active: null, filter: null, window: "rolling7d", showZero: false });
+    const winRep = typeof muscleWindowReport === "function" ? muscleWindowReport(report, uiState.window) : { mode: "rolling7d", bodyMap: (report && report.body_map) || [], setsFor: (id) => Number(((report && report.muscle_sets && report.muscle_sets[id]) || {}).proper_sets) || 0, windowObj: report && report.window };
     paintMuscleBodyMap(report);
     const mapById = {};
-    ((report && report.body_map) || []).forEach((entry) => {
+    (winRep.bodyMap || []).forEach((entry) => {
       if (entry && entry.id && !mapById[entry.id]) mapById[entry.id] = entry;
     });
     const order = Object.keys(labels).filter((id) => muscles[id]);
     // Progress bar: fill = sets, pale zone = target band, tick = 4w average.
     const barMax = 14;
     const pct = (n) => Math.min(100, Math.max(0, (Number(n) / barMax) * 100));
-    const barHtml = (row, mapRow, color) => {
+    const barHtml = (row, setsVal, mapRow, color) => {
       const lo = mapRow && mapRow.target_min != null ? Number(mapRow.target_min) : NaN;
       const hi = mapRow && mapRow.target_max != null ? Number(mapRow.target_max) : NaN;
       if (!isFinite(lo) || !isFinite(hi)) return "";
@@ -9377,16 +9503,41 @@
       const zoneWidth = plus ? 100 - pct(lo) : Math.max(1.6, pct(hi) - pct(lo));
       const avg = row.trend_4w == null ? "" :
         `<span class="muscle-bar-avg" style="left:${pct(row.trend_4w)}%" title="4-week average ${phaseBaroEsc(String(row.trend_4w))}"></span>`;
-      return `<span class="muscle-bar" aria-hidden="true"><span class="muscle-bar-zone${plus ? " is-plus" : ""}" style="left:${pct(lo)}%;width:${zoneWidth}%"></span><span class="muscle-bar-fill map-${phaseBaroEsc(color.state)}" style="width:${pct(row.proper_sets)}%;background:${color.fill}"></span>${avg}</span>`;
+      return `<span class="muscle-bar" aria-hidden="true"><span class="muscle-bar-zone${plus ? " is-plus" : ""}" style="left:${pct(lo)}%;width:${zoneWidth}%"></span><span class="muscle-bar-fill map-${phaseBaroEsc(color.state)}" style="width:${pct(setsVal)}%;background:${color.fill}"></span>${avg}</span>`;
     };
+    let zeroCount = 0;
     list.innerHTML = order
       .map((id) => {
         const row = muscles[id] || {};
+        const setsVal = winRep.setsFor(id);
+        const isZero = setsVal <= 0;
+        if (isZero) zeroCount += 1;
         const color = muscleMapColor(mapById[id]);
         const trend = row.trend_4w == null ? "" : ` · 4w ${row.trend_4w}`;
-        return `<li><span class="muscle-map-dot map-${phaseBaroEsc(color.state)}" style="background:${color.fill}" aria-label="${phaseBaroEsc(color.label)}"></span> ${phaseBaroEsc(labels[id] || id)} · ${phaseBaroEsc(String(row.proper_sets))} · target ${phaseBaroEsc(String(row.target || ""))}${phaseBaroEsc(trend)}${barHtml(row, mapById[id], color)}</li>`;
+        return `<li><span class="muscle-map-dot map-${phaseBaroEsc(color.state)}" style="background:${color.fill}" aria-label="${phaseBaroEsc(color.label)}"></span> ${phaseBaroEsc(labels[id] || id)} · ${phaseBaroEsc(String(setsVal))} · target ${phaseBaroEsc(String(row.target || ""))}${phaseBaroEsc(trend)}${barHtml(row, setsVal, mapById[id], color)}</li>`;
       })
       .join("");
+    const zeroBar = $("muscle-sets-zero-bar");
+    if (zeroBar) {
+      if (zeroCount > 0) {
+        zeroBar.innerHTML = `<button type="button" class="muscle-zero-toggle" data-muscle-zero-toggle aria-expanded="${uiState.showZero ? "true" : "false"}">${uiState.showZero ? "Hide" : "Show"} ${zeroCount} zero-set muscles</button>`;
+        const zBtn = zeroBar.querySelector && zeroBar.querySelector("[data-muscle-zero-toggle]");
+        if (zBtn) {
+          zBtn.addEventListener("click", () => {
+            uiState.showZero = !uiState.showZero;
+            if (list.querySelectorAll) {
+              list.querySelectorAll(".muscle-row-zero").forEach((el) => {
+                el.hidden = !uiState.showZero;
+              });
+            }
+            zBtn.setAttribute("aria-expanded", uiState.showZero ? "true" : "false");
+            zBtn.textContent = `${uiState.showZero ? "Hide" : "Show"} ${zeroCount} zero-set muscles`;
+          });
+        }
+      } else {
+        zeroBar.innerHTML = "";
+      }
+    }
     // Hovering / focusing a row highlights the figure regions (and back).
     if (list.querySelectorAll) {
       const detail = $("muscle-map-detail");
@@ -9394,6 +9545,10 @@
       ui0.order = order;
       list.querySelectorAll("li").forEach((node, i) => {
         node.setAttribute("tabindex", "0");
+        if (winRep.setsFor(order[i]) <= 0) {
+          if (node.classList) node.classList.add("muscle-row-zero");
+          node.hidden = !uiState.showZero;
+        }
         const show = () => {
           const id = order[i];
           const ui = paintMuscleBodyMap.ui || (paintMuscleBodyMap.ui = { active: null, filter: null });
@@ -9414,7 +9569,7 @@
       order.forEach((id) => {
         const state = muscleMapColor(mapById[id]).state;
         if (counts[state] != null) counts[state] += 1;
-        total += Number((muscles[id] || {}).proper_sets) || 0;
+        total += winRep.setsFor(id);
       });
       const totalLabel = String(Math.round(total * 100) / 100);
       summary.innerHTML =
@@ -9430,11 +9585,15 @@
       const end = win && win.end;
       const dates = start && end ? `${start}–${end} · ` : "";
       const week = report && report.week_window;
+      const weekDates = week && week.start && week.end ? `${week.start}–${week.end} · ` : "";
       const weekBit =
         week && week.start && week.end
           ? ` · This week (Mon–Sun) ${week.start}–${week.end}`
           : "";
-      sub.textContent = `Last 7 days · ${dates}${cap}${weekBit}`;
+      sub.textContent =
+        winRep.mode === "week"
+          ? `This week (Mon–Sun) · ${weekDates}${cap}`
+          : `Last 7 days · ${dates}${cap}${weekBit}`;
     }
     const lines = [];
     if (budget.warning) lines.push(budget.warning);
@@ -9664,7 +9823,70 @@
     return `<div class="guardrail-band" aria-hidden="true"><span class="guardrail-band-zone" style="left:${left.toFixed(1)}%;width:${width.toFixed(1)}%"></span><span class="guardrail-band-mark" style="left:${mark.toFixed(1)}%"></span></div>`;
   }
 
+  function formatShortMonthDay(iso) {
+    const s = String(iso || "").trim();
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s);
+    if (!m) return "";
+    return `${Number(m[2])}/${Number(m[3])}`;
+  }
+
+  function formatSignedDelta(delta, unit) {
+    const n = Math.round(Number(delta));
+    if (!isFinite(n) || n === 0) return "0" + (unit || "");
+    return `${n > 0 ? "+" : ""}${n.toLocaleString("en-US")}${unit || ""}`;
+  }
+
+  function renderTargetShiftBadge(data) {
+    const el = $("today-target-shift-badge");
+    if (!el) return;
+    const nutStore = (data && data.nutrition_store) || {};
+    const todayNut = (data && data.coach && data.coach.today && data.coach.today.nutrition) || {};
+    const targets = nutStore.targets || todayNut.targets || {};
+    const prior = targets && targets.prior_targets;
+    if (!prior || prior.calories == null || targets.calories == null) {
+      el.hidden = true;
+      el.innerHTML = "";
+      return;
+    }
+    const curCal = Math.round(Number(targets.calories));
+    const oldCal = Math.round(Number(prior.calories));
+    const calDelta = curCal - oldCal;
+    const md = formatShortMonthDay(prior.changed_at || targets.applied_at || targets.updated_at);
+    const dateBit = md ? ` ${md}` : "";
+    const deltaBit = calDelta !== 0 ? ` (${formatSignedDelta(calDelta)})` : " (updated)";
+    const summaryText = `Target updated${dateBit}: ${curCal.toLocaleString("en-US")} kcal${deltaBit}`;
+    const fmtMacroShift = (label, oldVal, newVal, unit) => {
+      if (oldVal == null || newVal == null) return "";
+      const o = Math.round(Number(oldVal));
+      const n = Math.round(Number(newVal));
+      const d = n - o;
+      return `<div class="target-shift-row"><span>${label}</span><span>${o.toLocaleString("en-US")}${unit} → <strong>${n.toLocaleString("en-US")}${unit}</strong> (${formatSignedDelta(d, unit)})</span></div>`;
+    };
+    const phaseRow =
+      prior.phase || targets.phase
+        ? `<div class="target-shift-row"><span>Phase</span><span>${escQuest(String(prior.phase || "—"))} → <strong>${escQuest(String(targets.phase || "—"))}</strong></span></div>`
+        : "";
+    const dateRow = (prior.changed_at || targets.applied_at || targets.updated_at)
+      ? `<div class="target-shift-row"><span>Updated</span><span>${escQuest(String(prior.changed_at || targets.applied_at || targets.updated_at).slice(0, 10))}</span></div>`
+      : "";
+    el.hidden = false;
+    el.innerHTML = `<button type="button" class="target-shift-pill" data-target-shift-toggle aria-expanded="false">
+      <span>${escQuest(summaryText)}</span>
+      <span aria-hidden="true">▾</span>
+    </button>
+    <div class="target-shift-detail" hidden>
+      ${fmtMacroShift("Calories", prior.calories, targets.calories, " kcal")}
+      ${fmtMacroShift("Protein", prior.protein_g, targets.protein_g, "g")}
+      ${fmtMacroShift("Carbs", prior.carbs_g, targets.carbs_g, "g")}
+      ${fmtMacroShift("Fat", prior.fat_g, targets.fat_g, "g")}
+      ${phaseRow}
+      ${dateRow}
+      <div class="target-shift-note">Targets governed by Nourish rules.</div>
+    </div>`;
+  }
+
   function renderTodayHub(data) {
+    renderTargetShiftBadge(data);
     const coach = data.coach || {};
     const today = coach.today || {};
     const adh = coach.adherence_7d || {};
@@ -11515,4 +11737,63 @@
   } else {
     init();
   }
+  document.addEventListener("click", async (ev) => {
+    const tBtn = ev.target && ev.target.closest ? ev.target.closest("[data-target-shift-toggle]") : null;
+    if (tBtn) {
+      const wrap = tBtn.closest(".target-shift-badge");
+      const detail = wrap && wrap.querySelector(".target-shift-detail");
+      if (detail) {
+        const open = detail.hidden;
+        detail.hidden = !open;
+        tBtn.setAttribute("aria-expanded", open ? "true" : "false");
+      }
+      return;
+    }
+    const swBtn = ev.target && ev.target.closest ? ev.target.closest("[data-inline-start-weight]") : null;
+    if (swBtn) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const wrap = swBtn.closest(".inline-start-weight");
+      if (!wrap || wrap.querySelector(".inline-start-form")) return;
+      const liftName = swBtn.getAttribute("data-lift-name") || "";
+      const liftReps = swBtn.getAttribute("data-lift-reps") || "8";
+      const liftSets = swBtn.getAttribute("data-lift-sets") || "3";
+      const unitHint = swBtn.getAttribute("data-unit-hint") || "lbs";
+      const form = document.createElement("form");
+      form.className = "inline-start-form";
+      form.innerHTML = `<input type="number" class="inline-start-input" min="0.5" step="0.5" inputmode="decimal" required placeholder="${escQuest(unitHint)}" aria-label="Starting weight for ${escQuest(liftName)} (${escQuest(unitHint)})" />
+        <button type="submit" class="primary">Save</button>
+        <button type="button" class="inline-start-cancel">Cancel</button>`;
+      form.querySelector(".inline-start-cancel").addEventListener("click", () => form.remove());
+      form.addEventListener("submit", async (subEv) => {
+        subEv.preventDefault();
+        const val = Number(form.querySelector(".inline-start-input").value);
+        if (!isFinite(val) || val <= 0) return;
+        try {
+          const day = (state && state.meta && state.meta.local_today) || "";
+          const res = await fetch("/api/workouts", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              date: day,
+              exercises: [{
+                name: liftName,
+                sets: [{ weight_lbs: val, reps: Number(liftReps) || 8, sets: Number(liftSets) || 3 }],
+              }],
+            }),
+          });
+          const out = await res.json().catch(() => ({}));
+          if (!res.ok || out.ok === false) throw new Error(out.error || `HTTP ${res.status}`);
+          showAlert(`Logged starting weight for ${liftName}: ${val} ${unitHint}`, "ok");
+          form.remove();
+          await loadDashboard();
+        } catch (err) {
+          showAlert(`Could not save starting weight: ${err.message}`, "err");
+        }
+      });
+      wrap.appendChild(form);
+      form.querySelector(".inline-start-input").focus();
+      return;
+    }
+  });
 })();
