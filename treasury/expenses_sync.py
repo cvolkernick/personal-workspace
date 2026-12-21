@@ -897,9 +897,18 @@ def sync_expenses(
         }
 
 
-def write_expenses_snapshot(data: Dict[str, Any], path: Optional[Path] = None) -> Path:
+def write_expenses_snapshot(
+    data: Dict[str, Any],
+    path: Optional[Path] = None,
+    *,
+    writer: str = "expenses_sync",
+) -> Path:
+    from treasury.fcc_guardrails import safe_write_snapshot
+
     out = path or (SNAPSHOTS_DIR / "expenses_latest.json")
-    save_json(out, data)
+    payload = dict(data)
+    payload.setdefault("refresh_mode", "api_only")
+    safe_write_snapshot(out, payload, writer=writer, source_key="expenses")
     return out
 
 
@@ -916,6 +925,12 @@ def fetch_expenses(*, prefer_live: bool = True) -> Dict[str, Any]:
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Sync Personal Expense Sheet for FCC")
     parser.add_argument("--offline", action="store_true")
+    parser.add_argument(
+        "--api-only",
+        action="store_true",
+        default=True,
+        help="Strict HTTP API-only export (default; never launches a browser or leaves Sheets tabs open)",
+    )
     parser.add_argument("--sheet-id", help="Override spreadsheet id")
     args = parser.parse_args(argv)
     data = sync_expenses(sheet_id=args.sheet_id, prefer_live=not args.offline)
@@ -970,3 +985,4 @@ def main(argv: Optional[List[str]] = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+

@@ -396,27 +396,81 @@ def assess_data_quality(
     if rh.get("live_error"):
         warnings.append(f"Robinhood note: {rh['live_error']}")
 
+    from treasury.fcc_guardrails import load_blocked_write_log
+
     now = datetime.now(timezone.utc)
     stale: List[str] = []
-    for label, src in (
-        ("coinbase", cb),
-        ("robinhood", rh),
-        ("one_card", oc),
-        ("rh_checking", rhc),
-        ("x_money", xm),
-        ("expenses", ex),
-    ):
+    stale_labels: set[str] = set()
+    feed_health: List[Dict[str, Any]] = []
+    _core_feeds = (
+        ("coinbase", "Coinbase", cb),
+        ("robinhood", "Robinhood", rh),
+        ("one_card", "One Card (YNAB)", oc),
+        ("rh_checking", "RH Checking (YNAB)", rhc),
+        ("x_money", "X Money", xm),
+        ("expenses", "Expense Sheet", ex),
+    )
+    for label, display_name, src in _core_feeds:
+        src_name = src.get("source")
+        present = src_name not in (None, "empty")
+        err = src.get("live_error")
         as_of = _parse_as_of(src.get("as_of"))
-        if as_of is None:
-            continue
-        if as_of.tzinfo is None:
-            as_of = as_of.replace(tzinfo=timezone.utc)
-        age_h = (now - as_of).total_seconds() / 3600.0
-        if age_h > stale_after_hours:
-            stale.append(f"{label} data {age_h:.1f}h old (>{stale_after_hours}h)")
+        age_h: Optional[float] = None
+        is_stale_feed = bool(src.get("stale") is True)
+        if as_of is not None:
+            if as_of.tzinfo is None:
+                as_of = as_of.replace(tzinfo=timezone.utc)
+            age_h = round((now - as_of).total_seconds() / 3600.0, 2)
+            if age_h > stale_after_hours:
+                is_stale_feed = True
+                stale.append(f"{label} data {age_h:.1f}h old (>{stale_after_hours}h)")
+                warnings.append(stale[-1])
+        elif is_stale_feed:
+            stale.append(f"{label} data marked stale")
             warnings.append(stale[-1])
+        if is_stale_feed:
+            stale_labels.add(label)
+        if not present:
+            f_status = "missing"
+        elif err:
+            f_status = "error"
+        elif is_stale_feed:
+            f_status = "stale"
+        else:
+            f_status = "fresh"
+        feed_health.append(
+            {
+                "id": label,
+                "label": display_name,
+                "source": src_name,
+                "as_of": src.get("as_of"),
+                "age_hours": age_h,
+                "stale": is_stale_feed,
+                "status": f_status,
+                "error": err,
+            }
+        )
 
-    # Completeness score: manual fields filled / total + live sources present
+    plaid_xm = snapshot.get("plaid_x_money") if isinstance(snapshot.get("plaid_x_money"), dict) else None
+    if plaid_xm is not None:
+        px_as_of = _parse_as_of(plaid_xm.get("as_of"))
+        px_age = round((now - px_as_of).total_seconds() / 3600.0, 2) if px_as_of else None
+        px_stale = bool(plaid_xm.get("stale") or plaid_xm.get("ok") is False or (px_age is not None and px_age > stale_after_hours))
+        feed_health.append(
+            {
+                "id": "plaid_x_money",
+                "label": "X Money (4 Plaid pockets)",
+                "source": plaid_xm.get("source"),
+                "as_of": plaid_xm.get("as_of"),
+                "age_hours": px_age,
+                "stale": px_stale,
+                "status": "stale" if px_stale else "fresh",
+                "error": plaid_xm.get("stale_reason") or None,
+            }
+        )
+
+    # Honest completeness score: manual fields filled / total + FRESH live sources / 6.
+    # Stale or errored feeds never inflate completeness_score toward 1.0.
     manual_total = len(MANUAL_FIELDS)
     still_missing = list(missing_manual)
     manual_filled = manual_total - len(still_missing)
@@ -425,29 +479,34 @@ def assess_data_quality(
     elif ltv is not None:
         manual_filled = min(manual_total, manual_filled + 1)
     sources_ok = 0
-    if cb.get("source") not in (None, "empty"):
-        sources_ok += 1
-    if rh.get("source") not in (None, "empty"):
-        sources_ok += 1
-    if oc.get("source") not in (None, "empty") and not oc.get("live_error"):
-        sources_ok += 1
-    if rhc.get("source") not in (None, "empty") and not rhc.get("live_error"):
-        sources_ok += 1
-    if xm.get("source") not in (None, "empty") and not xm.get("live_error"):
-        sources_ok += 1
-    if ex.get("source") not in (None, "empty") and not ex.get("live_error"):
+    for label, _display_name, src in _core_feeds:
+        present = src.get("source") not in (None, "empty")
+        if not present:
+            continue
+        if label not in ("coinbase", "robinhood") and src.get("live_error"):
+            continue
+        if label in stale_labels:
+            continue
         sources_ok += 1
     score = (manual_filled / manual_total) * 0.5 + (sources_ok / 6.0) * 0.5
 
     status = "green"
     if missing_manual or stale:
         status = "yellow"
-    if sources_ok == 0 or score < 0.35:
+    if sources_ok == 0 or score < 0.35 or len(stale_labels) >= 4:
         status = "red"
+
+    blocked_writes = load_blocked_write_log()[-20:]
 
     return {
         "status": status,
         "completeness_score": round(score, 3),
+        "fresh_sources_count": sources_ok,
+        "stale_sources_count": len(stale_labels),
+        "total_sources_count": 6,
+        "feed_health": feed_health,
+        "blocked_writes_count": len(blocked_writes),
+        "blocked_writes": blocked_writes,
         "missing_manual_fields": missing_manual,
         "manual_filled": manual_filled,
         "manual_total": manual_total,
@@ -972,6 +1031,11 @@ def cashflow_allocation_guidance(
             "note": discretionary.get("note"),
         },
     }
+
+
+def _ring_fenced_liquidity(snapshot: Dict[str, Any]) -> Dict[str, Any]:
+    from treasury.fcc_guardrails import compute_ring_fenced_liquidity
+    return compute_ring_fenced_liquidity(snapshot)
 
 
 def evaluate_treasury(
@@ -1821,6 +1885,7 @@ def evaluate_treasury(
         "stress": stress,
         "leverage_bands": leverage_bands,
         "data_quality": data_quality,
+        "ring_fenced_liquidity": _ring_fenced_liquidity(snapshot),
         "actions": actions,
         "next_steps": next_steps,
         "agent_brief": "\n".join(agent_brief_lines),
@@ -1926,3 +1991,4 @@ def evaluate_treasury(
             ],
         },
     }
+

@@ -103,12 +103,12 @@ def pins_from_config(config: Optional[Dict[str, Any]]) -> List[Dict[str, str]]:
     return pins
 
 
-def _current_dollars(account: Dict[str, Any]) -> Optional[float]:
+def _dollars_field(account: Dict[str, Any], field: str) -> Optional[float]:
     balances = account.get("balances")
-    if isinstance(balances, dict):
-        raw = balances.get("current")
+    if isinstance(balances, dict) and field in balances:
+        raw = balances.get(field)
     else:
-        raw = account.get("current") if "current" in account else None
+        raw = account.get(field) if field in account else None
     if raw is None or raw == "":
         return None
     try:
@@ -116,6 +116,21 @@ def _current_dollars(account: Dict[str, Any]) -> Optional[float]:
     except Exception:
         return None
     return float(cents / Decimal("100"))
+
+
+def _current_dollars(account: Dict[str, Any]) -> Optional[float]:
+    return _dollars_field(account, "current")
+
+
+def _available_dollars(account: Dict[str, Any]) -> Optional[float]:
+    return _dollars_field(account, "available")
+
+
+def _pending_debits(current: Optional[float], available: Optional[float]) -> Optional[float]:
+    if current is None or available is None:
+        return None
+    diff = round(current - available, 2)
+    return diff if diff > 0 else 0.0
 
 
 def _is_default_account(account: Dict[str, Any]) -> bool:
@@ -146,16 +161,38 @@ def _item_error_text(payload: Dict[str, Any]) -> str:
     return (text or "Plaid item error")[:180]
 
 
+from treasury.fcc_guardrails import POCKET_BY_SLOT
+
+
+def _slot_meta(slot: str, label: str) -> Dict[str, Any]:
+    spec = POCKET_BY_SLOT.get(str(slot or "").strip().lower()) or {}
+    return {
+        "canonical_slot": spec.get("canonical_slot", slot),
+        "display_label": spec.get("display_label", label),
+        "last4": spec.get("last4", ""),
+        "ring_fenced": bool(spec.get("ring_fenced", False)),
+    }
+
+
 def _blank_accounts(pins: List[Dict[str, str]]) -> List[Dict[str, Any]]:
-    return [
-        {
-            "slot": pin["slot"],
-            "label": pin["label"],
-            "account_id": pin["account_id"],
-            "current": None,
-        }
-        for pin in pins
-    ]
+    out: List[Dict[str, Any]] = []
+    for pin in pins:
+        meta = _slot_meta(pin["slot"], pin["label"])
+        out.append(
+            {
+                "slot": pin["slot"],
+                "canonical_slot": meta["canonical_slot"],
+                "label": pin["label"],
+                "display_label": meta["display_label"],
+                "last4": meta["last4"],
+                "ring_fenced": meta["ring_fenced"],
+                "account_id": pin["account_id"],
+                "current": None,
+                "available": None,
+                "pending_debits": None,
+            }
+        )
+    return out
 
 
 def _row(
@@ -265,12 +302,22 @@ def shape_plaid_x_money(
     shaped = []
     for pin in pins:
         account = by_id.get(pin["account_id"]) if pin.get("account_id") else None
+        meta = _slot_meta(pin["slot"], pin["label"])
+        cur = _current_dollars(account) if account else None
+        avail = _available_dollars(account) if account else None
+        pend = _pending_debits(cur, avail)
         shaped.append(
             {
                 "slot": pin["slot"],
+                "canonical_slot": meta["canonical_slot"],
                 "label": pin["label"],
+                "display_label": meta["display_label"],
+                "last4": meta["last4"],
+                "ring_fenced": meta["ring_fenced"],
                 "account_id": pin["account_id"],
-                "current": _current_dollars(account) if account else None,
+                "current": cur,
+                "available": avail,
+                "pending_debits": pend,
             }
         )
     return _row(
@@ -445,3 +492,4 @@ def read_prior_plaid_x_money(*paths: Path) -> Optional[Dict[str, Any]]:
         if isinstance(block, dict):
             return block
     return None
+

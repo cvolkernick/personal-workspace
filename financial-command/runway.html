@@ -168,6 +168,41 @@
         box-sizing: border-box;
       }
     }
+    .cockpit-grid {
+      display: grid; gap: 0.6rem;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      margin-top: 0.6rem;
+    }
+    .cockpit-acct {
+      background: #0f161e; border: 1px solid var(--border); border-radius: 10px;
+      padding: 0.65rem 0.75rem;
+    }
+    .cockpit-acct.ring-fenced { border-color: #4b3a66; background: #14121f; }
+    .cockpit-acct.red { border-color: #6b2b2b; }
+    .cockpit-acct.yellow { border-color: #6b5620; }
+    .cockpit-acct.green { border-color: #1f5438; }
+    .cockpit-acct .acct-name { font-weight: 650; font-size: 0.86rem; display: flex; justify-content: space-between; gap: 0.4rem; align-items: center; }
+    .cockpit-acct .acct-bal { font-size: 1.15rem; font-weight: 700; margin-top: 0.25rem; }
+    .cockpit-acct .acct-meta { font-size: 0.76rem; color: var(--muted); margin-top: 0.2rem; }
+    .cockpit-badge {
+      display: inline-block; font-size: 0.68rem; font-weight: 650;
+      padding: 0.12rem 0.42rem; border-radius: 999px; border: 1px solid var(--border);
+      background: #172330; color: var(--muted); text-transform: uppercase; letter-spacing: 0.03em;
+    }
+    .cockpit-badge.green { color: var(--green); border-color: #1f5438; }
+    .cockpit-badge.yellow { color: var(--yellow); border-color: #6b5620; }
+    .cockpit-badge.red { color: var(--red); border-color: #6b2b2b; }
+    .cockpit-badge.ring { color: var(--buffer); border-color: #4b3a66; }
+    .cockpit-table { width: 100%; border-collapse: collapse; margin-top: 0.5rem; font-size: 0.82rem; }
+    .cockpit-table th, .cockpit-table td {
+      text-align: left; padding: 0.35rem 0.45rem; border-bottom: 1px solid var(--border);
+    }
+    .cockpit-table th { color: var(--muted); font-weight: 600; font-size: 0.74rem; text-transform: uppercase; }
+    .cockpit-table tr.unsched td { background: rgba(245, 197, 66, 0.06); }
+    .cockpit-head { display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: space-between; align-items: center; }
+    details.cockpit-rules { margin-top: 0.65rem; font-size: 0.8rem; color: var(--muted); }
+    details.cockpit-rules summary { cursor: pointer; font-weight: 600; color: var(--text); }
+    details.cockpit-rules ul { margin: 0.4rem 0 0; padding-left: 1.15rem; }
   </style>
 </head>
 <body>
@@ -195,6 +230,38 @@
   <main>
     <div id="load-error" class="error hidden"></div>
     <div id="stale-banner" class="stale-banner hidden"></div>
+
+    <section class="card" id="runway-cockpit-card" aria-label="7 to 14 day cash runway and upcoming bills cockpit">
+      <div class="cockpit-head">
+        <div>
+          <h2 style="margin:0">7–14 Day Cash Runway &amp; Upcoming Bills Cockpit</h2>
+          <div class="sub" id="cockpit-meta">Per-account ring-fenced runway · prior-month recurring-bill cross-check</div>
+        </div>
+        <div class="controls" id="cockpit-window-toggle" role="group" aria-label="Cockpit window">
+          <button type="button" data-cwin="7">7d</button>
+          <button type="button" data-cwin="14" class="active">14d</button>
+        </div>
+      </div>
+      <div id="cockpit-completeness" class="hint" style="margin-top:0.45rem"></div>
+      <div class="cockpit-grid" id="cockpit-accounts"></div>
+      <div id="cockpit-extras" class="hint" style="margin-top:0.55rem"></div>
+      <div style="margin-top:0.75rem">
+        <strong style="font-size:0.86rem">Upcoming Bills &amp; Prior-Month Cross-Check</strong>
+        <div id="cockpit-cc-note" class="hint"></div>
+        <div style="overflow-x:auto">
+          <table class="cockpit-table" id="cockpit-bills-table">
+            <thead>
+              <tr><th>Date</th><th>Payee</th><th>Pocket</th><th>Amount</th><th>Source / Mode</th></tr>
+            </thead>
+            <tbody id="cockpit-bills-body"></tbody>
+          </table>
+        </div>
+      </div>
+      <details class="cockpit-rules" id="cockpit-exclusions">
+        <summary>Display &amp; exclusion rules (ring-fencing, loans, transfers)</summary>
+        <ul id="cockpit-rules-list"></ul>
+      </details>
+    </section>
 
     <section class="card">
       <h2>Horizon</h2>
@@ -517,8 +584,105 @@
         "<dt>Lookback</dt><dd>" + esc(a.lookback_start || "") + " → " + esc(a.lookback_end || "") + "</dd>";
     }
 
+    let cockpitWin = 14;
+
+    function fmtOptMoney(v) {
+      return v == null || Number.isNaN(Number(v)) ? "—" : money(Number(v));
+    }
+
+    function renderCockpit(data) {
+      const c = data && data.cockpit;
+      const acctEl = document.getElementById("cockpit-accounts");
+      const compEl = document.getElementById("cockpit-completeness");
+      const extraEl = document.getElementById("cockpit-extras");
+      const ccNoteEl = document.getElementById("cockpit-cc-note");
+      const tbody = document.getElementById("cockpit-bills-body");
+      const rulesEl = document.getElementById("cockpit-rules-list");
+      if (!c || !acctEl) return;
+
+      document.querySelectorAll("#cockpit-window-toggle button").forEach((b) => {
+        b.classList.toggle("active", Number(b.getAttribute("data-cwin")) === cockpitWin);
+      });
+
+      const pct = Math.round(Number(c.completeness_score || 0) * 100);
+      const staleList = Array.isArray(c.stale_sources) && c.stale_sources.length
+        ? " · stale: " + c.stale_sources.join(", ")
+        : " · all cockpit sources fresh";
+      const ynabZero = c.ynab_scheduled_zero ? " · YNAB scheduled: 0 (relying on prior-month cross-check)" : "";
+      const sheetWarn = c.expense_sheet_stale ? " · Expense Sheet stale" : "";
+      compEl.innerHTML =
+        '<span class="cockpit-badge ' + (pct >= 99 ? "green" : pct >= 50 ? "yellow" : "red") + '">' +
+        "Completeness " + pct + "%</span> " +
+        esc(staleList + ynabZero + sheetWarn);
+
+      const is7 = cockpitWin <= 7;
+      acctEl.innerHTML = (c.accounts || []).map((a) => {
+        const cls = a.ring_fenced ? "ring-fenced" : (a.status || "");
+        const badgeCls = a.ring_fenced ? "ring" : (a.status === "green" ? "green" : a.status === "red" ? "red" : "yellow");
+        const badgeTxt = a.ring_fenced ? "Ring-fenced" : (a.status || "stale");
+        const bills = is7 ? a.bills_7d : a.bills_14d;
+        const proj = is7 ? a.projected_7d : a.projected_14d;
+        const sf = is7 ? a.shortfall_7d : a.shortfall_14d;
+        const pendTxt = a.pending_debits != null ? fmtOptMoney(a.pending_debits) : "—";
+        return (
+          '<div class="cockpit-acct ' + esc(cls) + '">' +
+            '<div class="acct-name"><span>' + esc(a.display_label || a.slot) + '</span>' +
+            '<span class="cockpit-badge ' + badgeCls + '">' + esc(badgeTxt) + '</span></div>' +
+            '<div class="acct-bal">' + fmtOptMoney(a.effective_available) + ' <span style="font-size:0.72rem;font-weight:500;color:var(--muted)">avail</span></div>' +
+            '<div class="acct-meta">Pending debits: ' + pendTxt + ' · ' + cockpitWin + 'd bills: ' + fmtOptMoney(bills) + '</div>' +
+            '<div class="acct-meta">Projected ' + cockpitWin + 'd: <strong>' + fmtOptMoney(proj) + '</strong>' +
+            (sf && sf > 0 ? ' · <span style="color:var(--red)">Shortfall ' + fmtOptMoney(sf) + '</span>' : '') +
+            '</div>' +
+            '<div class="acct-meta">' + esc(a.note || "") + '</div>' +
+          '</div>'
+        );
+      }).join("");
+
+      const cb = c.coinbase_usdc || {};
+      const stopgap = c.assets_stopgap_cushion_for_main;
+      extraEl.innerHTML =
+        "<strong>Assets (3326) stopgap cushion for Main:</strong> " + fmtOptMoney(stopgap) +
+        " (after Mon $315 pulls + CoreX) · " +
+        "<strong>Coinbase Free USDC:</strong> " + fmtOptMoney(cb.liquid_usdc) +
+        " (" + esc(cb.earmark_note || "excludes locked collateral") + ") · " +
+        "<strong>Navy Federal (8680):</strong> excluded as funding source.";
+
+      const cc = c.prior_month_cross_check || {};
+      ccNoteEl.textContent =
+        "Prior-month window " + (cc.prior_window_start || "—") + " → " + (cc.prior_window_end || "—") +
+        " · " + (cc.total_prior_month_matched || 0) + " prior-month outflows checked" +
+        " · " + (cc.missing_from_schedule_count || 0) + " unscheduled recurring pulls surfaced" +
+        (cc.nicole_not_double_counted ? " · Nicole (" + cc.nicole_not_double_counted + ") not double-counted against Main" : "");
+
+      const bills = is7 ? (c.upcoming_bills_7d || []) : (c.upcoming_bills_14d || []);
+      if (!bills.length) {
+        tbody.innerHTML = '<tr><td colspan="5" style="color:var(--muted)">No upcoming bills detected in this ' + cockpitWin + 'd window.</td></tr>';
+      } else {
+        tbody.innerHTML = bills.map((b) => {
+          const unsched = b.source === "prior_month_tx";
+          const mode = b.payment_mode === "manual_weekly_monday"
+            ? "manual weekly (not auto-debit)"
+            : (unsched ? "prior-month cross-check (" + (b.prior_month_date || "") + ")" : "sheet/scheduled");
+          return (
+            '<tr class="' + (unsched ? "unsched" : "") + '">' +
+              "<td>" + esc(b.date) + "</td>" +
+              "<td>" + esc(b.payee) + (b.ring_fenced ? ' <span class="cockpit-badge ring">fleet</span>' : "") + "</td>" +
+              "<td>" + esc(b.pocket) + "</td>" +
+              "<td>" + money(b.amount) + "</td>" +
+              "<td>" + esc(mode) + "</td>" +
+            "</tr>"
+          );
+        }).join("");
+      }
+
+      if (rulesEl) {
+        rulesEl.innerHTML = (c.exclusion_rules || []).map((r) => "<li>" + esc(r.rule || "") + "</li>").join("");
+      }
+    }
+
     function applyPayload(data, threshold) {
       lastPayload = data;
+      renderCockpit(data);
       const daily = data.daily || [];
       const estimated = !!(data.ynab && (data.ynab.stale || data.ynab.soft_preserved));
       const marks = markers(daily, threshold);
@@ -592,6 +756,12 @@
       }
     }
 
+    document.getElementById("cockpit-window-toggle").addEventListener("click", (ev) => {
+      const btn = ev.target.closest("button[data-cwin]");
+      if (!btn) return;
+      cockpitWin = Number(btn.getAttribute("data-cwin")) <= 7 ? 7 : 14;
+      if (lastPayload && lastPayload.ok) renderCockpit(lastPayload);
+    });
     document.getElementById("period-toggle").addEventListener("click", (ev) => {
       const btn = ev.target.closest("button[data-days]");
       if (!btn) return;
@@ -608,3 +778,4 @@
   </script>
 </body>
 </html>
+
