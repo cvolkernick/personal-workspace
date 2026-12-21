@@ -162,6 +162,44 @@ def _ensure_targets_updated_by(conn) -> None:
         pass
 
 
+def _targets_core_signature(t: dict) -> tuple:
+    return (
+        round(float(t.get("calories") or 0), 2),
+        round(float(t.get("protein_g") or 0), 2),
+        round(float(t.get("carbs_g") or 0), 2),
+        round(float(t.get("fat_g") or 0), 2),
+        str(t.get("phase") or "").strip().lower(),
+    )
+
+
+def _with_prior_targets(
+    previous: Optional[dict], incoming: dict, now_iso: str
+) -> dict:
+    """Attach additive prior_targets snapshot whenever core target values shift (#1482)."""
+    stamped = dict(normalize_targets(incoming))
+    if isinstance(previous, dict) and not _turso_row_empty(previous):
+        prev_norm = normalize_targets(previous)
+        if _targets_core_signature(prev_norm) != _targets_core_signature(stamped):
+            prior: Dict[str, Any] = {
+                "calories": prev_norm["calories"],
+                "protein_g": prev_norm["protein_g"],
+                "carbs_g": prev_norm["carbs_g"],
+                "fat_g": prev_norm["fat_g"],
+                "changed_at": now_iso,
+            }
+            if prev_norm.get("phase"):
+                prior["phase"] = prev_norm["phase"]
+            prev_ts = previous.get("applied_at") or prev_norm.get("updated_at")
+            if prev_ts:
+                prior["updated_at"] = str(prev_ts)
+            stamped["prior_targets"] = prior
+        elif "prior_targets" not in stamped and isinstance(
+            previous.get("prior_targets"), dict
+        ):
+            stamped["prior_targets"] = dict(previous["prior_targets"])
+    return stamped
+
+
 def _turso_put_targets(
     user_id: str, targets: dict, updated_by: Optional[str] = None
 ) -> None:
@@ -171,12 +209,26 @@ def _turso_put_targets(
         raise RuntimeError("turso env missing")
     uid = _targets_uid(user_id)
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    stamped = dict(normalize_targets(targets))
-    stamped["applied_at"] = now  # real apply time for agent reads
-    blob = json.dumps(stamped, separators=(",", ":"))
     with connect() as conn:
         conn.execute(ENSURE_TARGETS_SQL)
         _ensure_targets_updated_by(conn)
+        prev_data: Optional[dict] = None
+        try:
+            row = conn.execute(
+                "SELECT payload FROM nutrition_targets WHERE user_id = ?",
+                (uid,),
+            ).fetchone()
+            if row:
+                raw_payload = row["payload"] if isinstance(row, dict) else row[0]
+                if raw_payload:
+                    parsed = json.loads(raw_payload)
+                    if isinstance(parsed, dict):
+                        prev_data = parsed
+        except Exception:  # noqa: BLE001 - best-effort prior snapshot
+            prev_data = None
+        stamped = _with_prior_targets(prev_data, targets, now)
+        stamped["applied_at"] = now  # real apply time for agent reads
+        blob = json.dumps(stamped, separators=(",", ":"))
         conn.execute(
             """
             INSERT INTO nutrition_targets(user_id, payload, updated_at, updated_by)
@@ -203,7 +255,10 @@ def save_preview_targets(
     existing = _turso_get_targets(user_id)
     if _turso_row_empty(existing):
         raise RuntimeError("turso write not visible on readback")
-    return normalize_targets(existing)
+    out = normalize_targets(existing)
+    if existing.get("applied_at"):
+        out["applied_at"] = existing["applied_at"]
+    return out
 
 
 def load_preview_targets(user_id: str = "") -> Tuple[dict, str]:
@@ -276,6 +331,17 @@ def persist_targets(
     path = _targets_local_write_path(file_client)
     if path is None:
         raise RuntimeError("turso env missing")
+    prev_local: Optional[dict] = None
+    if path.is_file():
+        try:
+            raw_local = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(raw_local, dict):
+                prev_local = raw_local
+        except (OSError, json.JSONDecodeError):
+            prev_local = None
+    now_local = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    t = _with_prior_targets(prev_local, t, now_local)
+    t["applied_at"] = now_local
     save_json_file(path, t)
     return {
         "ok": True,

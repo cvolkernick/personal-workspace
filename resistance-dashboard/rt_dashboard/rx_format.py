@@ -89,3 +89,34 @@ def split_lift_title(title: str) -> Tuple[str, str]:
     if m:
         return m.group("name").strip(), m.group("detail").strip()
     return t, ""
+
+
+def catalog_unit_hint(cat_ex: Optional[dict]) -> str:
+    """Human-readable load unit hint derived from catalog metadata (#1482)."""
+    if not isinstance(cat_ex, dict):
+        return "lbs"
+    explicit = str(
+        cat_ex.get("weight_unit_hint") or cat_ex.get("unit_hint") or ""
+    ).strip()
+    if explicit:
+        return explicit
+    name = str(cat_ex.get("name") or "").lower()
+    equip = [str(e or "").lower() for e in (cat_ex.get("equipment") or [])]
+    eq_set = set(equip)
+    if "assisted" in name or "assisted_bodyweight" in eq_set:
+        return "lbs counterbalance"
+    if any("dumbbell" in e for e in equip) or name.startswith("db ") or "dumbbell" in name:
+        return "lbs per dumbbell"
+    if any("kettlebell" in e for e in equip) or name.startswith("kb ") or "kettlebell" in name:
+        return "lbs per kettlebell"
+    if any("smith" in e for e in equip) or "smith" in name:
+        return "lbs (plates + bar)"
+    if any(k in e for e in equip for k in ("barbell", "ez_bar", "ez bar", "trap_bar")):
+        return "lbs total (bar + plates)"
+    if any(k in e for e in equip for k in ("plate_loaded", "sled")) or "leg press" in name:
+        return "lbs (plates loaded)"
+    if any(k in e for e in equip for k in ("cable", "machine", "pulley", "stack", "pec_deck")):
+        return "lbs (pin stack)"
+    if eq_set and eq_set.issubset({"bodyweight", "pullup_bar", "dip_bars", "bench", "mat"}):
+        return "lbs added (or BW)"
+    return "lbs"
