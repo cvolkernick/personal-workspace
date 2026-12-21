@@ -78,6 +78,14 @@ commit) removes the feature.
 * Strips any client `Authorization`, injects
   `Authorization: Bearer <bearer>` (re-read when the file changes), and drops
   any upstream response header that echoes the token.
+* Installable PWA: the proxy serves `/mail/manifest.webmanifest`, `/mail/sw.js`
+  (network-only service worker, `Service-Worker-Allowed: /mail`) and
+  `/mail/icons/{icon-192,icon-512,apple-touch-icon}.png` directly (stdlib-generated
+  PNGs, see `agent_mail_pwa.py`), and injects the manifest link, Apple/mobile
+  web-app meta tags and the SW registration into `text/html` responses for
+  `/mail` and `/mail/...` (idempotent; gzip upstream HTML is decoded and
+  returned with an accurate `Content-Length`). Other responses pass through
+  unchanged.
 * `/mcp`, `/mcp/`, `/mcp/...`, any case, percent-encoded or with dot segments
   (`/mail/../mcp`, `/mail/%2e%2e/mcp`, `/%6dcp`) → `404`, upstream never
   contacted. Paths outside the allowlist → `404`.

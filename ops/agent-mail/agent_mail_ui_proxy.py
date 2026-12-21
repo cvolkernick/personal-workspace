@@ -15,6 +15,12 @@ bookmark, or browser.
   decoding and dot-segment normalization, including ``/mail/../mcp``) with 404,
   never contacting upstream. Anything not on the allowlist is also 404.
 * The token is never written to responses, URLs, or logs.
+* Installable PWA: serves ``/mail/manifest.webmanifest``, ``/mail/sw.js`` and
+  ``/mail/icons/*.png`` directly (see ``agent_mail_pwa.py``), and injects the
+  manifest/meta tags + service-worker registration into ``text/html``
+  responses for ``/mail`` and ``/mail/...`` (gzip upstream HTML is decoded,
+  injected, and returned with an accurate ``Content-Length``). Every other
+  response is streamed through byte-for-byte unchanged.
 
 Stdlib only. Python 3.9+.
 """
@@ -29,6 +35,7 @@ import posixpath
 import signal
 import sys
 import threading
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Optional
 from urllib.parse import unquote, urlsplit
@@ -36,6 +43,7 @@ from urllib.parse import unquote, urlsplit
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from agent_mail_common import BearerSource, agent_mail_home, setup_logging  # noqa: E402
+import agent_mail_pwa as pwa  # noqa: E402
 
 DEFAULT_LISTEN_HOST = "127.0.0.1"
 DEFAULT_LISTEN_PORT = 8766
@@ -46,6 +54,17 @@ ALLOWED_PREFIXES = ("/mail", "/web-dashboard", "/static", "/assets", "/api")
 ALLOWED_EXACT = ("/favicon.ico",)
 ALLOWED_METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
 MAX_BODY = 32 * 1024 * 1024
+MAX_HTML_INJECT = 16 * 1024 * 1024
+# Headers dropped from an HTML response whose body was modified by injection.
+INJECT_STRIP_RESPONSE = {
+    "content-encoding",
+    "etag",
+    "content-md5",
+    "digest",
+    "content-digest",
+    "repr-digest",
+    "accept-ranges",
+}
 
 HOP_BY_HOP = {
     "connection",
@@ -188,7 +207,44 @@ class ProxyHandler(BaseHTTPRequestHandler):
         if kind == "root":
             self._send_simple(302, b"", {"Location": "/mail"})
             return
+        if self._serve_pwa_asset():
+            return
         self._proxy(body)
+
+    def _serve_pwa_asset(self) -> bool:
+        """Serve PWA manifest/SW/icons directly. Returns True if handled."""
+        raw = self.path
+        path = urlsplit(raw).path if "://" in raw else raw.split("?", 1)[0]
+        norm = normalize_path(path)
+        asset = pwa.pwa_response(norm)
+        if asset is None:
+            return False
+        if self.command not in ("GET", "HEAD"):
+            self._send_simple(405, b"method not allowed\n", {"Allow": "GET, HEAD"})
+            return True
+        status, ctype, data, extra = asset
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        for k, v in extra.items():
+            self.send_header(k, v)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(data)
+        return True
+
+    def _inject_candidate(self, resp) -> bool:
+        if self.command != "GET" or resp.status != 200:
+            return False
+        raw = self.path
+        path = urlsplit(raw).path if "://" in raw else raw.split("?", 1)[0]
+        if not pwa.is_mail_page_path(normalize_path(path)):
+            return False
+        if not pwa.is_html_content_type(resp.getheader("Content-Type")):
+            return False
+        enc = (resp.getheader("Content-Encoding") or "").strip().lower()
+        return enc in ("", "identity", "gzip", "x-gzip")
 
     def _proxy(self, body: Optional[bytes]) -> None:
         token = self.server.bearer.get()
@@ -225,6 +281,9 @@ class ProxyHandler(BaseHTTPRequestHandler):
             self._send_simple(502, b"upstream unavailable\n", {"Content-Type": "text/plain; charset=utf-8"})
             return
         try:
+            if self._inject_candidate(resp):
+                self._send_injected_html(resp, token)
+                return
             self.send_response(resp.status, resp.reason)
             resp_conn_tokens = {
                 t.strip().lower() for t in (resp.getheader("Connection") or "").split(",") if t.strip()
@@ -261,6 +320,71 @@ class ProxyHandler(BaseHTTPRequestHandler):
             self.close_connection = True
         finally:
             conn.close()
+
+    def _passthrough(self, resp, token: str, payload: bytes, has_length: bool, chunked: bool) -> None:
+        """Send an unmodified upstream response body (used when injection is skipped)."""
+        self.send_response(resp.status, resp.reason)
+        resp_conn_tokens = {
+            t.strip().lower() for t in (resp.getheader("Connection") or "").split(",") if t.strip()
+        }
+        for key, value in resp.getheaders():
+            lk = key.lower()
+            if lk in STRIP_RESPONSE or lk in resp_conn_tokens:
+                continue
+            if token and token in value:
+                continue
+            self.send_header(key, value)
+        if has_length:
+            self.send_header("Content-Length", resp.getheader("Content-Length"))
+        else:
+            self.send_header("Connection", "close")
+            self.close_connection = True
+        self.end_headers()
+        self.wfile.write(payload)
+        if chunked:
+            while True:
+                chunk = resp.read(65536)
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+        self.wfile.flush()
+
+    def _send_injected_html(self, resp, token: str) -> None:
+        has_length = resp.getheader("Content-Length") is not None
+        raw = resp.read(MAX_HTML_INJECT + 1)
+        if len(raw) > MAX_HTML_INJECT:
+            # Too large to buffer safely: stream the original bytes unchanged.
+            self._passthrough(resp, token, raw, has_length, chunked=True)
+            return
+        enc = (resp.getheader("Content-Encoding") or "").strip().lower()
+        html = raw
+        if enc in ("gzip", "x-gzip"):
+            try:
+                html = pwa.gunzip_limited(raw, MAX_HTML_INJECT)
+            except (OSError, EOFError, zlib.error, ValueError):
+                self._passthrough(resp, token, raw, has_length, chunked=False)
+                return
+        out = pwa.inject_pwa_html(html)
+        modified = out is not html and out != html
+
+        self.send_response(resp.status, resp.reason)
+        resp_conn_tokens = {
+            t.strip().lower() for t in (resp.getheader("Connection") or "").split(",") if t.strip()
+        }
+        for key, value in resp.getheaders():
+            lk = key.lower()
+            if lk in STRIP_RESPONSE or lk in resp_conn_tokens:
+                continue
+            if modified and lk in INJECT_STRIP_RESPONSE:
+                continue
+            if token and token in value:
+                continue
+            self.send_header(key, value)
+        body = out if modified else raw
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+        self.wfile.flush()
 
     def __getattr__(self, name: str):
         if name.startswith("do_") and name[3:] in ALLOWED_METHODS:
