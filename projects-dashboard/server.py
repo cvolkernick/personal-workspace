@@ -13,6 +13,9 @@
   POST /api/start-work     — body {"area":"treasury"} → work/treasury
   GET  /api/health
   GET  /api/kanban         — eng backlog columns over GitHub issues
+  GET  /api/scrumban       — 2D Scrumban board across configured GitHub repos
+  POST /api/scrumban/refresh — force conditional ETag refresh of 2D Scrumban
+  GET  /scrumban/          — standalone 2D Scrumban board UI
   POST /api/kanban/move    — status-label move when KANBAN_WRITE=1
   GET  /kanban/            — eng board UI
   GET  /api/sprint         — ceremony state + optional Buzz Board columns
@@ -91,6 +94,11 @@ from kanban_board import (  # noqa: E402
     write_enabled as kanban_write_enabled,
 )
 from process_schedule import process_payload  # noqa: E402
+from scrumban_board import (  # noqa: E402
+    ScrumbanAuthError,
+    ScrumbanGitHubError,
+    get_scrumban_board,
+)
 from sprint import sprint_payload  # noqa: E402
 from workspace import WORKSPACE_ROOT, collect_workspace_dashboard  # noqa: E402
 
@@ -188,6 +196,22 @@ class ProjectsHandler(SimpleHTTPRequestHandler):
         if parsed_early.path == "/kanban" or parsed_early.path.startswith("/kanban/"):
             self._serve_kanban(parsed_early.path)
             return
+        if parsed_early.path == "/api/scrumban":
+            qs = parse_qs(parsed_early.query)
+            refresh = (qs.get("refresh") or ["0"])[0].lower() in ("1", "true", "yes")
+            fixture = (qs.get("fixture") or ["0"])[0].lower() in ("1", "true", "yes")
+            try:
+                self._json(200, get_scrumban_board(refresh=refresh, fixture=fixture))
+            except ScrumbanAuthError:
+                self._json(503, {"ok": False, "error": "GitHub token is not configured"})
+            except ScrumbanGitHubError as exc:
+                self._json(502, {"ok": False, "error": str(exc)})
+            except Exception as exc:
+                self._json(500, {"ok": False, "error": str(exc)})
+            return
+        if parsed_early.path in ("/scrumban", "/scrumban/"):
+            self.path = "/scrumban.html"
+            return super().do_GET()
         if try_proxy_api(
             self,
             _BACKEND_URL,
@@ -404,6 +428,18 @@ class ProjectsHandler(SimpleHTTPRequestHandler):
                 return
             code = 200 if result.get("ok") else 409
             self._json(code, result)
+            return
+        if path == "/api/scrumban/refresh":
+            qs = parse_qs(urlparse(self.path).query)
+            fixture = (qs.get("fixture") or ["0"])[0].lower() in ("1", "true", "yes")
+            try:
+                self._json(200, get_scrumban_board(refresh=True, fixture=fixture))
+            except ScrumbanAuthError:
+                self._json(503, {"ok": False, "error": "GitHub token is not configured"})
+            except ScrumbanGitHubError as exc:
+                self._json(502, {"ok": False, "error": str(exc)})
+            except Exception as exc:
+                self._json(500, {"ok": False, "error": str(exc)})
             return
         if try_proxy_api(
             self,

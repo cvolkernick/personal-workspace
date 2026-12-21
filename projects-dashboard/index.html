@@ -6,6 +6,7 @@
   <title>🔁 Workflow Management — personal-workspace</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/favicon.svg" />
+  <link rel="stylesheet" href="/scrumban.css" />
   <style>
     :root {
       --bg: #0b0f14;
@@ -406,6 +407,7 @@
     .mobile-tabbar .tab-btn .tab-ico { font-size: 1.15rem; line-height: 1; }
     .mobile-tabbar .tab-btn.active { color: var(--accent); background: rgba(91,159,212,0.12); }
     body.m-shell [data-m-panel] { display: none !important; }
+    body.m-shell[data-m-active="board"] [data-m-panel="board"],
     body.m-shell[data-m-active="status"] [data-m-panel="status"],
     body.m-shell[data-m-active="sprint"] [data-m-panel="sprint"],
     body.m-shell[data-m-active="schedule"] [data-m-panel="schedule"],
@@ -801,6 +803,7 @@
       <div class="header-meta" id="header-meta"></div>
     </div>
     <div class="actions">
+      <a class="nav-board" href="/scrumban/">2D Scrumban</a>
       <a class="nav-board" href="/kanban/">Eng board</a>
       <label class="toggle"><input type="checkbox" id="only-touched" checked /> Touched only</label>
       <span id="updated" class="sub"></span>
@@ -810,6 +813,10 @@
     </div>
   </header>
   <nav class="top-tabs" id="top-tabs" aria-label="Main sections">
+    <button type="button" class="tab-btn" data-m-tab="board">
+      <span class="tab-ico" aria-hidden="true">▦</span><span class="tab-lbl">Board</span>
+      <span class="tab-count" id="board-tab-count" hidden>0</span>
+    </button>
     <button type="button" class="tab-btn active" data-m-tab="status" aria-current="page">
       <span class="tab-ico" aria-hidden="true">◎</span><span class="tab-lbl">Status</span>
     </button>
@@ -835,6 +842,10 @@
   <main>
     <div id="err" class="error-banner" role="alert"></div>
     <div id="action-msg" class="error-banner" style="background:#0f2419;border-color:#245c42;color:var(--green)"></div>
+
+    <section data-m-panel="board">
+      <div id="scrumban-root"><div class="empty">Loading 2D Scrumban board…</div></div>
+    </section>
 
     <section data-m-panel="status">
       <div class="section-title compact">Pre-reset status <span class="sub" style="text-transform:none;letter-spacing:0;font-weight:500">· click a box to expand</span></div>
@@ -871,6 +882,9 @@
     </section>
   </main>
   <nav class="mobile-tabbar" id="mobile-tabbar" aria-label="Main sections">
+    <button type="button" class="tab-btn" data-m-tab="board">
+      <span class="tab-ico" aria-hidden="true">▦</span><span class="tab-lbl">Board</span>
+    </button>
     <button type="button" class="tab-btn active" data-m-tab="status" aria-current="page">
       <span class="tab-ico" aria-hidden="true">◎</span><span class="tab-lbl">Status</span>
     </button>
@@ -890,6 +904,7 @@
       <span class="tab-ico" aria-hidden="true">⎇</span><span class="tab-lbl">Repo</span>
     </button>
   </nav>
+  <script src="/scrumban.js"></script>
   <script>
     const $ = (id) => document.getElementById(id);
     function esc(s) {
@@ -1859,7 +1874,7 @@
 
     // ── Tab shell (FitDash/FCC-style) ───────────────────────────────────
     window.__activeTab = window.__activeTab || "status";
-    const MAIN_TABS = ["status", "sprint", "schedule", "plan", "tasks", "repo"];
+    const MAIN_TABS = ["board", "status", "sprint", "schedule", "plan", "tasks", "repo"];
     function goTab(tab) {
       const t = tab || "status";
       window.__activeTab = t;
@@ -1876,6 +1891,7 @@
         u.searchParams.set("tab", t);
         history.replaceState(null, "", u.toString());
       } catch (_) {}
+      if (t === "board" && window.loadScrumbanBoard) window.loadScrumbanBoard(false);
       if (t === "tasks") loadTasks();
       if (t === "sprint") loadSprint();
       if (t === "schedule") loadSchedule();
