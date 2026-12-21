@@ -15,6 +15,8 @@
   GET  /api/kanban         — eng backlog columns over GitHub issues
   GET  /api/scrumban       — 2D Scrumban board across configured GitHub repos
   POST /api/scrumban/refresh — force conditional ETag refresh of 2D Scrumban
+  GET  /api/scrumban/swarm   — autonomous Swarm pull-loop status & WIP caps
+  POST /api/scrumban/swarm/toggle — pause or resume the Swarm pull-loop
   GET  /scrumban/          — standalone 2D Scrumban board UI
   GET  /scrumban/manifest.webmanifest, /scrumban/sw.js, /scrumban/icon-*.png — PWA assets
   POST /api/kanban/move    — status-label move when KANBAN_WRITE=1
@@ -101,6 +103,7 @@ from scrumban_board import (  # noqa: E402
     ScrumbanGitHubError,
     get_scrumban_board,
 )
+from scrumban_swarm import get_swarm_controller  # noqa: E402
 from sprint import sprint_payload  # noqa: E402
 from workspace import WORKSPACE_ROOT, collect_workspace_dashboard  # noqa: E402
 
@@ -203,11 +206,22 @@ class ProjectsHandler(SimpleHTTPRequestHandler):
             refresh = (qs.get("refresh") or ["0"])[0].lower() in ("1", "true", "yes")
             fixture = (qs.get("fixture") or ["0"])[0].lower() in ("1", "true", "yes")
             try:
-                self._json(200, get_scrumban_board(refresh=refresh, fixture=fixture))
+                payload = get_scrumban_board(refresh=refresh, fixture=fixture)
+                try:
+                    payload["swarm"] = get_swarm_controller().status(board=payload)
+                except Exception:
+                    pass
+                self._json(200, payload)
             except ScrumbanAuthError:
                 self._json(503, {"ok": False, "error": "GitHub token is not configured"})
             except ScrumbanGitHubError as exc:
                 self._json(502, {"ok": False, "error": str(exc)})
+            except Exception as exc:
+                self._json(500, {"ok": False, "error": str(exc)})
+            return
+        if parsed_early.path == "/api/scrumban/swarm":
+            try:
+                self._json(200, get_swarm_controller().status())
             except Exception as exc:
                 self._json(500, {"ok": False, "error": str(exc)})
             return
@@ -446,11 +460,27 @@ class ProjectsHandler(SimpleHTTPRequestHandler):
             qs = parse_qs(urlparse(self.path).query)
             fixture = (qs.get("fixture") or ["0"])[0].lower() in ("1", "true", "yes")
             try:
-                self._json(200, get_scrumban_board(refresh=True, fixture=fixture))
+                payload = get_scrumban_board(refresh=True, fixture=fixture)
+                try:
+                    payload["swarm"] = get_swarm_controller().status(board=payload)
+                except Exception:
+                    pass
+                self._json(200, payload)
             except ScrumbanAuthError:
                 self._json(503, {"ok": False, "error": "GitHub token is not configured"})
             except ScrumbanGitHubError as exc:
                 self._json(502, {"ok": False, "error": str(exc)})
+            except Exception as exc:
+                self._json(500, {"ok": False, "error": str(exc)})
+            return
+        if path == "/api/scrumban/swarm/toggle":
+            body = self._read_json()
+            paused_arg = body.get("paused") if isinstance(body, dict) and "paused" in body else None
+            if paused_arg is not None and not isinstance(paused_arg, bool):
+                self._json(400, {"ok": False, "error": "paused must be a boolean"})
+                return
+            try:
+                self._json(200, get_swarm_controller().toggle(paused=paused_arg))
             except Exception as exc:
                 self._json(500, {"ok": False, "error": str(exc)})
             return
@@ -768,6 +798,10 @@ def main(argv: list[str] | None = None) -> int:
         "API: GET /api/projects /api/branch-graph /api/tasks /api/sprint /api/process | "
         "POST /api/sync /api/protect /api/start-work /api/tasks/*"
     )
+    swarm_ctrl = None
+    if not _BACKEND_URL:
+        swarm_ctrl = get_swarm_controller()
+        swarm_ctrl.start()
     httpd = ThreadingHTTPServer((bind, args.port), ProjectsHandler)
     if not args.no_browser:
         try:
@@ -779,6 +813,8 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         print("\nstopped")
     finally:
+        if swarm_ctrl is not None:
+            swarm_ctrl.stop()
         httpd.server_close()
     return 0
 

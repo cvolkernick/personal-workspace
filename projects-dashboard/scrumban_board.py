@@ -35,7 +35,7 @@ DEFAULT_CONFIG_PATH = ROOT / "scrumban_repos.json"
 DEFAULT_TTL_SECONDS = 60.0
 DONE_WINDOW_DAYS = 7
 MAX_PAGES = 10
-TOKEN_ENV_KEYS = ("GITHUB_TOKEN", "GH_TOKEN", "BUZZ_BOARD_GITHUB_TOKEN")
+TOKEN_ENV_KEYS = ("PI_SCRUMBAN_GITHUB_TOKEN", "GITHUB_TOKEN", "GH_TOKEN", "BUZZ_BOARD_GITHUB_TOKEN")
 
 DEFAULT_REPOS: tuple[dict[str, str], ...] = (
     {"repo": "cvolkernick/personal-workspace", "short": "pw", "default_lane": "unassigned"},

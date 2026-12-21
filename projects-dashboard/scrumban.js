@@ -4,6 +4,7 @@
   const state = {
     data: null,
     loading: false,
+    swarmToggling: false,
     error: "",
     filters: {
       repo: "",
@@ -306,6 +307,86 @@
     );
   }
 
+  async function toggleSwarm() {
+    if (state.swarmToggling || isFixtureMode()) return;
+    const current = (state.data && state.data.swarm) || {};
+    const targetPaused = !Boolean(current.paused);
+    state.swarmToggling = true;
+    renderScrumban();
+    try {
+      const res = await fetch("/api/scrumban/swarm/toggle", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ paused: targetPaused }),
+      });
+      const json = await res.json();
+      if (res.ok && json && json.ok && state.data) {
+        state.data.swarm = json;
+      }
+    } catch (_) {
+      // keep existing UI state on transient toggle error
+    } finally {
+      state.swarmToggling = false;
+      renderScrumban();
+    }
+  }
+
+  function renderSwarmStrip(data) {
+    const sw = data.swarm;
+    if (!sw) return "";
+    const active = Boolean(sw.active);
+    const reason = sw.pause_reason || "";
+    const missingToken = reason === "missing_agent_mail_token";
+    const badgeCls = active ? "sb-swarm-badge sb-swarm-active" : "sb-swarm-badge sb-swarm-paused";
+    const badgeTxt = active ? "● Swarm: Active" : "❚❚ Swarm: Paused";
+    const badgeTitle = missingToken
+      ? "Paused fail-closed: Agent Mail bearer token not configured on server"
+      : active
+      ? "Autonomous pull-loop active (polling every " + (sw.interval_sec || 120) + "s)"
+      : "Swarm paused by operator";
+
+    const wip = sw.wip || {};
+    const pools = ["x-ultra", "muse", "antigravity"];
+    const poolPills = pools
+      .map((p) => {
+        const info = wip[p] || { current: 0, cap: 2, claims: 0 };
+        const over = info.current > info.cap;
+        const claims = Number(info.claims || 0);
+        return (
+          '<span class="sb-kpi-pill sb-pool-' + esc(p) + (over ? " over" : "") + '" data-swarm-pool="' + esc(p) + '">' +
+          esc(p) +
+          ' <span class="sb-num">' + info.current + "/" + info.cap + "</span>" +
+          ' <span class="sb-claim-count">· ' + claims + (claims === 1 ? " claim" : " claims") + "</span>" +
+          "</span>"
+        );
+      })
+      .join("");
+
+    const hintHtml = missingToken
+      ? '<span class="sb-swarm-hint" title="' + esc(sw.agent_mail_token_source || "") + '">Agent Mail token missing</span>'
+      : "";
+    const btnLabel = state.swarmToggling
+      ? "Updating…"
+      : sw.paused
+      ? "▶ Resume Swarm"
+      : "❚❚ Pause Swarm";
+
+    return (
+      '<section class="sb-swarm-strip" id="sb-swarm-strip" aria-label="Autonomous Swarm Controls">' +
+      '<div class="sb-swarm-left">' +
+      '<span class="' + badgeCls + '" id="sb-swarm-badge" title="' + esc(badgeTitle) + '">' + badgeTxt + "</span>" +
+      hintHtml +
+      '<div class="sb-kpi-group">' + poolPills + "</div>" +
+      "</div>" +
+      '<div class="sb-swarm-right">' +
+      '<button type="button" class="sb-btn-swarm" id="sb-btn-swarm-toggle"' +
+      (state.swarmToggling || isFixtureMode() ? " disabled" : "") +
+      ">" + btnLabel + "</button>" +
+      "</div>" +
+      "</section>"
+    );
+  }
+
   function renderKpiStrip(data) {
     const kpi = data.kpi || {};
     const cols = kpi.columns || {};
@@ -556,6 +637,7 @@
     const doneChk = root.querySelector("#sb-toggle-done");
     const parkedChk = root.querySelector("#sb-toggle-parked");
     const refreshBtn = root.querySelector("#sb-btn-refresh");
+    const swarmBtn = root.querySelector("#sb-btn-swarm-toggle");
 
     if (repoSel) repoSel.onchange = (e) => { state.filters.repo = e.target.value; renderScrumban(); };
     if (budgetSel) budgetSel.onchange = (e) => { state.filters.budget = e.target.value; renderScrumban(); };
@@ -575,6 +657,7 @@
     if (doneChk) doneChk.onchange = (e) => { state.filters.showDone = e.target.checked; renderScrumban(); };
     if (parkedChk) parkedChk.onchange = (e) => { state.filters.showParked = e.target.checked; renderScrumban(); };
     if (refreshBtn) refreshBtn.onclick = () => fetchScrumban(true); // manual force-refresh: POST /api/scrumban/refresh
+    if (swarmBtn) swarmBtn.onclick = () => toggleSwarm();
   }
 
   function renderScrumban() {
@@ -614,6 +697,7 @@
     root.innerHTML =
       '<div class="sb-wrap">' +
       renderNeedsChris(data.needs_chris) +
+      renderSwarmStrip(data) +
       renderKpiStrip(data) +
       renderFilters(data) +
       errHtml +
