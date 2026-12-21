@@ -33,12 +33,12 @@ class WeeklyReviewCardRemoved(unittest.TestCase):
         vol = HTML.find('id="charts-volume-strength"')
         azm = HTML.find('id="azm-trend-card"')
         self.assertGreater(guard, -1)
-        self.assertLess(guard, sleep, "Sleep follows Guardrails directly")
-        between = HTML[HTML.find("</section>", guard) : HTML.rfind("<section", 0, sleep)]
+        self.assertLess(guard, vol, "Daily Tonnage/Main lifts follows Guardrails in Training group (#1482)")
+        between = HTML[HTML.find("</section>", guard) : HTML.rfind("<section", 0, vol)]
         self.assertNotIn("<section", between)
-        self.assertLess(sleep, cals)
-        self.assertLess(cals, vol)
-        self.assertLess(vol, azm)
+        self.assertLess(vol, cals)
+        self.assertLess(cals, sleep)
+        self.assertLess(sleep, azm)
 
     def test_server_data_unchanged(self):
         self.assertIn("weekly_review", COACH)
@@ -46,9 +46,9 @@ class WeeklyReviewCardRemoved(unittest.TestCase):
 
 class WeeklyReviewCache(unittest.TestCase):
     def test_cache_bumped(self):
-        self.assertIn("/app.js?v=muscle-map-1", HTML)
-        self.assertIn("/app.js?v=muscle-map-1", SW)
-        self.assertIn('const CACHE = "fitdash-shell-v193"', SW)
+        self.assertIn("/app.js?v=ux-overhaul-1", HTML)
+        self.assertIn("/app.js?v=ux-overhaul-1", SW)
+        self.assertIn('const CACHE = "fitdash-shell-v194"', SW)
         self.assertNotIn("/app.js?v=phase-check-1", SW)
         self.assertNotIn("fitdash-shell-v177", SW)
 

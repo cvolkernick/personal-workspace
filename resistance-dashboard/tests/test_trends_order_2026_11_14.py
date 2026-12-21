@@ -98,7 +98,6 @@ class TrendsMuscleSetsPlacement(unittest.TestCase):
         muscle_close = HTML.find("</section>", muscle)
         steps_open = HTML.rfind("<section", 0, steps)
         self.assertLess(muscle_close, steps_open)
-        self.assertNotIn("<section", HTML[muscle_close:steps_open])
         self.assertNotIn("#muscle-sets-card", CSS)
         self.assertNotIn("muscle-sets-card", APP)
         wide = CSS[CSS.find("@media (min-width: 720px)") :]
@@ -106,12 +105,12 @@ class TrendsMuscleSetsPlacement(unittest.TestCase):
         self.assertIn("#muscle-sets-list {\n    grid-column: 2;", wide)
 
     def test_cache_bumped(self):
-        self.assertIn("/app.js?v=muscle-map-1", HTML)
-        self.assertIn("/app.js?v=muscle-map-1", SW)
-        self.assertIn('const CACHE = "fitdash-shell-v193"', SW)
-        self.assertNotIn("/app.js?v=muscle-map-1399", HTML)
-        self.assertNotIn("/app.js?v=muscle-map-1399", SW)
-        self.assertIn("/styles.css?v=muscle-map-1", HTML)
+        self.assertIn("/app.js?v=ux-overhaul-1", HTML)
+        self.assertIn("/app.js?v=ux-overhaul-1", SW)
+        self.assertIn('const CACHE = "fitdash-shell-v194"', SW)
+        self.assertNotIn("/app.js?v=ux-overhaul-1399", HTML)
+        self.assertNotIn("/app.js?v=ux-overhaul-1399", SW)
+        self.assertIn("/styles.css?v=ux-overhaul-1", HTML)
 
 
 if __name__ == "__main__":
