@@ -26,10 +26,10 @@ class TrendsRhrMarkup(unittest.TestCase):
         azm = HTML.find('id="azm-trend-card"')
         rhr = HTML.find('id="rhr-trend-card"')
         conn = HTML.find('id="connections-card"')
-        self.assertLess(weekly, sleep)
-        self.assertLess(sleep, cals)
-        self.assertLess(cals, vol)
-        self.assertLess(vol, azm)
+        self.assertLess(weekly, vol)
+        self.assertLess(vol, cals)
+        self.assertLess(cals, sleep)
+        self.assertLess(sleep, azm)
         self.assertLess(azm, rhr, "RHR follows AZM on the same Trends row")
         self.assertLess(rhr, conn)
         between = HTML[azm:rhr]
@@ -63,9 +63,9 @@ class TrendsRhrMarkup(unittest.TestCase):
 
     def test_cache_bumped(self):
         self.assertNotIn("/app.js?v=hsa-834-1", SW)
-        self.assertIn("/app.js?v=muscle-map-1", HTML)
-        self.assertIn("/app.js?v=muscle-map-1", SW)
-        self.assertIn('const CACHE = "fitdash-shell-v193"', SW)
+        self.assertIn("/app.js?v=ux-overhaul-1", HTML)
+        self.assertIn("/app.js?v=ux-overhaul-1", SW)
+        self.assertIn('const CACHE = "fitdash-shell-v194"', SW)
         self.assertNotIn("/app.js?v=weekly-review-trends-636-1", HTML)
         self.assertNotIn("fitdash-shell-v108", SW)
         self.assertNotIn("fitdash-shell-v107", SW)

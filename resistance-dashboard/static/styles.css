@@ -5690,3 +5690,129 @@ body.m-shell #alerts {
 @media (prefers-reduced-motion: reduce) {
   .body-region, #muscle-sets-list li, .muscle-bar-fill { transition: none; }
 }
+
+/* === FitDash UX Overhaul (#1482) === */
+.target-shift-badge {
+  margin: 0.45rem 0 0.25rem;
+}
+.target-shift-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.28rem 0.65rem;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  background: rgba(61, 156, 240, 0.14);
+  border: 1px solid rgba(61, 156, 240, 0.35);
+  color: var(--text, #e8eef8);
+  cursor: pointer;
+}
+.target-shift-pill:hover {
+  background: rgba(61, 156, 240, 0.22);
+}
+.target-shift-detail {
+  margin-top: 0.4rem;
+  padding: 0.55rem 0.7rem;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+.target-shift-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.12rem 0;
+}
+.target-shift-note {
+  margin-top: 0.35rem;
+  font-size: 0.74rem;
+  opacity: 0.75;
+}
+.quest-group-sleep-strip {
+  padding-bottom: 0.45rem;
+  margin-bottom: 0.45rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+.today-training-merge-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin: 0.25rem 0 0.4rem;
+  font-size: 0.78rem;
+}
+.inline-start-weight {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 0.28rem;
+}
+.btn-set-start-weight {
+  padding: 0.2rem 0.5rem;
+  font-size: 0.74rem;
+  border-radius: 6px;
+  border: 1px solid rgba(240, 180, 41, 0.45);
+  background: rgba(240, 180, 41, 0.14);
+  color: var(--text, #e8eef8);
+  cursor: pointer;
+}
+.inline-start-form {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin-top: 0.25rem;
+}
+.inline-start-input {
+  width: 5.5rem;
+  padding: 0.2rem 0.35rem;
+  font-size: 0.78rem;
+  border-radius: 6px;
+}
+.unit-hint {
+  font-size: 0.74rem;
+  opacity: 0.78;
+}
+.muscle-window-toggle {
+  display: inline-flex;
+  gap: 0.3rem;
+  margin-bottom: 0.45rem;
+}
+.muscle-window-toggle .pill {
+  padding: 0.22rem 0.65rem;
+  font-size: 0.78rem;
+  border-radius: 999px;
+}
+.muscle-sets-zero-bar {
+  margin-top: 0.45rem;
+}
+.muscle-zero-toggle {
+  padding: 0.25rem 0.6rem;
+  font-size: 0.78rem;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: var(--text, #e8eef8);
+  cursor: pointer;
+}
+.trends-group-head {
+  margin: 1.25rem 0 0.25rem;
+  padding-bottom: 0.2rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+.trends-group-head h3 {
+  margin: 0;
+  font-size: 0.85rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  opacity: 0.75;
+}
+.meal-remaining-note {
+  margin: 0 0 0.45rem;
+  font-size: 0.78rem;
+  opacity: 0.82;
+}
