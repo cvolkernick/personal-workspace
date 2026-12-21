@@ -5,6 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>2D Scrumban Board — projects-dashboard</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="manifest" href="/scrumban/manifest.webmanifest" />
+  <meta name="theme-color" content="#0b0f14" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Scrumban" />
+  <link rel="apple-touch-icon" href="/scrumban/apple-touch-icon.png" />
   <link rel="stylesheet" href="/scrumban.css" />
   <style>
     :root {
@@ -96,6 +103,13 @@
   <script src="/scrumban.js"></script>
   <script>
     if (window.loadScrumbanBoard) window.loadScrumbanBoard(false);
+  </script>
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', function () {
+        navigator.serviceWorker.register('/scrumban/sw.js', { scope: '/scrumban/' }).catch(function () {});
+      });
+    }
   </script>
 </body>
 </html>
