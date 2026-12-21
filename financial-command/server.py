@@ -1208,12 +1208,58 @@ class FCCHandler(SimpleHTTPRequestHandler):
                         "position_dossier",
                         "planned_actual",
                         "coinbase_sends",
+                        "feed_health",
+                        "never_clobber",
+                        "runway_cockpit",
                     ],
                 },
             )
             return
         if path == "/api/config":
             self._json(200, {"ok": True, "config": load_config()})
+            return
+        if path == "/api/feed-health":
+            try:
+                from treasury.fcc_guardrails import (
+                    compute_ring_fenced_liquidity,
+                    load_blocked_write_log,
+                )
+
+                p = ROOT / "financial-command" / "treasury_latest.json"
+                if not p.is_file():
+                    p = ROOT / "treasury" / "snapshots" / "treasury_latest.json"
+                doc = {}
+                if p.is_file():
+                    try:
+                        loaded = json.loads(p.read_text(encoding="utf-8"))
+                        if isinstance(loaded, dict):
+                            doc = loaded
+                    except (OSError, json.JSONDecodeError):
+                        doc = {}
+                ev = doc.get("evaluation") if isinstance(doc.get("evaluation"), dict) else {}
+                snap = doc.get("snapshot") if isinstance(doc.get("snapshot"), dict) else {}
+                dq = ev.get("data_quality") if isinstance(ev.get("data_quality"), dict) else {}
+                blocked = load_blocked_write_log()[-50:]
+                self._json(
+                    200,
+                    {
+                        "ok": True,
+                        "status": dq.get("status", "unknown"),
+                        "completeness_score": dq.get("completeness_score"),
+                        "fresh_sources_count": dq.get("fresh_sources_count"),
+                        "stale_sources_count": dq.get("stale_sources_count"),
+                        "total_sources_count": dq.get("total_sources_count", 6),
+                        "feed_health": dq.get("feed_health") or [],
+                        "stale": dq.get("stale") or [],
+                        "warnings": dq.get("warnings") or [],
+                        "blocked_writes_count": len(blocked),
+                        "blocked_writes": blocked,
+                        "ring_fenced_liquidity": ev.get("ring_fenced_liquidity")
+                        or compute_ring_fenced_liquidity(snap),
+                    },
+                )
+            except Exception as e:
+                self._json(500, {"ok": False, "error": str(e)})
             return
         if path == "/api/watchlist":
             try:
@@ -1291,10 +1337,16 @@ class FCCHandler(SimpleHTTPRequestHandler):
                         threshold_raw = None
                 else:
                     threshold_raw = None
+                cockpit_raw = (qs.get("cockpit_days") or ["14"])[0]
+                try:
+                    cockpit_days = 7 if int(cockpit_raw) <= 7 else 14
+                except (TypeError, ValueError):
+                    cockpit_days = 14
                 payload = load_runway(
                     days=days_raw,
                     threshold=threshold_raw,
                     stale=_ynab_cash_stale(6.0),
+                    cockpit_days=cockpit_days,
                 )
                 self._json(200, payload)
             except Exception as e:
@@ -1965,3 +2017,4 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+

@@ -28,6 +28,10 @@ from treasury.fund_manager import (  # noqa: E402
     shown_weight,
     write_fund_manager_snapshot,
 )
+from treasury.fcc_guardrails import (  # noqa: E402
+    adapt_snapshot_v2,
+    guard_snapshot_merge,
+)
 from treasury.policy import evaluate_treasury  # noqa: E402
 from treasury.x_money_glance import (  # noqa: E402
     attach_plaid_x_money,
@@ -93,6 +97,27 @@ def main(argv: list[str] | None = None) -> int:
             f"Plaid X Money attach failed: {exc}",
             hours=stale_after_hours(cfg),
         )
+    # Per-source monotonic never-clobber: --offline or partial writers must
+    # never overwrite fresher per-source timestamps or live marks on disk.
+    existing_doc = None
+    for cand in (args.out, dash_out):
+        if cand.is_file():
+            try:
+                loaded = json.loads(cand.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    existing_doc = loaded
+                    break
+            except (OSError, json.JSONDecodeError):
+                pass
+    writer_tag = "run_treasury --offline" if args.offline else "run_treasury"
+    snap, _blocked = guard_snapshot_merge(
+        existing_doc,
+        snap,
+        writer=writer_tag,
+        target=args.out.name,
+        log_path=args.out.parent / "blocked_writes.json",
+    )
+    snap = adapt_snapshot_v2(snap)
     result = evaluate_treasury(snap, policy=cfg.get("policy") or {})
     # Agentic fund manager (agentic RH account only; see investment/fund_manager.json)
     try:
@@ -131,3 +156,4 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+

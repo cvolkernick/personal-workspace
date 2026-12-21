@@ -790,6 +790,371 @@ def expand_detected(
     return events
 
 
+
+# --- P2: 7-14 Day Per-Account Runway & Prior-Month Recurring-Bill Cross-Check ---
+
+COCKPIT_WINDOWS = (7, 14)
+
+_KNOWN_RECURRING_PATTERNS: Tuple[Tuple[str, str, re.Pattern[str]], ...] = (
+    ("banfield", "main", re.compile(r"\bbanfield\b", re.I)),
+    ("coinbase_one", "main", re.compile(r"\bcoinbase\s*one\b", re.I)),
+    ("one_card", "main", re.compile(r"\bone\s*card\b|\bcoinbase\s*card\b", re.I)),
+    ("ynab", "main", re.compile(r"\bynab\b|you\s*need\s*a\s*budget", re.I)),
+    ("petsmart", "main", re.compile(r"\bpetsmart\b", re.I)),
+    ("fgua", "utilities", re.compile(r"\bfgua\b|florida\s*governmental\s*utility", re.I)),
+    ("lcec", "utilities", re.compile(r"\blcec\b|lee\s*county\s*electric", re.I)),
+    ("wheelbase", "auto_fleet", re.compile(r"\bwheelbase\b", re.I)),
+    ("roamly", "auto_fleet", re.compile(r"\broamly\b", re.I)),
+    ("corex", "assets", re.compile(r"\bcorex\b|\bcore\s*x\b", re.I)),
+    ("gm_financial", "assets", re.compile(r"\bgm\s*financial\b", re.I)),
+    ("santander", "assets", re.compile(r"\bsantander\b", re.I)),
+    ("capital_one_auto", "assets", re.compile(r"\bcapital\s*one\b", re.I)),
+)
+
+
+def _classify_bill_pocket(payee: str, account_name: str = "") -> Tuple[str, Optional[str]]:
+    """Map a bill payee/account onto its ring-fenced pocket slot."""
+    acct_l = str(account_name or "").lower()
+    if "0895" in acct_l or "auto fleet" in acct_l or "fleet" in acct_l:
+        return "auto_fleet", None
+    if "3326" in acct_l or "assets" in acct_l or "collateral" in acct_l:
+        return "assets", None
+    if "4867" in acct_l or "utilit" in acct_l:
+        return "utilities", None
+    if "8680" in acct_l or "navy" in acct_l:
+        return "excluded_navy_federal", None
+    for tag, slot, pat in _KNOWN_RECURRING_PATTERNS:
+        if pat.search(payee):
+            return slot, tag
+    return "main", None
+
+
+def cross_check_prior_month_bills(
+    *,
+    transactions: Sequence[Dict[str, Any]],
+    existing_bill_events: Sequence[Dict[str, Any]],
+    today: date,
+    window_days: int = 14,
+    accounts_by_id: Optional[Dict[str, Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """Cross-check prior-month settled outflows in the same calendar-day window.
+
+    Catches unscheduled recurring pulls when YNAB has 0 scheduled transactions
+    or the Personal Expense Sheet is stale. Applies mandatory FCC exclusion
+    and loan-label rules.
+    """
+    from treasury.fcc_guardrails import (
+        is_excluded_payee,
+        is_nicole,
+        is_santander,
+        sanitize_loan_label,
+    )
+
+    win = 7 if int(window_days) <= 7 else 14
+    horizon_end = today + timedelta(days=win)
+    prev_start = _add_months(today, -1)
+    prev_end = _add_months(horizon_end, -1)
+
+    acct_map = accounts_by_id or {}
+    existing_norm: List[Tuple[date, str, float]] = []
+    for ev in existing_bill_events:
+        d = _parse_day(ev.get("date"))
+        if d is None or d < today or d > horizon_end:
+            continue
+        existing_norm.append(
+            (d, sheet_item_core_name(str(ev.get("payee") or "")), abs(float(ev.get("amount") or 0.0)))
+        )
+
+    items: List[Dict[str, Any]] = []
+    excluded_hits: List[Dict[str, Any]] = []
+    nicole_skipped = 0
+
+    for raw in transactions or []:
+        if not isinstance(raw, dict) or raw.get("deleted"):
+            continue
+        if _is_transfer(raw):
+            continue
+        amt_milli = raw.get("amount")
+        if amt_milli is None:
+            continue
+        amt_usd = _milli_units(amt_milli)
+        if amt_usd >= 0:
+            continue
+        tx_day = _parse_day(raw.get("date"))
+        if tx_day is None or tx_day < prev_start or tx_day > prev_end:
+            continue
+        payee_raw = str(raw.get("payee_name") or raw.get("payee") or "").strip()
+        if not payee_raw:
+            continue
+
+        excl, rule_id = is_excluded_payee(payee_raw)
+        if excl:
+            excluded_hits.append({"payee": payee_raw, "rule": rule_id, "source_date": tx_day.isoformat()})
+            continue
+        if is_nicole(payee_raw):
+            nicole_skipped += 1
+            continue
+
+        acct_obj = acct_map.get(str(raw.get("account_id") or "")) or {}
+        acct_name = str(acct_obj.get("name") or raw.get("account_name") or "")
+        slot, known_tag = _classify_bill_pocket(payee_raw, acct_name)
+        if slot == "excluded_navy_federal":
+            excluded_hits.append({"payee": payee_raw, "rule": "navy_federal_excluded", "source_date": tx_day.isoformat()})
+            continue
+
+        projected_day = _add_months(tx_day, 1)
+        if projected_day < today:
+            projected_day = today
+        if projected_day > horizon_end:
+            continue
+
+        amount = round(abs(amt_usd), 2)
+        clean_payee = sanitize_loan_label(payee_raw)
+        core = sheet_item_core_name(clean_payee)
+        matched = False
+        for ex_d, ex_core, ex_amt in existing_norm:
+            if abs((ex_d - projected_day).days) <= 3 and (
+                (core and ex_core and (core in ex_core or ex_core in core))
+                or _amounts_close(ex_amt, amount)
+            ):
+                matched = True
+                break
+
+        sant = is_santander(payee_raw)
+        items.append(
+            {
+                "date": projected_day.isoformat(),
+                "payee": clean_payee,
+                "amount": amount,
+                "pocket": slot,
+                "source": "prior_month_tx",
+                "prior_month_date": tx_day.isoformat(),
+                "known_recurring": known_tag,
+                "in_sheet_or_scheduled": matched,
+                "missing_from_schedule": not matched,
+                "auto_debit": False if sant else True,
+                "payment_mode": "manual_weekly_monday" if sant else "recurring",
+                "ring_fenced": slot == "auto_fleet",
+            }
+        )
+
+    items.sort(key=lambda r: (r["date"], r["payee"]))
+    missing = [r for r in items if r["missing_from_schedule"]]
+    return {
+        "window_days": win,
+        "prior_window_start": prev_start.isoformat(),
+        "prior_window_end": prev_end.isoformat(),
+        "items": items,
+        "missing_from_schedule_count": len(missing),
+        "total_prior_month_matched": len(items),
+        "excluded_count": len(excluded_hits),
+        "nicole_not_double_counted": nicole_skipped,
+    }
+
+
+def _load_local_treasury_snapshot(root: Path) -> Dict[str, Any]:
+    """Best-effort read of treasury_latest.json for per-account cockpit balances."""
+    import json
+
+    for rel in (
+        root / "financial-command" / "treasury_latest.json",
+        root / "treasury" / "snapshots" / "treasury_latest.json",
+    ):
+        if rel.is_file():
+            try:
+                doc = json.loads(rel.read_text(encoding="utf-8"))
+                if isinstance(doc, dict):
+                    snap = doc.get("snapshot")
+                    if isinstance(snap, dict):
+                        return snap
+                    return doc
+            except (OSError, ValueError):
+                continue
+    return {}
+
+
+def build_short_term_cockpit(
+    *,
+    today: date,
+    transactions: Sequence[Dict[str, Any]],
+    scheduled: Sequence[Dict[str, Any]],
+    bill_events: Sequence[Dict[str, Any]],
+    accounts: Sequence[Dict[str, Any]],
+    snapshot: Optional[Dict[str, Any]] = None,
+    sheet_state: Optional[Dict[str, Any]] = None,
+    ynab_stale: bool = False,
+    window_days: int = 14,
+) -> Dict[str, Any]:
+    """Build P2 7-14 day per-account runway & upcoming-bills cockpit."""
+    from treasury.fcc_guardrails import (
+        ASSETS_COREX_USD,
+        ASSETS_MONDAY_PULLS_USD,
+        EXCLUSION_RULES_DOC,
+        compute_ring_fenced_liquidity,
+        is_excluded_payee,
+        is_nicole,
+        is_santander,
+        sanitize_loan_label,
+    )
+
+    win = 7 if int(window_days) <= 7 else 14
+    day_7 = today + timedelta(days=7)
+    day_14 = today + timedelta(days=14)
+
+    acct_by_id = {
+        str(a.get("id")): a
+        for a in (accounts or [])
+        if isinstance(a, dict) and a.get("id")
+    }
+
+    rf = compute_ring_fenced_liquidity(snapshot or {})
+    xm = rf["x_money"]
+    cb = rf["coinbase_usdc"]
+
+    filtered_bills: List[Dict[str, Any]] = []
+    for ev in bill_events or []:
+        d = _parse_day(ev.get("date"))
+        if d is None or d < today or d > day_14:
+            continue
+        payee_raw = str(ev.get("payee") or "").strip()
+        excl, _rule = is_excluded_payee(payee_raw)
+        if excl or is_nicole(payee_raw):
+            continue
+        clean_payee = sanitize_loan_label(payee_raw)
+        slot, known_tag = _classify_bill_pocket(clean_payee)
+        if slot == "excluded_navy_federal":
+            continue
+        sant = is_santander(payee_raw)
+        filtered_bills.append(
+            {
+                "date": d.isoformat(),
+                "payee": clean_payee,
+                "amount": round(abs(float(ev.get("amount") or 0.0)), 2),
+                "pocket": slot,
+                "source": "sheet_or_scheduled",
+                "known_recurring": known_tag,
+                "auto_debit": False if sant else True,
+                "payment_mode": "manual_weekly_monday" if sant else "scheduled",
+                "ring_fenced": slot == "auto_fleet",
+            }
+        )
+
+    prior_cc = cross_check_prior_month_bills(
+        transactions=transactions,
+        existing_bill_events=filtered_bills,
+        today=today,
+        window_days=14,
+        accounts_by_id=acct_by_id,
+    )
+
+    upcoming_14d: List[Dict[str, Any]] = list(filtered_bills)
+    for item in prior_cc["items"]:
+        if item["missing_from_schedule"]:
+            upcoming_14d.append(dict(item))
+    upcoming_14d.sort(key=lambda r: (r["date"], r["payee"]))
+
+    def _sum_pocket(slot: str, cutoff: date) -> float:
+        total = 0.0
+        for row in upcoming_14d:
+            if row["pocket"] != slot:
+                continue
+            d = _parse_day(row.get("date"))
+            if d is not None and d <= cutoff:
+                total += float(row.get("amount") or 0.0)
+        return round(total, 2)
+
+    mondays_7 = sum(1 for i in range(0, 8) if (today + timedelta(days=i)).weekday() == 0)
+    mondays_14 = sum(1 for i in range(0, 15) if (today + timedelta(days=i)).weekday() == 0)
+
+    by_slot = xm["by_slot"]
+    pocket_rows: List[Dict[str, Any]] = []
+    for slot_key in ("main", "assets", "utilities", "auto_fleet"):
+        p = by_slot[slot_key]
+        avail = p["available"] if p["available"] is not None else p["current"]
+        pend = p["pending_debits"]
+        b7 = _sum_pocket(slot_key, day_7)
+        b14 = _sum_pocket(slot_key, day_14)
+        extra_note = p["note"]
+        if slot_key == "assets":
+            min_7 = round(mondays_7 * ASSETS_MONDAY_PULLS_USD, 2)
+            min_14 = round(mondays_14 * ASSETS_MONDAY_PULLS_USD, 2)
+            b7 = max(b7, min_7)
+            b14 = max(b14, min_14)
+            extra_note = (
+                f"Covers {mondays_7}x/${ASSETS_MONDAY_PULLS_USD:.0f} Mon pulls (7d) / "
+                f"{mondays_14}x (14d) + CoreX (~${ASSETS_COREX_USD:.2f}) before stopgap to Main."
+            )
+        proj_7 = round(avail - b7, 2) if avail is not None else None
+        proj_14 = round(avail - b14, 2) if avail is not None else None
+        short_7 = round(max(0.0, -proj_7), 2) if proj_7 is not None else None
+        short_14 = round(max(0.0, -proj_14), 2) if proj_14 is not None else None
+        if p["ring_fenced"]:
+            status = "ring_fenced"
+        elif avail is None or xm["stale"]:
+            status = "stale"
+        elif (short_7 or 0.0) > 0:
+            status = "red"
+        elif (short_14 or 0.0) > 0:
+            status = "yellow"
+        else:
+            status = "green"
+        pocket_rows.append(
+            {
+                "slot": slot_key,
+                "display_label": p["display_label"],
+                "last4": p["last4"],
+                "ring_fenced": p["ring_fenced"],
+                "available": p["available"],
+                "pending_debits": pend,
+                "current": p["current"],
+                "effective_available": avail,
+                "bills_7d": b7,
+                "bills_14d": b14,
+                "projected_7d": proj_7,
+                "projected_14d": proj_14,
+                "shortfall_7d": short_7,
+                "shortfall_14d": short_14,
+                "status": status,
+                "note": extra_note,
+            }
+        )
+
+    sheet_usable = bool((sheet_state or {}).get("usable", False))
+    ynab_sched_zero = len(scheduled or []) == 0
+    xm_fresh = not bool(xm["stale"])
+    fresh_pillars = int(not ynab_stale) + int(sheet_usable) + int(xm_fresh)
+    cockpit_completeness = round(fresh_pillars / 3.0, 3)
+
+    stale_sources: List[str] = []
+    if ynab_stale:
+        stale_sources.append("ynab")
+    if not sheet_usable:
+        stale_sources.append("expenses_sheet")
+    if not xm_fresh:
+        stale_sources.append("x_money")
+
+    return {
+        "schema_version": 1,
+        "window_days": win,
+        "today": today.isoformat(),
+        "horizon_7d": day_7.isoformat(),
+        "horizon_14d": day_14.isoformat(),
+        "completeness_score": cockpit_completeness,
+        "stale_sources": stale_sources,
+        "ynab_scheduled_count": len(scheduled or []),
+        "ynab_scheduled_zero": ynab_sched_zero,
+        "expense_sheet_stale": not sheet_usable,
+        "accounts": pocket_rows,
+        "assets_stopgap_cushion_for_main": rf["assets_3326_stopgap"]["stopgap_cushion_for_main"],
+        "coinbase_usdc": cb,
+        "navy_federal_excluded": rf["navy_federal_8680"],
+        "upcoming_bills_14d": upcoming_14d,
+        "upcoming_bills_7d": [r for r in upcoming_14d if (_parse_day(r["date"]) or day_14) <= day_7],
+        "prior_month_cross_check": prior_cc,
+        "exclusion_rules": list(EXCLUSION_RULES_DOC),
+    }
+
+
 def build_runway(
     *,
     days: int = DEFAULT_DAYS,
@@ -808,6 +1173,8 @@ def build_runway(
     error: Optional[str] = None,
     policy: Optional[Dict[str, Any]] = None,
     sheet_forecast_buffer: Any = None,
+    snapshot: Optional[Dict[str, Any]] = None,
+    cockpit_days: int = 14,
 ) -> Dict[str, Any]:
     """Build the forecast payload. Pure: no I/O."""
     days = clamp_days(days)
@@ -996,6 +1363,17 @@ def build_runway(
             "as_of": ynab_as_of,
         },
         "sheet": sheet_payload,
+        "cockpit": build_short_term_cockpit(
+            today=end,
+            transactions=transactions or [],
+            scheduled=scheduled or [],
+            bill_events=bill_events,
+            accounts=accounts or [],
+            snapshot=snapshot,
+            sheet_state=sheet_state,
+            ynab_stale=bool(ynab_stale),
+            window_days=cockpit_days,
+        ),
     }
 
 
@@ -1072,6 +1450,8 @@ def load_runway(
     expenses_fetch=None,
     policy: Optional[Dict[str, Any]] = None,
     forecast_fetch: Any = _UNSET,
+    snapshot: Optional[Dict[str, Any]] = None,
+    cockpit_days: int = 14,
 ) -> Dict[str, Any]:
     """Orchestrate sheet + YNAB pull + forecast. Fetchers are injectable for tests."""
     days = clamp_days(days)
@@ -1111,6 +1491,8 @@ def load_runway(
         "sheet_unreachable": bool(sheet_state.get("unreachable")),
         "policy": policy,
         "sheet_forecast_buffer": sheet_forecast,
+        "snapshot": snapshot if snapshot is not None else _load_local_treasury_snapshot(base),
+        "cockpit_days": cockpit_days,
     }
     if not sheet_state.get("usable") and not sheet_state.get("unreachable"):
         return build_runway(
@@ -1143,3 +1525,4 @@ def load_runway(
         on_budget_ids=pulled.get("on_budget_ids"),
         **ynab_kwargs,
     )
+

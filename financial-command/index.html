@@ -3087,7 +3087,10 @@
       <span id="x-money" hidden></span>
       <span id="bitcoin" hidden></span>
       <div class="card-head">
-        <h2>Cash &amp; credit</h2>
+        <div>
+          <h2>Cash &amp; credit</h2>
+          <div class="hint" id="cash-tab-subtitle">Personal liquidity, ring-fenced pockets &amp; Runway (separate from Money app)</div>
+        </div>
       </div>
       <div class="sleeves" id="buffer-sleeves"></div>
       <div class="cc-pies" id="cc-pies"></div>
@@ -3265,6 +3268,19 @@
         <div id="expenses-top-disc"></div>
         <p class="hint" style="margin-top:0.75rem">Consumer Discretionary — wishlist / qualitative (lower priority)</p>
         <div id="expenses-top-consumer"></div>
+      </div>
+    </details>
+
+    <details class="panel" id="panel-feed-health" data-m-panel="more">
+      <summary>System health · Feed freshness &amp; never-clobber log</summary>
+      <div class="body">
+        <div id="feed-health-summary" class="hint">Loading feed health…</div>
+        <div id="feed-health-table" style="margin-top:0.5rem;overflow-x:auto"></div>
+        <div id="ring-fence-summary" class="hint" style="margin-top:0.65rem"></div>
+        <div style="margin-top:0.7rem">
+          <strong style="font-size:0.84rem">Never-clobber blocked writes</strong>
+          <div id="blocked-writes-log" class="hint" style="margin-top:0.25rem">No blocked writes recorded.</div>
+        </div>
       </div>
     </details>
 
@@ -4370,6 +4386,76 @@
       return { stale: false, reason: "" };
     }
 
+    function renderFeedHealthPanel(dq, rf) {
+      const sumEl = document.getElementById("feed-health-summary");
+      const tblEl = document.getElementById("feed-health-table");
+      const rfEl = document.getElementById("ring-fence-summary");
+      const blkEl = document.getElementById("blocked-writes-log");
+      if (!sumEl || !tblEl) return;
+      const pct = dq && dq.completeness_score != null ? Math.round(Number(dq.completeness_score) * 100) : null;
+      const freshN = dq && dq.fresh_sources_count != null ? dq.fresh_sources_count : "—";
+      const staleN = dq && dq.stale_sources_count != null ? dq.stale_sources_count : 0;
+      const totN = (dq && dq.total_sources_count) || 6;
+      sumEl.textContent =
+        "Status: " + String((dq && dq.status) || "unknown") +
+        (pct != null ? " · Completeness: " + pct + "%" : "") +
+        " · Fresh feeds: " + freshN + "/" + totN +
+        (staleN ? " · Stale: " + staleN : "");
+
+      const rows = (dq && Array.isArray(dq.feed_health)) ? dq.feed_health : [];
+      if (rows.length) {
+        tblEl.innerHTML =
+          '<table style="width:100%;border-collapse:collapse;font-size:0.8rem">' +
+          '<thead><tr><th style="text-align:left;padding:0.25rem">Feed</th>' +
+          '<th style="text-align:left;padding:0.25rem">Source</th>' +
+          '<th style="text-align:left;padding:0.25rem">As of</th>' +
+          '<th style="text-align:left;padding:0.25rem">Age</th>' +
+          '<th style="text-align:left;padding:0.25rem">Status</th></tr></thead><tbody>' +
+          rows.map((r) => {
+            const age = r.age_hours != null ? Number(r.age_hours).toFixed(1) + "h" : "—";
+            return (
+              '<tr style="border-top:1px solid var(--border)">' +
+              '<td style="padding:0.25rem">' + escapeHtml(r.label || r.id || "") + '</td>' +
+              '<td style="padding:0.25rem">' + escapeHtml(r.source || "empty") + '</td>' +
+              '<td style="padding:0.25rem">' + escapeHtml(r.as_of || "—") + '</td>' +
+              '<td style="padding:0.25rem">' + escapeHtml(age) + '</td>' +
+              '<td style="padding:0.25rem">' + escapeHtml(r.status || "—") +
+              (r.error ? " (" + escapeHtml(String(r.error).slice(0, 60)) + ")" : "") +
+              '</td></tr>'
+            );
+          }).join("") +
+          "</tbody></table>";
+      } else {
+        tblEl.textContent = "No per-feed health entries.";
+      }
+
+      if (rfEl && rf) {
+        const cb = rf.coinbase_usdc || {};
+        const sg = rf.assets_3326_stopgap || {};
+        rfEl.textContent =
+          "Ring-fencing active: Auto Fleet (0895) excluded from personal cash · " +
+          "Navy Federal (8680) excluded as funding source · " +
+          "Assets (3326) stopgap cushion: " + (sg.stopgap_cushion_for_main != null ? money(sg.stopgap_cushion_for_main) : "—") +
+          " · " + (cb.earmark_note || "");
+      }
+
+      if (blkEl) {
+        const blocked = (dq && Array.isArray(dq.blocked_writes)) ? dq.blocked_writes : [];
+        if (!blocked.length) {
+          blkEl.textContent = "No blocked writes recorded (never-clobber guard active).";
+        } else {
+          blkEl.innerHTML =
+            '<ul style="margin:0.25rem 0 0;padding-left:1.1rem">' +
+            blocked.slice(-10).reverse().map((b) =>
+              "<li><strong>" + escapeHtml(b.source_key || "") + "</strong> (" +
+              escapeHtml(b.writer || "") + " @ " + escapeHtml(b.ts || "") + "): " +
+              escapeHtml(b.reason || "") + "</li>"
+            ).join("") +
+            "</ul>";
+        }
+      }
+    }
+
     function renderXMoneyRow(snap) {
       const grid = document.getElementById("x-money-kpi-grid");
       const note = document.getElementById("x-money-row-note");
@@ -4395,13 +4481,24 @@
       wrap.classList.toggle("is-stale", stale.stale);
       grid.innerHTML = accounts
         .map((acct) => {
-          const label = String(acct.label || "");
-          const value = stale.stale ? "—" : money(acct.current);
-          const sub = stale.stale ? "stale" : "Plaid";
+          const label = String(acct.display_label || acct.label || "");
+          const hasAvail = acct.available != null && !Number.isNaN(Number(acct.available));
+          const hasCur = acct.current != null && !Number.isNaN(Number(acct.current));
+          const hasPend = acct.pending_debits != null && !Number.isNaN(Number(acct.pending_debits));
+          const primaryVal = hasAvail ? money(acct.available) : (hasCur ? money(acct.current) : "—");
+          const value = stale.stale ? "—" : primaryVal;
+          const ringTag = acct.ring_fenced ? "ring-fenced" : "";
+          const pendTag = !stale.stale && hasPend ? ("pend " + money(acct.pending_debits)) : "";
+          const availTag = !stale.stale && hasAvail ? "avail" : (!stale.stale ? "Plaid" : "stale");
+          const subBits = [availTag, pendTag, ringTag].filter(Boolean);
+          const sub = subBits.join(" · ");
           const tone = stale.stale ? "yellow" : "muted";
           const why = stale.stale
             ? label + " is not live. " + stale.reason
-            : label + " Plaid current " + value;
+            : (label + ": avail " + (hasAvail ? money(acct.available) : "—") +
+               ", pending " + (hasPend ? money(acct.pending_debits) : "—") +
+               ", current " + (hasCur ? money(acct.current) : "—") +
+               (acct.ring_fenced ? " (ring-fenced, never pooled into personal cash)" : ""));
           return (
             `<div class="kpi tone-${tone}" data-target="cash-credit" tabindex="0" ` +
             `aria-label="${escapeHtml(label + ": " + why)}">` +
@@ -4536,7 +4633,20 @@
               )
               .join("")
           : `<span class="feed-meta">feeds ok</span>`);
+      const dqStrip = ev.data_quality || {};
+      if (dqStrip.completeness_score != null) {
+        const compPct = Math.round(Number(dqStrip.completeness_score) * 100);
+        const freshN = dqStrip.fresh_sources_count != null ? dqStrip.fresh_sources_count : "—";
+        const totN = dqStrip.total_sources_count || 6;
+        const blkN = dqStrip.blocked_writes_count || 0;
+        document.getElementById("feeds-line").innerHTML +=
+          '<span class="feed-meta" title="Honest completeness score (stale feeds excluded)"> · ' +
+          compPct + "% (" + freshN + "/" + totN + " fresh" +
+          (blkN ? ", " + blkN + " guarded" : "") +
+          ")</span>";
+      }
       document.getElementById("feeds-line").classList.add("feeds-dots");
+      renderFeedHealthPanel(ev.data_quality || {}, ev.ring_fenced_liquidity || null);
 
       // Actions: single-slide carousel; cash_stack first
       const sorted = [...actions].sort((a, b) => {
@@ -7816,3 +7926,4 @@
 
 </body>
 </html>
+
