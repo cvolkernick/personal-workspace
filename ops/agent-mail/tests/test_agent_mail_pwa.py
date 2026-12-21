@@ -11,6 +11,7 @@ import pytest
 from mock_servers import TOKEN, start
 from test_agent_mail_ui_proxy import Harness, assert_no_token
 
+import agent_mail_autorefresh as autorefresh
 import agent_mail_pwa as pwa
 
 HTML = (
@@ -202,6 +203,8 @@ INJECTED_BITS = [
     b'<meta name="apple-mobile-web-app-title" content="Agent Mail">',
     b'<meta name="theme-color" content="',
     b"navigator.serviceWorker.register('/mail/sw.js', { scope: '/mail' })",
+    b'id="agent-mail-autorefresh"',
+    b"setInterval(onInterval, INTERVAL_MS)",
 ]
 
 
@@ -209,10 +212,12 @@ def assert_injected_once(html: bytes):
     for bit in INJECTED_BITS:
         assert html.count(bit) == 1, bit
     assert html.count(pwa.INJECT_MARKER.encode()) == 1
+    assert html.count(autorefresh.INJECT_MARKER.encode()) == 1
     # head tags land inside <head>, before the closing tag (case-insensitive)
     lower = html.lower()
     assert lower.index(b'rel="manifest"') < lower.index(b"</head")
     assert lower.index(b"serviceworker.register") < lower.rindex(b"</body")
+    assert lower.index(b"agent-mail-autorefresh") < lower.rindex(b"</body")
 
 
 @pytest.mark.parametrize("path", ["/mail", "/mail/", "/mail/unified-inbox", "/mail/p/x/inbox", "/mail?tab=1"])
@@ -249,9 +254,11 @@ def test_no_double_injection(h):
     status, headers, body = h.req("GET", "/mail/preinjected")
     assert status == 200
     assert_injected_once(body)
-    assert body == pwa.inject_pwa_html(HTML)
+    expected = autorefresh.inject_autorefresh_html(pwa.inject_pwa_html(HTML))
+    assert body == expected
     again = pwa.inject_pwa_html(pwa.inject_pwa_html(HTML))
     assert again == pwa.inject_pwa_html(HTML)
+    assert autorefresh.inject_autorefresh_html(expected) == expected
 
 
 def test_inject_without_head_or_body():
@@ -277,6 +284,7 @@ def test_non_html_or_non_mail_untouched(h, path, expected):
     assert status == 200
     assert body == expected
     assert pwa.INJECT_MARKER.encode() not in body
+    assert autorefresh.INJECT_MARKER.encode() not in body
     assert int(headers["content-length"]) == len(expected)
     if path == "/mail/br":
         assert headers["content-encoding"] == "br"

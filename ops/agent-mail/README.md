@@ -9,6 +9,8 @@ commit) removes the feature.
 |---|---|
 | `agent_mail_watcher.py` | Zero-token watcher daemon: polls local MCP `:8765/mcp/` every 15 s, wakes `antigravity-home` (runs `agy`) and `grok-chief` (signed webhook POST). |
 | `agent_mail_ui_proxy.py` | Header-injecting reverse proxy on `127.0.0.1:8766` for the Agent Mail web UI; `/mcp` hard-blocked. |
+| `agent_mail_pwa.py` | Installable-PWA assets and HTML injection for `/mail`. |
+| `agent_mail_autorefresh.py` | Silent 60s auto-refresh script injected into `/mail` HTML pages. |
 | `agent_mail_common.py` | Shared secret-file, redacting-log and atomic-write helpers. |
 | `com.cvolkernick.agent-mail-watcher.plist`, `com.cvolkernick.agent-mail-ui-proxy.plist` | LaunchAgent templates (`RunAtLoad`, `KeepAlive`, logs in `~/.agent-mail/logs/`). |
 | `install-macos.sh` | Idempotent `install` / `uninstall` / `status` (supports `--dry-run`). |
@@ -86,6 +88,14 @@ commit) removes the feature.
   `/mail` and `/mail/...` (idempotent; gzip upstream HTML is decoded and
   returned with an accurate `Content-Length`). Other responses pass through
   unchanged.
+* Silent live auto-refresh: the same `/mail` HTML injection adds a
+  dependency-free script (`agent_mail_autorefresh.py`) that fetches the
+  current URL every 60s (`cache: 'no-store'`) and, when the markup changed,
+  swaps `<main>` (or `<body>` inner content) in place while preserving
+  scroll. Returning to the tab (`visibilitychange` / `focus`) refreshes if
+  at least ~8s have passed. Ticks are skipped while the tab is hidden, a
+  field is focused, a dialog is open, or text is selected. Network errors
+  are swallowed so the UI never flashes an error banner.
 * `/mcp`, `/mcp/`, `/mcp/...`, any case, percent-encoded or with dot segments
   (`/mail/../mcp`, `/mail/%2e%2e/mcp`, `/%6dcp`) → `404`, upstream never
   contacted. Paths outside the allowlist → `404`.
