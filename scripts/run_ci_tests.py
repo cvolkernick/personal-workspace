@@ -184,6 +184,9 @@ def discover_atlasgo_node(root: Path = ROOT) -> Path | None:
 def run_atlasgo_node() -> int:
     root = discover_atlasgo_node()
     if root is None:
+        # Phase 2 Wave 1: apps/atlasgo-demo moved to cvolkernick/atlasgo-demo.
+        if not (ROOT / "apps" / "atlasgo-demo").is_dir():
+            return 0
         print("apps/atlasgo-demo package-lock.json missing")
         return 1
     code = _run(["npm", "ci", "--ignore-scripts"], cwd=root, env=os.environ.copy())

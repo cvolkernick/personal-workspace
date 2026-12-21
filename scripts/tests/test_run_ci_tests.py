@@ -41,10 +41,18 @@ class DiscoverTests(unittest.TestCase):
 
     def test_gethelpfrom_node_suite_is_wired(self) -> None:
         found = RUNNER.discover_gethelpfrom_node_tests(ROOT)
+        if not (ROOT / "products" / "gethelpfrom.ai").is_dir():
+            # Phase 2 Wave 1: moved to cvolkernick/gethelpfrom-ai.
+            self.assertEqual(found, [])
+            return
         self.assertTrue(any(p.name == "web.test.js" for p in found))
 
     def test_atlasgo_node_suite_is_wired(self) -> None:
         found = RUNNER.discover_atlasgo_node(ROOT)
+        if not (ROOT / "apps" / "atlasgo-demo").is_dir():
+            # Phase 2 Wave 1: moved to cvolkernick/atlasgo-demo.
+            self.assertIsNone(found)
+            return
         self.assertIsNotNone(found)
         assert found is not None
         self.assertEqual(found.name, "atlasgo-demo")
