@@ -40,16 +40,155 @@
     return "/api/scrumban" + (qs ? "?" + qs : "");
   }
 
-  async function fetchScrumban(refresh) {
-    state.loading = true;
-    state.error = "";
-    renderScrumban();
+  // --- Silent live auto-updates -------------------------------------------
+  const AUTO_REFRESH_INTERVAL_MS = 60000; // matches server 60s ETag cache TTL
+  const VISIBILITY_DEBOUNCE_MS = 15000; // skip return-to-tab refresh if fetched recently
+
+  const auto = {
+    inFlight: false, // any fetch (initial, manual, silent) currently running
+    lastFetchAt: 0, // ms timestamp when the last fetch started/finished
+    timer: null,
+    started: false,
+    pendingManual: false,
+    lastSuccessAt: null, // client time of last successful load/refresh
+    silentError: "",
+  };
+
+  function isVisible() {
+    return typeof document.visibilityState === "undefined" || document.visibilityState === "visible";
+  }
+
+  function autoRefreshAllowed() {
+    return isVisible() && !isFixtureMode();
+  }
+
+  function clearAutoTimer() {
+    if (auto.timer != null) {
+      clearTimeout(auto.timer);
+      auto.timer = null;
+    }
+  }
+
+  function scheduleAutoRefresh() {
+    clearAutoTimer();
+    if (!auto.started || !autoRefreshAllowed()) return;
+    auto.timer = setTimeout(onAutoTick, AUTO_REFRESH_INTERVAL_MS);
+  }
+
+  function onAutoTick() {
+    auto.timer = null;
+    if (autoRefreshAllowed()) {
+      silentRefresh();
+    }
+    scheduleAutoRefresh();
+  }
+
+  function silentRefresh() {
+    if (!auto.started || !autoRefreshAllowed()) return Promise.resolve(false);
+    if (auto.inFlight || state.loading) return Promise.resolve(false); // never overlap fetches
+    return fetchScrumban(false, { silent: true });
+  }
+
+  function onVisibilityChange() {
+    if (!auto.started) return;
+    if (!isVisible()) {
+      clearAutoTimer(); // no background polling while hidden
+      return;
+    }
+    if (isFixtureMode()) return;
+    const sinceLast = Date.now() - auto.lastFetchAt;
+    if (!auto.inFlight && sinceLast >= VISIBILITY_DEBOUNCE_MS) {
+      silentRefresh();
+    }
+    scheduleAutoRefresh(); // reset the 60s interval cleanly
+  }
+
+  const SCROLL_SELECTORS = [".sb-matrix-scroll", ".sb-chris"];
+
+  function captureUiState() {
+    const root = document.getElementById("scrumban-root");
+    const snap = {
+      winX: window.scrollX || 0,
+      winY: window.scrollY || 0,
+      scrolls: [],
+      focusId: null,
+      selStart: null,
+      selEnd: null,
+    };
+    if (!root) return snap;
+    for (const sel of SCROLL_SELECTORS) {
+      const nodes = root.querySelectorAll(sel);
+      for (let i = 0; i < nodes.length; i++) {
+        snap.scrolls.push({ sel: sel, idx: i, left: nodes[i].scrollLeft || 0, top: nodes[i].scrollTop || 0 });
+      }
+    }
+    const active = document.activeElement;
+    if (active && active.id && root.contains && root.contains(active)) {
+      snap.focusId = active.id;
+      if (typeof active.selectionStart === "number") {
+        snap.selStart = active.selectionStart;
+        snap.selEnd = active.selectionEnd;
+      }
+    }
+    return snap;
+  }
+
+  function restoreUiState(snap) {
+    const root = document.getElementById("scrumban-root");
+    if (!snap || !root) return;
+    for (const s of snap.scrolls) {
+      const nodes = root.querySelectorAll(s.sel);
+      const el = nodes[s.idx];
+      if (el) {
+        el.scrollLeft = s.left;
+        el.scrollTop = s.top;
+      }
+    }
+    if (snap.focusId) {
+      const el = root.querySelector("#" + snap.focusId);
+      if (el && el.focus) {
+        try { el.focus({ preventScroll: true }); } catch (_) { el.focus(); }
+        if (snap.selStart != null && el.setSelectionRange) {
+          try { el.setSelectionRange(snap.selStart, snap.selEnd); } catch (_) {}
+        }
+      }
+    }
+    if (window.scrollTo && (window.scrollX !== snap.winX || window.scrollY !== snap.winY)) {
+      window.scrollTo(snap.winX, snap.winY);
+    }
+  }
+
+  function formatClock(ms) {
+    try {
+      return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    } catch (_) {
+      return new Date(ms).toLocaleTimeString();
+    }
+  }
+
+  async function fetchScrumban(refresh, opts) {
+    const silent = Boolean(opts && opts.silent);
+    if (auto.inFlight) {
+      // Coalesce: never stack concurrent fetches. A manual click during a
+      // background poll is replayed once the in-flight fetch finishes.
+      if (refresh && !silent) auto.pendingManual = true;
+      return false;
+    }
+    auto.inFlight = true;
+    auto.lastFetchAt = Date.now();
+    const snap = silent ? captureUiState() : null;
+    if (!silent) {
+      state.loading = true;
+      state.error = "";
+      renderScrumban();
+    }
+    let ok = false;
     try {
       let res;
-      if (refresh && !isFixtureMode()) {
+      if (refresh && !silent && !isFixtureMode()) {
         res = await fetch("/api/scrumban/refresh", { method: "POST" });
       } else {
-        res = await fetch(apiUrl(refresh));
+        res = await fetch(apiUrl(false));
       }
       const json = await res.json();
       if (!res.ok || !json.ok) {
@@ -57,12 +196,43 @@
       }
       state.data = json;
       state.error = "";
+      auto.silentError = "";
+      auto.lastSuccessAt = Date.now();
+      ok = true;
     } catch (err) {
-      state.error = String(err && err.message ? err.message : err);
+      const msg = String(err && err.message ? err.message : err);
+      if (silent && state.data) {
+        // Keep the currently rendered board intact on transient failures.
+        auto.silentError = msg;
+      } else {
+        state.error = msg;
+      }
     } finally {
-      state.loading = false;
+      auto.inFlight = false;
+      auto.lastFetchAt = Date.now();
+      if (!silent) state.loading = false;
+      // Silent paths never show the loading state; re-render the (unchanged on
+      // failure) board data and restore scroll/focus so nothing jumps.
       renderScrumban();
+      if (snap) restoreUiState(snap);
+      if (!silent) scheduleAutoRefresh(); // manual/initial refresh resets the 60s timer
+      if (auto.pendingManual) {
+        auto.pendingManual = false;
+        fetchScrumban(true);
+      }
     }
+    return ok;
+  }
+
+  function freshnessText(data) {
+    const cache = data.cache || {};
+    let txt = cache.fixture
+      ? "Fixture mode"
+      : (cache.hit ? "Cache hit (" + cache.age_seconds + "s)" : "Live fetch") +
+        (cache.etag_hits ? " · " + cache.etag_hits + " ETag 304" : "");
+    if (auto.lastSuccessAt) txt += " · Updated " + formatClock(auto.lastSuccessAt);
+    if (auto.silentError) txt += " · auto-refresh failed";
+    return txt;
   }
 
   function matchesFilters(card) {
@@ -209,11 +379,7 @@
       .map(([v, lbl]) => '<option value="' + esc(v) + '"' + (f.priority === v ? " selected" : "") + ">" + esc(lbl) + "</option>")
       .join("");
 
-    const cache = data.cache || {};
-    const cacheInfo = cache.fixture
-      ? "Fixture mode"
-      : (cache.hit ? "Cache hit (" + cache.age_seconds + "s)" : "Live fetch") +
-        (cache.etag_hits ? " · " + cache.etag_hits + " ETag 304" : "");
+    const cacheInfo = freshnessText(data);
 
     return (
       '<section class="sb-filters" aria-label="Board filters">' +
@@ -224,7 +390,7 @@
       '<label class="sb-chk"><input type="checkbox" id="sb-toggle-done"' + (f.showDone ? " checked" : "") + " /> Done (7d)</label>" +
       '<label class="sb-chk"><input type="checkbox" id="sb-toggle-parked"' + (f.showParked ? " checked" : "") + " /> Parked (" + (data.kpi ? data.kpi.total_parked : 0) + ")</label>" +
       '<div class="sb-filters-right">' +
-      '<span class="sb-cache-meta">' + esc(cacheInfo) + "</span>" +
+      '<span class="sb-cache-meta" id="sb-freshness">' + esc(cacheInfo) + "</span>" +
       '<button type="button" class="sb-btn-refresh" id="sb-btn-refresh"' + (state.loading ? " disabled" : "") + ">" +
       (state.loading ? "Refreshing…" : "↻ Refresh") +
       "</button>" +
@@ -408,7 +574,7 @@
     }
     if (doneChk) doneChk.onchange = (e) => { state.filters.showDone = e.target.checked; renderScrumban(); };
     if (parkedChk) parkedChk.onchange = (e) => { state.filters.showParked = e.target.checked; renderScrumban(); };
-    if (refreshBtn) refreshBtn.onclick = () => fetchScrumban(true);
+    if (refreshBtn) refreshBtn.onclick = () => fetchScrumban(true); // manual force-refresh: POST /api/scrumban/refresh
   }
 
   function renderScrumban() {
@@ -458,11 +624,29 @@
   }
 
   window.loadScrumbanBoard = function loadScrumbanBoard(forceRefresh) {
-    if (state.loading) return;
+    startAutoRefresh();
+    if (state.loading || auto.inFlight) return;
     if (!state.data || forceRefresh) {
       fetchScrumban(Boolean(forceRefresh));
     } else {
       renderScrumban();
     }
+  };
+
+  function startAutoRefresh() {
+    if (auto.started) return;
+    auto.started = true;
+    if (typeof document.addEventListener === "function") {
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    }
+    scheduleAutoRefresh();
+  }
+
+  // Exposed for tests / debugging (config + manual trigger).
+  window.__scrumbanAutoRefresh = {
+    intervalMs: AUTO_REFRESH_INTERVAL_MS,
+    debounceMs: VISIBILITY_DEBOUNCE_MS,
+    silentRefresh: silentRefresh,
+    state: auto,
   };
 })();
