@@ -21,6 +21,10 @@ bookmark, or browser.
   responses for ``/mail`` and ``/mail/...`` (gzip upstream HTML is decoded,
   injected, and returned with an accurate ``Content-Length``). Every other
   response is streamed through byte-for-byte unchanged.
+* Silent live auto-refresh: the same HTML injection also adds a
+  dependency-free script (see ``agent_mail_autorefresh.py``) that polls the
+  current page every 60s and quietly swaps ``<main>`` / ``<body>`` when the
+  markup changed, without interrupting typing, dialogs, or text selection.
 
 Stdlib only. Python 3.9+.
 """
@@ -43,6 +47,7 @@ from urllib.parse import unquote, urlsplit
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from agent_mail_common import BearerSource, agent_mail_home, setup_logging  # noqa: E402
+import agent_mail_autorefresh as autorefresh  # noqa: E402
 import agent_mail_pwa as pwa  # noqa: E402
 
 DEFAULT_LISTEN_HOST = "127.0.0.1"
@@ -364,8 +369,8 @@ class ProxyHandler(BaseHTTPRequestHandler):
             except (OSError, EOFError, zlib.error, ValueError):
                 self._passthrough(resp, token, raw, has_length, chunked=False)
                 return
-        out = pwa.inject_pwa_html(html)
-        modified = out is not html and out != html
+        out = autorefresh.inject_autorefresh_html(pwa.inject_pwa_html(html))
+        modified = out != html
 
         self.send_response(resp.status, resp.reason)
         resp_conn_tokens = {
