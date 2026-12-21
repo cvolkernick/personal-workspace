@@ -334,5 +334,86 @@ class TestServerIntegration(unittest.TestCase):
             httpd.server_close()
 
 
+class TestScrumbanPwa(unittest.TestCase):
+    """Installable PWA assets for /scrumban/ (manifest, icons, service worker, HTML tags)."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), dashboard_server.ProjectsHandler)
+        cls.port = cls.httpd.server_address[1]
+        cls.thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+
+    def _get(self, path: str) -> tuple[int, str, bytes, dict]:
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}{path}", timeout=10) as r:
+            return r.status, r.headers.get("Content-Type", ""), r.read(), dict(r.headers)
+
+    def test_manifest(self) -> None:
+        status, ctype, body, _ = self._get("/scrumban/manifest.webmanifest")
+        self.assertEqual(status, 200)
+        self.assertTrue(ctype.startswith("application/manifest+json"), ctype)
+        data = json.loads(body.decode("utf-8"))
+        self.assertEqual(data["name"], "Scrumban Board")
+        self.assertEqual(data["short_name"], "Scrumban")
+        self.assertEqual(data["start_url"], "/scrumban/")
+        self.assertEqual(data["scope"], "/scrumban/")
+        self.assertEqual(data["display"], "standalone")
+        self.assertEqual(data["theme_color"].lower(), "#0b0f14")
+        self.assertEqual(data["background_color"].lower(), "#0b0f14")
+        sizes = {icon["sizes"] for icon in data["icons"]}
+        self.assertIn("192x192", sizes)
+        self.assertIn("512x512", sizes)
+        for icon in data["icons"]:
+            self.assertEqual(icon["type"], "image/png")
+            self.assertTrue(icon["src"].startswith("/scrumban/"))
+
+    def test_icons_are_valid_pngs_with_exact_dimensions(self) -> None:
+        import struct
+
+        expected = {
+            "/scrumban/icon-192.png": (192, 192),
+            "/scrumban/icon-512.png": (512, 512),
+            "/scrumban/apple-touch-icon.png": (180, 180),
+        }
+        for path, dims in expected.items():
+            status, ctype, body, _ = self._get(path)
+            self.assertEqual(status, 200, path)
+            self.assertEqual(ctype, "image/png", path)
+            self.assertEqual(body[:8], b"\x89PNG\r\n\x1a\n", path)
+            self.assertEqual(body[12:16], b"IHDR", path)
+            self.assertEqual(struct.unpack(">II", body[16:24]), dims, path)
+
+    def test_service_worker(self) -> None:
+        status, ctype, body, headers = self._get("/scrumban/sw.js")
+        self.assertEqual(status, 200)
+        self.assertTrue(ctype.startswith("application/javascript"), ctype)
+        self.assertEqual(headers.get("Service-Worker-Allowed"), "/scrumban/")
+        self.assertEqual(headers.get("Cache-Control"), "no-cache")
+        js = body.decode("utf-8")
+        self.assertGreater(len(js.strip()), 0)
+        self.assertIn("addEventListener('fetch'", js)
+        self.assertIn("fetch(req)", js)  # network first
+        self.assertIn("caches.match", js)  # offline fallback only
+        self.assertIn("/api/scrumban", js)
+
+    def test_html_has_pwa_tags_and_registers_service_worker(self) -> None:
+        status, ctype, body, _ = self._get("/scrumban/")
+        self.assertEqual(status, 200)
+        html = body.decode("utf-8")
+        self.assertIn('<link rel="manifest" href="/scrumban/manifest.webmanifest"', html)
+        self.assertIn('<meta name="theme-color" content="#0b0f14"', html)
+        self.assertIn('<link rel="apple-touch-icon" href="/scrumban/apple-touch-icon.png"', html)
+        self.assertIn('<meta name="apple-mobile-web-app-capable" content="yes"', html)
+        self.assertIn('<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"', html)
+        self.assertIn('<meta name="apple-mobile-web-app-title" content="Scrumban"', html)
+        self.assertIn("serviceWorker.register('/scrumban/sw.js'", html)
+        self.assertIn("scope: '/scrumban/'", html)
+
+
 if __name__ == "__main__":
     unittest.main()

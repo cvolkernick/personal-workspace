@@ -16,6 +16,7 @@
   GET  /api/scrumban       — 2D Scrumban board across configured GitHub repos
   POST /api/scrumban/refresh — force conditional ETag refresh of 2D Scrumban
   GET  /scrumban/          — standalone 2D Scrumban board UI
+  GET  /scrumban/manifest.webmanifest, /scrumban/sw.js, /scrumban/icon-*.png — PWA assets
   POST /api/kanban/move    — status-label move when KANBAN_WRITE=1
   GET  /kanban/            — eng board UI
   GET  /api/sprint         — ceremony state + optional Buzz Board columns
@@ -94,6 +95,7 @@ from kanban_board import (  # noqa: E402
     write_enabled as kanban_write_enabled,
 )
 from process_schedule import process_payload  # noqa: E402
+from scrumban_pwa import pwa_response  # noqa: E402
 from scrumban_board import (  # noqa: E402
     ScrumbanAuthError,
     ScrumbanGitHubError,
@@ -208,6 +210,17 @@ class ProjectsHandler(SimpleHTTPRequestHandler):
                 self._json(502, {"ok": False, "error": str(exc)})
             except Exception as exc:
                 self._json(500, {"ok": False, "error": str(exc)})
+            return
+        pwa = pwa_response(parsed_early.path)
+        if pwa is not None:
+            code, ctype, body, extra = pwa
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            for key, value in extra.items():
+                self.send_header(key, value)
+            self.end_headers()
+            self.wfile.write(body)
             return
         if parsed_early.path in ("/scrumban", "/scrumban/"):
             self.path = "/scrumban.html"
