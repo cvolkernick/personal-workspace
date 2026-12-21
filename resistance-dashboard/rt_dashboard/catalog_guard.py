@@ -656,6 +656,14 @@ def guard_plan(
             row["id"] = cid
         used.add(cid)
         if _weight_of(row) is None and not _is_assisted(cat_ex):
+            from .rx_format import catalog_unit_hint as _catalog_unit_hint
+
+            unit_hint = _catalog_unit_hint(cat_ex)
+            if unit_hint:
+                row["weight_unit_hint"] = unit_hint
+                if isinstance(row.get("prescription"), dict):
+                    row["prescription"] = dict(row["prescription"])
+                    row["prescription"]["weight_unit_hint"] = unit_hint
             if cat_ex.get("starting_load") is False:
                 # No invented load. The first log is the first number.
                 rx = dict(row.get("prescription") or {})
@@ -663,6 +671,8 @@ def guard_plan(
                     target["weight_lbs"] = None
                     target["load"] = None
                     target["load_source"] = "unlogged"
+                    if unit_hint:
+                        target["weight_unit_hint"] = unit_hint
                 row.pop("weight_text", None)
                 rx.pop("weight_text", None)
                 row.pop("starting_estimate", None)

@@ -118,6 +118,30 @@ def default_inventory() -> dict:
     return {"ingredients": [], "updated_at": "", "notes": ""}
 
 
+def normalize_prior_targets(raw: Optional[dict]) -> Optional[dict]:
+    """Normalize persisted prior target snapshot for target-shift badge (#1482)."""
+    if not isinstance(raw, dict):
+        return None
+    out: Dict[str, Any] = {}
+    for k in ("calories", "protein_g", "carbs_g", "fat_g"):
+        val = raw.get(k)
+        if val is not None and val != "":
+            try:
+                out[k] = float(val)
+            except (TypeError, ValueError):
+                pass
+    if "calories" not in out:
+        return None
+    phase = _coerce_phase(raw.get("phase")) if "phase" in raw else None
+    if phase is not None:
+        out["phase"] = phase
+    if raw.get("updated_at"):
+        out["updated_at"] = str(raw["updated_at"])
+    if raw.get("changed_at"):
+        out["changed_at"] = str(raw["changed_at"])
+    return out
+
+
 def normalize_targets(raw: Optional[dict]) -> dict:
     t = deepcopy(DEFAULT_TARGETS)
     if raw:
@@ -150,6 +174,10 @@ def normalize_targets(raw: Optional[dict]) -> dict:
             t["notes"] = str(raw["notes"])
         if raw.get("updated_at"):
             t["updated_at"] = str(raw["updated_at"])
+        if isinstance(raw.get("prior_targets"), dict):
+            prior = normalize_prior_targets(raw.get("prior_targets"))
+            if prior is not None:
+                t["prior_targets"] = prior
     # Heal obvious corruption: calorie target looks like a gram value (e.g. fat 45
     # was also written into calories). Recompute from macros when plausible.
     p, c, f = float(t.get("protein_g") or 0), float(t.get("carbs_g") or 0), float(t.get("fat_g") or 0)

@@ -1636,12 +1636,21 @@ def build_muscle_set_report(
         programmed=programmed,
         target_labels=ramp_labels,
     )
+    body_map_week = body_map_regions(
+        sets_by_group={
+            group: float(credits.get(group) or 0) for group in VOLUME_GROUPS
+        },
+        bands=band_map,
+        programmed=programmed,
+        target_labels=ramp_labels,
+    )
     return {
         "week_start": monday,
         "week_end": sunday,
         "window": rolling_7d_window(day),
         "week_window": calendar_week_window(day),
         "body_map": body_map,
+        "body_map_week": body_map_week,
         # Monday-week credits. The planner tiebreak reads these so a
         # rolling display count does not change the weekly plan (#1297).
         "calendar_credits": {

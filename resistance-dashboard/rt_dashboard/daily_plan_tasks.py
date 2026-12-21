@@ -1929,6 +1929,8 @@ class PlannedItem:
     reps: Optional[int] = None
     weight_lbs: Optional[float] = None
     cue: str = ""
+    load_source: str = ""
+    weight_unit_hint: str = ""
 
 
 @dataclass
@@ -2200,12 +2202,19 @@ def _quest_item_fields(it: PlannedItem) -> dict:
                     weight_f = None
             rx = {"weight_lbs": weight_f, "reps": reps_i, "sets": sets_i}
             rx_text = format_rx(weight_f, reps_i, sets_i)
-    return {
+    out_rx: Dict[str, Any] = {
         "name": name or None,
         "rx": rx,
         "rx_text": rx_text,
         "cue": cue or None,
     }
+    ls = str(getattr(it, "load_source", "") or "").strip()
+    if ls:
+        out_rx["load_source"] = ls
+    wuh = str(getattr(it, "weight_unit_hint", "") or "").strip()
+    if wuh:
+        out_rx["weight_unit_hint"] = wuh
+    return out_rx
 
 
 def plan_from_today_board(today: dict, *, day: Optional[str] = None) -> List[PlannedGroup]:
@@ -2301,6 +2310,8 @@ def plan_from_today_board(today: dict, *, day: Optional[str] = None) -> List[Pla
                     reps=reps_n,
                     weight_lbs=weight_f,
                     cue=cue,
+                    load_source=str(ex.get("load_source") or rx_any.get("load_source") or ""),
+                    weight_unit_hint=str(ex.get("weight_unit_hint") or rx_any.get("weight_unit_hint") or ""),
                 )
             )
 
