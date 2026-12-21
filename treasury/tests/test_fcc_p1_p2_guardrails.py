@@ -279,3 +279,118 @@ class TestExclusionsAndP2Cockpit(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
+
+
+class TestSharedXMoneyFreshness(unittest.TestCase):
+    """Runway refresh/stale-badge follow-up: /api/feed-health and /api/runway share one x_money truth."""
+
+    def _pi_bug_snapshot(self, now):
+        fresh = _iso(now - timedelta(minutes=30))
+        return {
+            "coinbase": {"source": "live", "as_of": fresh, "liquid_usdc": 500.0},
+            "robinhood": {"source": "live", "as_of": fresh},
+            "one_card": {"source": "ynab", "as_of": fresh},
+            "rh_checking": {"source": "ynab", "as_of": fresh},
+            "x_money": {"source": "ynab", "as_of": fresh, "cash": 200.0},
+            "expenses": {"source": "google_sheets", "as_of": fresh},
+            "plaid_x_money": {
+                "source": "plaid",
+                "ok": False,
+                "stale": True,
+                "as_of": fresh,
+                "stale_reason": "Plaid X Money was not fetched on this offline run",
+                "accounts": [
+                    {"slot": s, "available": None, "current": None}
+                    for s in ("main", "collateral", "utilities", "auto_fleet")
+                ],
+            },
+        }
+
+    def test_pi_mismatch_x_money_fresh_on_feed_health_but_stale_on_runway(self):
+        from treasury.feed_freshness import x_money_pocket_freshness
+
+        now = datetime.now(timezone.utc)
+        snap = self._pi_bug_snapshot(now)
+        dq = assess_data_quality(snap, ltv=0.0)
+        rows = {r["id"]: r for r in dq["feed_health"]}
+        # Feed health now grades the Plaid pockets the cockpit displays.
+        self.assertTrue(rows["x_money"]["stale"])
+        self.assertEqual(rows["x_money"]["status"], "stale")
+        self.assertEqual(rows["x_money"]["graded_via"], "plaid")
+        self.assertEqual(rows["x_money"]["ynab_status"], "fresh")
+        self.assertEqual(dq["fresh_sources_count"], 5)
+        self.assertEqual(dq["stale_sources_count"], 1)
+
+        cockpit = build_short_term_cockpit(
+            today=date(2026, 12, 21),
+            transactions=[],
+            scheduled=[],
+            bill_events=[],
+            accounts=[],
+            snapshot=snap,
+            sheet_state={"usable": True, "as_of": snap["expenses"]["as_of"]},
+            ynab_stale=False,
+        )
+        self.assertIn("x_money", cockpit["stale_sources"])
+        self.assertEqual(cockpit["completeness_score"], 0.667)
+        shared = x_money_pocket_freshness(snap)
+        self.assertEqual(rows["x_money"]["stale"], shared["stale"])
+        self.assertEqual(
+            "x_money" in cockpit["stale_sources"],
+            bool(dq["x_money_freshness"]["stale"]),
+        )
+        # Pocket rows agree with the badge.
+        for acct in cockpit["accounts"]:
+            if not acct["ring_fenced"]:
+                self.assertEqual(acct["status"], "stale")
+
+    def test_structured_stale_details_have_age_reason_and_action(self):
+        now = datetime.now(timezone.utc)
+        snap = self._pi_bug_snapshot(now)
+        dq = assess_data_quality(snap, ltv=0.0)
+        det = {d["id"]: d for d in dq["stale_details"]}
+        self.assertIn("x_money", det)
+        xm = det["x_money"]
+        self.assertIn("last synced", xm["last_synced_label"])
+        self.assertIn("ET", xm["last_synced_label"])
+        self.assertIn("not fetched", xm["reason"])
+        self.assertIn("Plaid", xm["action"])
+        self.assertTrue(all("detail" in r for r in dq["feed_health"]))
+
+        old = _iso(now - timedelta(days=3))
+        snap2 = self._pi_bug_snapshot(now)
+        snap2.pop("plaid_x_money")
+        snap2["x_money"]["as_of"] = old
+        dq2 = assess_data_quality(snap2, ltv=0.0)
+        xm2 = {d["id"]: d for d in dq2["stale_details"]}["x_money"]
+        self.assertIn("older than 6h threshold", xm2["reason"])
+        self.assertIn("YNAB", xm2["action"])
+
+        cockpit = build_short_term_cockpit(
+            today=date(2026, 12, 21),
+            transactions=[],
+            scheduled=[],
+            bill_events=[],
+            accounts=[],
+            snapshot=snap,
+            sheet_state={"usable": False, "missing": True, "as_of": None},
+            ynab_stale=True,
+            ynab_as_of=old,
+        )
+        ids = [d["id"] for d in cockpit["stale_details"]]
+        self.assertEqual(ids, ["ynab", "expenses_sheet", "x_money"])
+        for d in cockpit["stale_details"]:
+            self.assertTrue(d["reason"])
+            self.assertTrue(d["action"])
+            self.assertTrue(d["last_synced_label"])
+        self.assertEqual(len(cockpit["source_details"]), 3)
+
+    def test_fresh_plaid_pockets_stay_fresh_on_both(self):
+        now = datetime.now(timezone.utc)
+        snap = self._pi_bug_snapshot(now)
+        snap["plaid_x_money"].update({"ok": True, "stale": False, "stale_reason": ""})
+        dq = assess_data_quality(snap, ltv=0.0)
+        rows = {r["id"]: r for r in dq["feed_health"]}
+        self.assertFalse(rows["x_money"]["stale"])
+        self.assertEqual(dq["fresh_sources_count"], 6)
+        self.assertEqual(dq["stale_details"], [])

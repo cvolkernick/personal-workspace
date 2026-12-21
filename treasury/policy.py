@@ -469,6 +469,45 @@ def assess_data_quality(
             }
         )
 
+    # Shared X Money truth: grade the X Money balance the runway cockpit shows
+    # (Plaid pockets when present, else YNAB) so /api/feed-health and
+    # /api/runway can never disagree about x_money.
+    from treasury.feed_freshness import (
+        feed_row_detail,
+        stale_only,
+        x_money_pocket_freshness,
+    )
+
+    xm_detail = x_money_pocket_freshness(snapshot, now=now, stale_after_hours=stale_after_hours)
+    source_details: List[Dict[str, Any]] = []
+    for row in feed_health:
+        if row["id"] == "x_money":
+            row["ynab_as_of"] = row.get("as_of")
+            row["ynab_status"] = row.get("status")
+            row["graded_via"] = xm_detail["via"]
+            row["source"] = xm_detail["source"]
+            row["as_of"] = xm_detail["as_of"]
+            row["age_hours"] = xm_detail["age_hours"]
+            row["stale"] = xm_detail["stale"]
+            row["status"] = xm_detail["status"]
+            if xm_detail["stale"]:
+                row["error"] = xm_detail["reason"]
+                stale_labels.add("x_money")
+            else:
+                stale_labels.discard("x_money")
+            det = dict(xm_detail)
+        elif row["id"] == "plaid_x_money" and xm_detail["via"] == "plaid":
+            # Same block the cockpit reads: keep the Plaid row consistent too.
+            row["stale"] = xm_detail["stale"]
+            row["status"] = xm_detail["status"]
+            det = feed_row_detail(row, stale_after_hours=stale_after_hours)
+            if xm_detail["stale"]:
+                det = dict(det, reason=xm_detail["reason"], action=xm_detail["action"])
+        else:
+            det = feed_row_detail(row, stale_after_hours=stale_after_hours)
+        row["detail"] = det
+        source_details.append(det)
+
     # Honest completeness score: manual fields filled / total + FRESH live sources / 6.
     # Stale or errored feeds never inflate completeness_score toward 1.0.
     manual_total = len(MANUAL_FIELDS)
@@ -505,6 +544,9 @@ def assess_data_quality(
         "stale_sources_count": len(stale_labels),
         "total_sources_count": 6,
         "feed_health": feed_health,
+        "source_details": source_details,
+        "stale_details": stale_only(source_details),
+        "x_money_freshness": xm_detail,
         "blocked_writes_count": len(blocked_writes),
         "blocked_writes": blocked_writes,
         "missing_manual_fields": missing_manual,

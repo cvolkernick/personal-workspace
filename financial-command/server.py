@@ -1239,6 +1239,40 @@ class FCCHandler(SimpleHTTPRequestHandler):
                 ev = doc.get("evaluation") if isinstance(doc.get("evaluation"), dict) else {}
                 snap = doc.get("snapshot") if isinstance(doc.get("snapshot"), dict) else {}
                 dq = ev.get("data_quality") if isinstance(ev.get("data_quality"), dict) else {}
+                # Recompute feed health from the snapshot on every read so the
+                # ages are current and writers that omit feed_health (e.g. a
+                # treasury run from an older checkout) cannot blank the panel.
+                # Falls back to the stored block if recomputation fails.
+                if snap:
+                    try:
+                        from treasury.policy import assess_data_quality
+
+                        ltv_in = (ev.get("inputs") or {}).get("ltv") if isinstance(ev.get("inputs"), dict) else None
+                        fresh_dq = assess_data_quality(
+                            snap,
+                            ltv=float(ltv_in) if isinstance(ltv_in, (int, float)) else None,
+                        )
+                        if isinstance(fresh_dq, dict) and fresh_dq.get("feed_health"):
+                            merged = dict(dq)
+                            for k in (
+                                "status",
+                                "completeness_score",
+                                "fresh_sources_count",
+                                "stale_sources_count",
+                                "total_sources_count",
+                                "feed_health",
+                                "stale",
+                                "warnings",
+                                "source_details",
+                                "stale_details",
+                                "x_money_freshness",
+                            ):
+                                if k in fresh_dq:
+                                    merged[k] = fresh_dq[k]
+                            merged["recomputed_at_read"] = True
+                            dq = merged
+                    except Exception as dq_err:  # noqa: BLE001 — never break feed-health
+                        dq = dict(dq, recompute_error=str(dq_err)[:200])
                 blocked = load_blocked_write_log()[-50:]
                 self._json(
                     200,
@@ -1256,6 +1290,10 @@ class FCCHandler(SimpleHTTPRequestHandler):
                         "blocked_writes": blocked,
                         "ring_fenced_liquidity": ev.get("ring_fenced_liquidity")
                         or compute_ring_fenced_liquidity(snap),
+                        "source_details": dq.get("source_details") or [],
+                        "stale_details": dq.get("stale_details") or [],
+                        "x_money_freshness": dq.get("x_money_freshness"),
+                        "recomputed_at_read": bool(dq.get("recomputed_at_read")),
                     },
                 )
             except Exception as e:

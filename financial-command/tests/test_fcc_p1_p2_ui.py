@@ -83,6 +83,60 @@ class TestFccFeedHealthApi(unittest.TestCase):
             self.assertIn(feat, health["features"])
 
 
+class TestRunwayRefreshAndStaleBadges(unittest.TestCase):
+    """Chris live UX feedback: Refresh feedback + self-explanatory stale badges."""
+
+    def test_runway_refresh_button_feedback(self):
+        self.assertIn('id="refresh-status"', RUNWAY_HTML)
+        self.assertIn('aria-live="polite"', RUNWAY_HTML)
+        self.assertIn("Refreshing…", RUNWAY_HTML)
+        self.assertIn("btn.disabled = true", RUNWAY_HTML)
+        self.assertIn('class="spin"', RUNWAY_HTML)
+        self.assertIn("Checked at ", RUNWAY_HTML)
+        self.assertIn('timeZone: "America/New_York"', RUNWAY_HTML)
+        self.assertIn("reloaded cached snapshot", RUNWAY_HTML)
+        self.assertIn("{ manual: true }", RUNWAY_HTML)
+        # Refresh stays a read of /api/runway (no feed re-pull) and says so.
+        self.assertIn('"/api/runway?days="', RUNWAY_HTML)
+
+    def test_runway_stale_badges_explain_age_reason_action(self):
+        self.assertIn('id="cockpit-stale-details"', RUNWAY_HTML)
+        self.assertIn("c.stale_details", RUNWAY_HTML)
+        self.assertIn("d.last_synced_label", RUNWAY_HTML)
+        self.assertIn("d.reason", RUNWAY_HTML)
+        self.assertIn("d.action", RUNWAY_HTML)
+
+    def test_index_glance_and_feed_health_explain_stale(self):
+        self.assertIn('"glance-stale-details"', INDEX_HTML)
+        self.assertIn("loadLiveFeedHealth", INDEX_HTML)
+        self.assertIn('"/api/feed-health?ts="', INDEX_HTML)
+        self.assertIn("r.detail.reason", INDEX_HTML)
+        self.assertIn("r.detail.action", INDEX_HTML)
+
+
+class TestFeedHealthApiSharedTruth(TestFccFeedHealthApi):
+    def test_feed_health_exposes_structured_details(self):
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/api/feed-health") as resp:
+            self.assertEqual(resp.status, 200)
+            body = json.loads(resp.read().decode("utf-8"))
+        self.assertIn("source_details", body)
+        self.assertIn("stale_details", body)
+        self.assertIn("x_money_freshness", body)
+        if body["feed_health"]:
+            self.assertTrue(body["recomputed_at_read"])
+            for row in body["feed_health"]:
+                self.assertIn("detail", row)
+            xm = body["x_money_freshness"]
+            row = [r for r in body["feed_health"] if r["id"] == "x_money"][0]
+            self.assertEqual(bool(row["stale"]), bool(xm["stale"]))
+            with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/api/runway") as resp:
+                runway = json.loads(resp.read().decode("utf-8"))
+            cockpit = runway.get("cockpit")
+            if isinstance(cockpit, dict) and "stale_sources" in cockpit:
+                self.assertEqual("x_money" in cockpit["stale_sources"], bool(xm["stale"]))
+                self.assertIn("stale_details", cockpit)
+
+
 if __name__ == "__main__":
     unittest.main()
 

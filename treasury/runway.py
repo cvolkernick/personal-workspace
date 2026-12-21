@@ -984,6 +984,7 @@ def build_short_term_cockpit(
     sheet_state: Optional[Dict[str, Any]] = None,
     ynab_stale: bool = False,
     window_days: int = 14,
+    ynab_as_of: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Build P2 7-14 day per-account runway & upcoming-bills cockpit."""
     from treasury.fcc_guardrails import (
@@ -1066,6 +1067,11 @@ def build_short_term_cockpit(
     mondays_7 = sum(1 for i in range(0, 8) if (today + timedelta(days=i)).weekday() == 0)
     mondays_14 = sum(1 for i in range(0, 15) if (today + timedelta(days=i)).weekday() == 0)
 
+    # Shared freshness truth (same helper /api/feed-health uses for x_money).
+    from treasury.feed_freshness import cockpit_source_detail, stale_only, x_money_pocket_freshness
+
+    xm_detail = x_money_pocket_freshness(snapshot or {})
+
     by_slot = xm["by_slot"]
     pocket_rows: List[Dict[str, Any]] = []
     for slot_key in ("main", "assets", "utilities", "auto_fleet"):
@@ -1090,7 +1096,7 @@ def build_short_term_cockpit(
         short_14 = round(max(0.0, -proj_14), 2) if proj_14 is not None else None
         if p["ring_fenced"]:
             status = "ring_fenced"
-        elif avail is None or xm["stale"]:
+        elif avail is None or xm_detail["stale"]:
             status = "stale"
         elif (short_7 or 0.0) > 0:
             status = "red"
@@ -1121,7 +1127,7 @@ def build_short_term_cockpit(
 
     sheet_usable = bool((sheet_state or {}).get("usable", False))
     ynab_sched_zero = len(scheduled or []) == 0
-    xm_fresh = not bool(xm["stale"])
+    xm_fresh = not bool(xm_detail["stale"])
     fresh_pillars = int(not ynab_stale) + int(sheet_usable) + int(xm_fresh)
     cockpit_completeness = round(fresh_pillars / 3.0, 3)
 
@@ -1133,6 +1139,39 @@ def build_short_term_cockpit(
     if not xm_fresh:
         stale_sources.append("x_money")
 
+    sheet_as_of = (sheet_state or {}).get("as_of")
+    sheet_reason = ""
+    if not sheet_usable:
+        ss = sheet_state or {}
+        if ss.get("missing"):
+            sheet_reason = "missing snapshot — Personal Expense Sheet unavailable"
+        elif ss.get("unreachable"):
+            sheet_reason = "expense sheet unreachable"
+        elif ss.get("error"):
+            sheet_reason = str(ss.get("error"))
+    source_details = [
+        cockpit_source_detail(
+            id="ynab",
+            label="YNAB cash feeds",
+            stale=bool(ynab_stale),
+            as_of=ynab_as_of,
+            threshold_hours=6.0,
+            action="Waiting on YNAB sync (treasury sync re-pulls YNAB cash feeds)",
+            source="ynab",
+        ),
+        cockpit_source_detail(
+            id="expenses_sheet",
+            label="Expense Sheet",
+            stale=not sheet_usable,
+            as_of=sheet_as_of,
+            threshold_hours=6.0,
+            missing_reason=sheet_reason,
+            action="Waiting on expense sheet sync (expenses-refresh)",
+            source="google_sheets",
+        ),
+        xm_detail,
+    ]
+
     return {
         "schema_version": 1,
         "window_days": win,
@@ -1141,6 +1180,8 @@ def build_short_term_cockpit(
         "horizon_14d": day_14.isoformat(),
         "completeness_score": cockpit_completeness,
         "stale_sources": stale_sources,
+        "source_details": source_details,
+        "stale_details": stale_only(source_details),
         "ynab_scheduled_count": len(scheduled or []),
         "ynab_scheduled_zero": ynab_sched_zero,
         "expense_sheet_stale": not sheet_usable,
@@ -1373,6 +1414,7 @@ def build_runway(
             sheet_state=sheet_state,
             ynab_stale=bool(ynab_stale),
             window_days=cockpit_days,
+            ynab_as_of=ynab_as_of,
         ),
     }
 

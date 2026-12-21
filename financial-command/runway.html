@@ -69,6 +69,15 @@
     }
     .card h2 { margin: 0 0 0.45rem; font-size: 0.95rem; font-weight: 650; }
     .hint { color: var(--muted); font-size: 0.8rem; margin: 0 0 0.6rem; }
+    .refresh-status { text-align: right; }
+    .refresh-status .bad { color: var(--yellow); }
+    #btn-refresh[disabled] { opacity: 0.7; cursor: progress; }
+    .spin { display: inline-block; width: 0.75em; height: 0.75em; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin 0.7s linear infinite; vertical-align: -0.1em; margin-right: 0.3em; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .stale-explain { margin-top: 0.35rem; font-size: 0.8rem; }
+    .stale-explain li { margin: 0.15rem 0; }
+    .stale-explain .why { color: var(--yellow); }
+    .stale-explain .act { color: var(--muted); }
     .error {
       background: #1a1010; border: 1px solid #5a2a2a; color: var(--red);
       border-radius: 10px; padding: 0.75rem 0.9rem;
@@ -224,6 +233,7 @@
         <a class="btn" href="/fleet/" id="nav-fleet" title="Auto Fleet">Fleet</a>
         <button type="button" class="primary" id="btn-refresh">Refresh</button>
       </div>
+      <div id="refresh-status" class="hint refresh-status" role="status" aria-live="polite" style="margin:0.35rem 0 0"></div>
     </div>
   </div>
 
@@ -605,6 +615,7 @@
       });
 
       const pct = Math.round(Number(c.completeness_score || 0) * 100);
+      const staleDetails = Array.isArray(c.stale_details) ? c.stale_details : [];
       const staleList = Array.isArray(c.stale_sources) && c.stale_sources.length
         ? " · stale: " + c.stale_sources.join(", ")
         : " · all cockpit sources fresh";
@@ -613,7 +624,15 @@
       compEl.innerHTML =
         '<span class="cockpit-badge ' + (pct >= 99 ? "green" : pct >= 50 ? "yellow" : "red") + '">' +
         "Completeness " + pct + "%</span> " +
-        esc(staleList + ynabZero + sheetWarn);
+        esc(staleList + ynabZero + sheetWarn) +
+        (staleDetails.length
+          ? '<ul class="stale-explain" id="cockpit-stale-details">' + staleDetails.map((d) =>
+              "<li><strong>" + esc(d.label || d.id || "") + "</strong>: " +
+              esc(d.last_synced_label || "") +
+              (d.reason ? ' — <span class="why">' + esc(d.reason) + "</span>" : "") +
+              (d.action ? ' <span class="act">→ ' + esc(d.action) + "</span>" : "") +
+              "</li>").join("") + "</ul>"
+          : "");
 
       const is7 = cockpitWin <= 7;
       acctEl.innerHTML = (c.accounts || []).map((a) => {
@@ -706,7 +725,71 @@
       renderChart(data, threshold);
     }
 
-    async function load(days) {
+    function etClock(d) {
+      try {
+        return new Intl.DateTimeFormat("en-US", {
+          timeZone: "America/New_York", hour12: false,
+          hour: "2-digit", minute: "2-digit", second: "2-digit",
+        }).format(d) + " ET";
+      } catch (_) {
+        return d.toISOString().slice(11, 19) + " UTC";
+      }
+    }
+
+    function setRefreshStatus(html, bad) {
+      const el = document.getElementById("refresh-status");
+      if (!el) return;
+      el.innerHTML = bad ? '<span class="bad">' + html + "</span>" : html;
+    }
+
+    function describeCheck(data, feedHealth, checkedAt) {
+      const c = (data && data.cockpit) || {};
+      const details = Array.isArray(c.source_details) ? c.source_details : [];
+      const stale = details.filter((d) => d && d.stale);
+      const when = "Checked at " + etClock(checkedAt);
+      // GET /api/runway only re-reads the saved snapshots; it never re-pulls feeds.
+      let msg = when + " — reloaded cached snapshot (Refresh does not re-pull feeds)";
+      if (!details.length) {
+        const list = Array.isArray(c.stale_sources) ? c.stale_sources : [];
+        msg += list.length ? "; stale: " + list.join(", ") : "; all cockpit sources fresh";
+      } else if (!stale.length) {
+        msg += "; all " + details.length + " cockpit sources fresh";
+      } else {
+        msg += "; " + stale.map((d) =>
+          (d.label || d.id) + " " + (d.last_synced_label || "stale") +
+          (d.reason ? " (" + d.reason + ")" : "") +
+          (d.action ? " — " + d.action : "")).join("; ");
+      }
+      const xm = feedHealth && feedHealth.x_money_freshness;
+      if (xm && details.length) {
+        const cx = details.find((d) => d && d.id === "x_money");
+        if (cx && Boolean(cx.stale) !== Boolean(xm.stale)) {
+          msg += "; note: feed health reports x_money " + (xm.stale ? "stale" : "fresh");
+        }
+      }
+      return { text: msg, bad: stale.length > 0 };
+    }
+
+    async function load(days, opts) {
+      const manual = !!(opts && opts.manual);
+      const btn = document.getElementById("btn-refresh");
+      const btnLabel = btn ? btn.innerHTML : "Refresh";
+      if (manual && btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spin" aria-hidden="true"></span>Refreshing…';
+        setRefreshStatus("Refreshing… reloading cached snapshot", false);
+      }
+      try {
+        await loadInner(days, manual);
+      } finally {
+        if (manual && btn) {
+          btn.disabled = false;
+          btn.innerHTML = btnLabel;
+        }
+      }
+    }
+
+    async function loadInner(days, manual) {
       currentDays = days || currentDays;
       hideError();
       document.getElementById("stale-banner").classList.add("hidden");
@@ -718,8 +801,9 @@
         if (thresholdOverridden && currentThreshold != null) {
           url += "&threshold=" + currentThreshold;
         }
-        const res = await fetch(url);
+        const res = await fetch(url, { cache: "no-store" });
         const data = await res.json();
+        const checkedAt = new Date();
         if (!data || typeof data !== "object") {
           throw new Error("runway contract missing object");
         }
@@ -728,8 +812,16 @@
             (data.error || "Runway failed") +
               ". Live YNAB required (treasury/ynab_sync token). Not a silent empty chart."
           );
+          setRefreshStatus(esc("Checked at " + etClock(checkedAt) + " — runway failed: " + (data.error || "unknown error")), true);
           return;
         }
+        let feedHealth = null;
+        try {
+          const fhRes = await fetch("/api/feed-health?ts=" + Date.now(), { cache: "no-store" });
+          if (fhRes.ok) feedHealth = await fhRes.json();
+        } catch (_) { feedHealth = null; }
+        const desc = describeCheck(data, feedHealth, checkedAt);
+        setRefreshStatus(esc(desc.text), desc.bad);
         if (!Array.isArray(data.daily) || !data.assumptions || !data.ynab) {
           showError("Runway contract diverged from /api/runway (daily/assumptions/ynab). Refusing a partial chart.");
           return;
@@ -753,6 +845,7 @@
         applyPayload(data, currentThreshold);
       } catch (e) {
         showError("Could not load Runway (" + e.message + "). Start FCC: python3 financial-command/server.py");
+        setRefreshStatus(esc("Checked at " + etClock(new Date()) + " — refresh failed: " + e.message), true);
       }
     }
 
@@ -767,7 +860,7 @@
       if (!btn) return;
       load(Number(btn.getAttribute("data-days")));
     });
-    document.getElementById("btn-refresh").addEventListener("click", () => load(currentDays));
+    document.getElementById("btn-refresh").addEventListener("click", () => load(currentDays, { manual: true }));
     document.getElementById("threshold-slider").addEventListener("input", (ev) => {
       thresholdOverridden = true;
       currentThreshold = Number(ev.target.value);
