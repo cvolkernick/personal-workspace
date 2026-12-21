@@ -1,0 +1,468 @@
+(function () {
+  "use strict";
+
+  const state = {
+    data: null,
+    loading: false,
+    error: "",
+    filters: {
+      repo: "",
+      budget: "",
+      priority: "",
+      search: "",
+      showDone: true,
+      showParked: false,
+    },
+  };
+
+  function esc(s) {
+    return String(s ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function isFixtureMode() {
+    try {
+      const p = new URLSearchParams(location.search);
+      return p.get("fixture") === "1" || p.get("fixture") === "true";
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function apiUrl(refresh) {
+    const params = new URLSearchParams();
+    if (refresh) params.set("refresh", "1");
+    if (isFixtureMode()) params.set("fixture", "1");
+    const qs = params.toString();
+    return "/api/scrumban" + (qs ? "?" + qs : "");
+  }
+
+  async function fetchScrumban(refresh) {
+    state.loading = true;
+    state.error = "";
+    renderScrumban();
+    try {
+      let res;
+      if (refresh && !isFixtureMode()) {
+        res = await fetch("/api/scrumban/refresh", { method: "POST" });
+      } else {
+        res = await fetch(apiUrl(refresh));
+      }
+      const json = await res.json();
+      if (!res.ok || !json.ok) {
+        throw new Error(json.error || "HTTP " + res.status);
+      }
+      state.data = json;
+      state.error = "";
+    } catch (err) {
+      state.error = String(err && err.message ? err.message : err);
+    } finally {
+      state.loading = false;
+      renderScrumban();
+    }
+  }
+
+  function matchesFilters(card) {
+    const f = state.filters;
+    if (!f.showParked && card.parked && card.column !== "done") return false;
+    if (!f.showDone && card.column === "done") return false;
+    if (f.repo && card.repo !== f.repo) return false;
+    if (f.budget && card.budget !== f.budget) return false;
+    if (f.priority && card.priority !== f.priority) return false;
+    if (f.search) {
+      const q = f.search.toLowerCase();
+      const hay = (
+        card.title +
+        " " +
+        card.repo +
+        " " +
+        card.repo_short +
+        " #" +
+        card.number +
+        " " +
+        (card.labels || []).join(" ")
+      ).toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  }
+
+  function renderNeedsChris(items) {
+    if (!items || items.length === 0) {
+      return (
+        '<section class="sb-chris sb-chris-empty" aria-label="Needs Chris">' +
+        '<span class="sb-chris-ok">✓ 0 items need Chris</span>' +
+        '<span class="sb-cache-meta">All decisions clear across configured repos</span>' +
+        "</section>"
+      );
+    }
+    const cardsHtml = items
+      .map((it) => {
+        const prioBadge = it.priority
+          ? '<span class="sb-badge sb-prio-' + esc(it.priority) + '">' + esc(it.priority) + "</span>"
+          : "";
+        const riskBadge = it.risk_dangerous
+          ? '<span class="sb-badge sb-risk" title="risk:dangerous">⚠ risk</span>'
+          : "";
+        const reason = it.reason
+          ? '<div class="sb-chris-reason" title="' + esc(it.reason) + '">' + esc(it.reason) + "</div>"
+          : "";
+        return (
+          '<a class="sb-chris-item" href="' + esc(it.url) + '" target="_blank" rel="noopener noreferrer">' +
+          '<div class="sb-chris-item-top">' +
+          prioBadge +
+          '<span class="sb-repo-tag">' + esc(it.repo_short) + "</span>" +
+          '<span class="sb-card-ref">#' + esc(it.number) + "</span>" +
+          riskBadge +
+          "</div>" +
+          '<div class="sb-chris-item-title">' + esc(it.title) + "</div>" +
+          reason +
+          "</a>"
+        );
+      })
+      .join("");
+
+    return (
+      '<section class="sb-chris" aria-label="Needs Chris">' +
+      '<div class="sb-chris-head">' +
+      '<div class="sb-chris-title">Needs Chris <span class="sb-chris-count">' + items.length + "</span></div>" +
+      '<span class="sb-cache-meta">Sorted P0 → P2 · direct GitHub links</span>' +
+      "</div>" +
+      '<div class="sb-chris-list">' + cardsHtml + "</div>" +
+      "</section>"
+    );
+  }
+
+  function renderKpiStrip(data) {
+    const kpi = data.kpi || {};
+    const cols = kpi.columns || {};
+    const budgets = kpi.budgets || {};
+
+    const wipDefs = [
+      { id: "ready", label: "Ready" },
+      { id: "in_progress", label: "In Progress" },
+      { id: "pending_review", label: "Pending Review" },
+      { id: "blocked", label: "Blocked" },
+    ];
+    const colPills = wipDefs
+      .map((d) => {
+        const info = cols[d.id] || { count: 0, limit: null, over: false };
+        const txt = info.limit != null ? info.count + "/" + info.limit : String(info.count);
+        return (
+          '<span class="sb-kpi-pill' + (info.over ? " over" : "") + '">' +
+          esc(d.label) +
+          ' <span class="sb-num">' + esc(txt) + "</span></span>"
+        );
+      })
+      .join("");
+
+    const pools = ["x-ultra", "muse", "antigravity"];
+    const budgetPills = pools
+      .map((p) => {
+        const info = budgets[p] || { count: 0, limit: 2, over: false };
+        return (
+          '<span class="sb-kpi-pill sb-pool-' + esc(p) + (info.over ? " over" : "") + '">' +
+          esc(p) +
+          ' <span class="sb-num">(' + info.count + "/" + info.limit + ")</span></span>"
+        );
+      })
+      .join("");
+
+    return (
+      '<section class="sb-kpi-strip" aria-label="WIP and Execution Budgets">' +
+      '<div class="sb-kpi-group"><span class="sb-kpi-label">WIP</span>' + colPills + "</div>" +
+      '<div class="sb-kpi-group"><span class="sb-kpi-label">Pools</span>' + budgetPills + "</div>" +
+      "</section>"
+    );
+  }
+
+  function renderFilters(data) {
+    const f = state.filters;
+    const repos = data.repos || [];
+    const repoOpts =
+      '<option value="">All repos (' + repos.length + ")</option>" +
+      repos
+        .map((r) => {
+          const sel = f.repo === r.repo ? " selected" : "";
+          return '<option value="' + esc(r.repo) + '"' + sel + ">" + esc(r.short) + " · " + esc(r.repo.split("/")[1] || r.repo) + "</option>";
+        })
+        .join("");
+
+    const budgetOpts = [
+      ["", "All budgets"],
+      ["x-ultra", "budget:x-ultra"],
+      ["muse", "budget:muse"],
+      ["antigravity", "budget:antigravity"],
+    ]
+      .map(([v, lbl]) => '<option value="' + esc(v) + '"' + (f.budget === v ? " selected" : "") + ">" + esc(lbl) + "</option>")
+      .join("");
+
+    const prioOpts = [
+      ["", "All priorities"],
+      ["P0", "P0"],
+      ["P1", "P1"],
+      ["P2", "P2"],
+    ]
+      .map(([v, lbl]) => '<option value="' + esc(v) + '"' + (f.priority === v ? " selected" : "") + ">" + esc(lbl) + "</option>")
+      .join("");
+
+    const cache = data.cache || {};
+    const cacheInfo = cache.fixture
+      ? "Fixture mode"
+      : (cache.hit ? "Cache hit (" + cache.age_seconds + "s)" : "Live fetch") +
+        (cache.etag_hits ? " · " + cache.etag_hits + " ETag 304" : "");
+
+    return (
+      '<section class="sb-filters" aria-label="Board filters">' +
+      '<select id="sb-filter-repo" aria-label="Filter by repo">' + repoOpts + "</select>" +
+      '<select id="sb-filter-budget" aria-label="Filter by budget">' + budgetOpts + "</select>" +
+      '<select id="sb-filter-priority" aria-label="Filter by priority">' + prioOpts + "</select>" +
+      '<input id="sb-filter-search" type="search" placeholder="Search issues, #num, labels…" value="' + esc(f.search) + '" />' +
+      '<label class="sb-chk"><input type="checkbox" id="sb-toggle-done"' + (f.showDone ? " checked" : "") + " /> Done (7d)</label>" +
+      '<label class="sb-chk"><input type="checkbox" id="sb-toggle-parked"' + (f.showParked ? " checked" : "") + " /> Parked (" + (data.kpi ? data.kpi.total_parked : 0) + ")</label>" +
+      '<div class="sb-filters-right">' +
+      '<span class="sb-cache-meta">' + esc(cacheInfo) + "</span>" +
+      '<button type="button" class="sb-btn-refresh" id="sb-btn-refresh"' + (state.loading ? " disabled" : "") + ">" +
+      (state.loading ? "Refreshing…" : "↻ Refresh") +
+      "</button>" +
+      "</div>" +
+      "</section>"
+    );
+  }
+
+  function renderCard(card) {
+    const badges = [];
+    if (card.priority) {
+      badges.push('<span class="sb-badge sb-prio-' + esc(card.priority) + '">' + esc(card.priority) + "</span>");
+    }
+    if (card.budget) {
+      badges.push('<span class="sb-badge sb-budget-' + esc(card.budget) + '">' + esc(card.budget) + "</span>");
+    }
+    if (card.estimate) {
+      badges.push('<span class="sb-badge sb-est">' + esc(card.estimate) + "</span>");
+    }
+    if (card.risk_dangerous) {
+      badges.push('<span class="sb-badge sb-risk" title="risk:dangerous">⚠</span>');
+    }
+    if (card.parked) {
+      badges.push('<span class="sb-badge sb-parked">parked</span>');
+    }
+    if (card.age_warning) {
+      const lvl = card.age_warning.level === "red" ? "sb-age-red" : "sb-age-amber";
+      badges.push(
+        '<span class="sb-badge ' + lvl + '" title="' + esc(card.age_warning.reason) + '">⏱ ' + esc(card.age_warning.label) + "</span>"
+      );
+    }
+
+    const prs = card.linked_prs || [];
+    const prsHtml = prs.length
+      ? '<div class="sb-prs">' +
+        prs
+          .map((pr) => {
+            const ci = pr.ci_state || "unknown";
+            const draft = pr.draft ? " draft" : "";
+            return (
+              '<a class="sb-pr-link" href="' + esc(pr.url) + '" target="_blank" rel="noopener noreferrer" title="' + esc(pr.title) + ' (CI: ' + esc(ci) + ')">' +
+              '<span class="sb-ci-dot sb-ci-' + esc(ci) + '"></span>' +
+              "PR #" + esc(pr.number) + draft +
+              "</a>"
+            );
+          })
+          .join("") +
+        "</div>"
+      : "";
+
+    const cls =
+      "sb-card" +
+      (card.parked ? " sb-card-parked" : "") +
+      (card.needs_chris ? " sb-card-chris" : "");
+
+    return (
+      '<article class="' + cls + '">' +
+      '<div class="sb-card-head">' +
+      '<a class="sb-card-ref" href="' + esc(card.url) + '" target="_blank" rel="noopener noreferrer">' +
+      '<span class="sb-repo-tag">' + esc(card.repo_short) + "</span>" +
+      "#" + esc(card.number) +
+      "</a>" +
+      "</div>" +
+      '<a class="sb-card-title" href="' + esc(card.url) + '" target="_blank" rel="noopener noreferrer" title="' + esc(card.title) + '">' +
+      esc(card.title) +
+      "</a>" +
+      (badges.length ? '<div class="sb-badges">' + badges.join("") + "</div>" : "") +
+      prsHtml +
+      "</article>"
+    );
+  }
+
+  function renderMatrix(data) {
+    const f = state.filters;
+    const allCols = data.columns || [];
+    const cols = f.showDone ? allCols : allCols.filter((c) => c.id !== "done");
+    const lanes = data.lanes || [];
+    const filteredCards = (data.cards || []).filter(matchesFilters);
+
+    const byCell = new Map();
+    const colTotals = {};
+    const laneTotals = {};
+    for (const c of cols) colTotals[c.id] = 0;
+    for (const l of lanes) laneTotals[l.id] = 0;
+
+    for (const card of filteredCards) {
+      const key = card.lane + "::" + card.column;
+      if (!byCell.has(key)) byCell.set(key, []);
+      byCell.get(key).push(card);
+      if (colTotals[card.column] != null) colTotals[card.column] += 1;
+      if (laneTotals[card.lane] != null) laneTotals[card.lane] += 1;
+    }
+
+    const kpiCols = (data.kpi && data.kpi.columns) || {};
+    const headCells =
+      '<th class="sb-col-lane">Swimlane</th>' +
+      cols
+        .map((col) => {
+          const info = kpiCols[col.id] || {};
+          const over = info.over ? " over" : "";
+          const cnt = colTotals[col.id] || 0;
+          const lbl = info.limit != null ? cnt + "/" + info.limit : String(cnt);
+          return (
+            '<th><div class="sb-th-inner"><span>' +
+            esc(col.title) +
+            '</span><span class="sb-th-count' + over + '">' +
+            esc(lbl) +
+            "</span></div></th>"
+          );
+        })
+        .join("");
+
+    const rowsHtml = lanes
+      .filter((lane) => lane.id !== "unassigned" || (laneTotals[lane.id] || 0) > 0)
+      .map((lane) => {
+        const laneTotal = laneTotals[lane.id] || 0;
+        const cells = cols
+          .map((col) => {
+            const list = byCell.get(lane.id + "::" + col.id) || [];
+            const cellCls =
+              "sb-cell" +
+              (col.id === "done" ? " sb-cell-done" : "") +
+              (col.id === "blocked" ? " sb-cell-blocked" : "");
+            if (!list.length) {
+              return '<td class="' + cellCls + '"><div class="sb-cell-empty">—</div></td>';
+            }
+            return (
+              '<td class="' + cellCls + '"><div class="sb-cards">' +
+              list.map(renderCard).join("") +
+              "</div></td>"
+            );
+          })
+          .join("");
+
+        return (
+          "<tr>" +
+          '<td class="sb-col-lane sb-lane-cell">' +
+          '<div class="sb-lane-name">' + esc(lane.title) + "</div>" +
+          '<div class="sb-lane-id">' + esc(lane.id) + "</div>" +
+          '<div class="sb-lane-total">' + laneTotal + (laneTotal === 1 ? " issue" : " issues") + "</div>" +
+          "</td>" +
+          cells +
+          "</tr>"
+        );
+      })
+      .join("");
+
+    return (
+      '<div class="sb-matrix-scroll">' +
+      '<table class="sb-table' + (f.showDone ? "" : " sb-hide-done") + '">' +
+      "<thead><tr>" + headCells + "</tr></thead>" +
+      "<tbody>" + rowsHtml + "</tbody>" +
+      "</table>" +
+      "</div>"
+    );
+  }
+
+  function bindEvents(root) {
+    const repoSel = root.querySelector("#sb-filter-repo");
+    const budgetSel = root.querySelector("#sb-filter-budget");
+    const prioSel = root.querySelector("#sb-filter-priority");
+    const searchInp = root.querySelector("#sb-filter-search");
+    const doneChk = root.querySelector("#sb-toggle-done");
+    const parkedChk = root.querySelector("#sb-toggle-parked");
+    const refreshBtn = root.querySelector("#sb-btn-refresh");
+
+    if (repoSel) repoSel.onchange = (e) => { state.filters.repo = e.target.value; renderScrumban(); };
+    if (budgetSel) budgetSel.onchange = (e) => { state.filters.budget = e.target.value; renderScrumban(); };
+    if (prioSel) prioSel.onchange = (e) => { state.filters.priority = e.target.value; renderScrumban(); };
+    if (searchInp) {
+      searchInp.oninput = (e) => {
+        const pos = e.target.selectionStart;
+        state.filters.search = e.target.value;
+        renderScrumban();
+        const nextInp = root.querySelector("#sb-filter-search");
+        if (nextInp) {
+          nextInp.focus();
+          try { nextInp.setSelectionRange(pos, pos); } catch (_) {}
+        }
+      };
+    }
+    if (doneChk) doneChk.onchange = (e) => { state.filters.showDone = e.target.checked; renderScrumban(); };
+    if (parkedChk) parkedChk.onchange = (e) => { state.filters.showParked = e.target.checked; renderScrumban(); };
+    if (refreshBtn) refreshBtn.onclick = () => fetchScrumban(true);
+  }
+
+  function renderScrumban() {
+    const root = document.getElementById("scrumban-root");
+    if (!root) return;
+
+    if (state.error && !state.data) {
+      root.innerHTML =
+        '<div class="sb-warn-bar">Unable to load 2D Scrumban board: ' +
+        esc(state.error) +
+        ' <button type="button" class="sb-btn-refresh" id="sb-btn-retry" style="margin-left:0.5rem">Retry</button></div>';
+      const retry = root.querySelector("#sb-btn-retry");
+      if (retry) retry.onclick = () => fetchScrumban(true);
+      return;
+    }
+
+    if (!state.data) {
+      root.innerHTML = '<div class="empty">Loading 2D Scrumban board across repos…</div>';
+      return;
+    }
+
+    const data = state.data;
+    const errEntries = Object.entries(data.repo_errors || {});
+    const errHtml = errEntries.length
+      ? '<div class="sb-warn-bar">Partial repo fetch warning: ' +
+        errEntries.map(([r, msg]) => esc(r) + " (" + esc(msg) + ")").join(" · ") +
+        "</div>"
+      : "";
+
+    const tabBadge = document.getElementById("board-tab-count");
+    if (tabBadge && data.kpi) {
+      const n = data.kpi.total_needs_chris || 0;
+      tabBadge.textContent = String(n);
+      tabBadge.hidden = n <= 0;
+    }
+
+    root.innerHTML =
+      '<div class="sb-wrap">' +
+      renderNeedsChris(data.needs_chris) +
+      renderKpiStrip(data) +
+      renderFilters(data) +
+      errHtml +
+      renderMatrix(data) +
+      "</div>";
+
+    bindEvents(root);
+  }
+
+  window.loadScrumbanBoard = function loadScrumbanBoard(forceRefresh) {
+    if (state.loading) return;
+    if (!state.data || forceRefresh) {
+      fetchScrumban(Boolean(forceRefresh));
+    } else {
+      renderScrumban();
+    }
+  };
+})();

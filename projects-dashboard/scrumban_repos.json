@@ -1,0 +1,50 @@
+{
+  "repos": [
+    {
+      "repo": "cvolkernick/personal-workspace",
+      "short": "pw",
+      "default_lane": "unassigned"
+    },
+    {
+      "repo": "cvolkernick/panamerica-auto-rentals",
+      "short": "panamerica",
+      "default_lane": "lane:panamerica"
+    },
+    {
+      "repo": "cvolkernick/booking-engine",
+      "short": "booking",
+      "default_lane": "lane:panamerica"
+    },
+    {
+      "repo": "cvolkernick/gethelpfrom-ai",
+      "short": "gethelp",
+      "default_lane": "lane:ventures"
+    },
+    {
+      "repo": "cvolkernick/mikrafts",
+      "short": "mikrafts",
+      "default_lane": "lane:ventures"
+    },
+    {
+      "repo": "cvolkernick/atlasgo-demo",
+      "short": "atlasgo",
+      "default_lane": "lane:ventures"
+    },
+    {
+      "repo": "cvolkernick/1cd-app-stripe",
+      "short": "1cd",
+      "default_lane": "lane:ventures"
+    }
+  ],
+  "wip_limits": {
+    "ready": 10,
+    "in_progress": 6,
+    "pending_review": 6,
+    "blocked": 3
+  },
+  "budget_limits": {
+    "x-ultra": 2,
+    "muse": 2,
+    "antigravity": 2
+  }
+}

@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>2D Scrumban Board — projects-dashboard</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/scrumban.css" />
+  <style>
+    :root {
+      --bg: #0b0f14;
+      --panel: #121a22;
+      --border: #1e2a36;
+      --text: #e7eef5;
+      --muted: #8aa0b5;
+      --green: #3dd68c;
+      --yellow: #f5c542;
+      --red: #ff6b6b;
+      --accent: #5b9fd4;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      background: radial-gradient(1200px 600px at 10% -10%, #152033 0%, var(--bg) 55%);
+      color: var(--text);
+      min-height: 100vh;
+      line-height: 1.45;
+    }
+    header.sb-page-head {
+      padding: 0.75rem 1.25rem;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      background: rgba(11, 15, 20, 0.85);
+    }
+    header.sb-page-head h1 {
+      margin: 0;
+      font-size: 1.1rem;
+      font-weight: 700;
+      letter-spacing: -0.015em;
+    }
+    header.sb-page-head .sub {
+      color: var(--muted);
+      font-size: 0.8rem;
+    }
+    .sb-nav-links {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+    .sb-nav-links a {
+      color: var(--text);
+      text-decoration: none;
+      font-size: 0.82rem;
+      font-weight: 600;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 0.35rem 0.7rem;
+    }
+    .sb-nav-links a:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+    main.sb-page-main {
+      padding: 0.9rem 1.2rem 1.8rem;
+      max-width: 1800px;
+      margin: 0 auto;
+    }
+    .empty {
+      color: var(--muted);
+      padding: 2rem;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <header class="sb-page-head">
+    <div>
+      <h1>2D Scrumban Board</h1>
+      <div class="sub">Read-only GitHub Issues projection across cvolkernick repos · 60s ETag cache</div>
+    </div>
+    <nav class="sb-nav-links" aria-label="Dashboard navigation">
+      <a href="/?tab=board">Full Dashboard</a>
+      <a href="/?tab=status">Status</a>
+      <a href="/kanban/">Legacy Eng Board</a>
+    </nav>
+  </header>
+  <main class="sb-page-main">
+    <div id="scrumban-root"><div class="empty">Loading 2D Scrumban board…</div></div>
+  </main>
+  <script src="/scrumban.js"></script>
+  <script>
+    if (window.loadScrumbanBoard) window.loadScrumbanBoard(false);
+  </script>
+</body>
+</html>
