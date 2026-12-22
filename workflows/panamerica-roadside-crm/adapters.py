@@ -902,7 +902,15 @@ def build_adapters(
             alerter=RecordingAlerter(dry_run=True),
             geocoder=geocoder or FakeGeocoder(),
         )
-    live_drive = drive or LiveDrive(cfg.google_drive_token, cfg.drive_folder_id)
+    if drive is None:
+        from drive_auth import DriveAuthError, resolve_drive_token
+
+        try:
+            token = resolve_drive_token(cfg.google_drive_token)
+        except DriveAuthError as exc:
+            raise ExternalSendError(str(exc)) from exc
+        drive = LiveDrive(token, cfg.drive_folder_id)
+    live_drive = drive
     live_ocr = ocr or VisionOcr(api_key=cfg.vision_api_key, downloader=live_drive)
     return Adapters(
         drive=live_drive,
