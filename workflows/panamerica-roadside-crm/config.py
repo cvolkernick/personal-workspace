@@ -120,11 +120,20 @@ class Config:
             "sms_from": LINE_904,
             "voice_from": LINE_906,
             "drive_token_set": bool(self.google_drive_token),
+            "drive_refresh_configured": _drive_refresh_configured(),
             "vision_key_set": bool(self.vision_api_key),
             "alert_webhook_set": bool(self.alert_webhook),
             "webhook_secret_set": bool(self.webhook_secret),
             "canonical_store": self.backend or "file",
         }
+
+
+def _drive_refresh_configured() -> bool:
+    try:
+        from drive_auth import refresh_configured
+    except ImportError:  # pragma: no cover
+        return False
+    return refresh_configured()
 
 
 class LiveBlocked(RuntimeError):

@@ -138,3 +138,21 @@ matured). `run.variant_report` is the post-SMS snapshot.
 ```bash
 python3 -m unittest discover -s workflows/panamerica-roadside-crm/tests -v
 ```
+
+## Durable Drive auth
+
+Live runs (`--live daily-pass`, `--live sms-batch`) need Drive access. A static
+`GOOGLE_DRIVE_ACCESS_TOKEN` expires after about an hour. Instead, store an OAuth
+refresh token once and the pipeline mints a fresh access token on every live run
+(`drive_auth.py`).
+
+- Token file (mode 600): `~/.config/panamerica-roadside-crm/drive-token.json`
+  with `client_id`, `client_secret`, `refresh_token`. Override with
+  `PANAMERICA_ROADSIDE_DRIVE_TOKEN_FILE`. Or set `GOOGLE_DRIVE_REFRESH_TOKEN` +
+  `GOOGLE_DRIVE_CLIENT_ID` + `GOOGLE_DRIVE_CLIENT_SECRET`.
+- One-time consent: `drive_oauth_setup.py url` then
+  `drive_oauth_setup.py exchange --redirect-url ...`. Sign in as the folder owner
+  `cvolkern@gmail.com`; scope `https://www.googleapis.com/auth/drive` (the daily
+  pass moves root photos into dated subfolders, so read-only is not enough).
+- Read-only probe: `python3 run.py drive-check` mints a token and lists the
+  intake folder. It never writes Drive or the store and never sends SMS.

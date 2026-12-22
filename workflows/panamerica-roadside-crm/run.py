@@ -168,8 +168,62 @@ def build_parser() -> argparse.ArgumentParser:
     srv.add_argument("--port", type=int, default=8789)
     srv.set_defaults(func=cmd_serve)
     sub.add_parser("status", help="Counts + redacted config + needs-info queue").set_defaults(func=cmd_status)
+    sub.add_parser(
+        "drive-check",
+        help="Read-only: mint a Drive token and list the intake folder (no writes, no SMS)",
+    ).set_defaults(func=cmd_drive_check)
     return p
 
+
+
+def cmd_drive_check(args: argparse.Namespace) -> int:
+    """Read-only Drive auth probe. Never writes Drive, the store, or sends SMS."""
+    import urllib.parse
+
+    from adapters import DRIVE_FILES_URL, ExternalSendError, LiveDrive, _http_json
+    from drive_auth import DriveAuthError, refresh_configured, resolve_drive_token
+
+    cfg = _cfg(args)
+    try:
+        token = resolve_drive_token(cfg.google_drive_token)
+    except DriveAuthError as exc:
+        _json({"ok": False, "auth_source": "refresh_token", "error": str(exc)})
+        return 1
+    source = "refresh_token" if refresh_configured() else ("static_access_token" if token else "none")
+    try:
+        drive = LiveDrive(token, cfg.drive_folder_id)
+        meta = _http_json(
+            f"{DRIVE_FILES_URL}/{urllib.parse.quote(cfg.drive_folder_id)}"
+            "?fields=id,name,mimeType,owners(emailAddress)&supportsAllDrives=true",
+            payload=None,
+            headers={"authorization": f"Bearer {token}"},
+            method="GET",
+        )
+        children = drive._list_children(cfg.drive_folder_id)
+    except ExternalSendError as exc:
+        _json({"ok": False, "auth_source": source, "error": str(exc)})
+        return 1
+    folders = [c for c in children if c.get("mimeType") == "application/vnd.google-apps.folder"]
+    images = [
+        c
+        for c in children
+        if str(c.get("mimeType") or "").startswith("image/")
+        or str(c.get("name") or "").lower().endswith((".jpg", ".jpeg", ".png", ".heic"))
+    ]
+    return _json(
+        {
+            "ok": True,
+            "read_only": True,
+            "auth_source": source,
+            "folder_id": meta.get("id"),
+            "folder_name": meta.get("name"),
+            "owners": [o.get("emailAddress") for o in meta.get("owners") or []],
+            "children": len(children),
+            "subfolders": len(folders),
+            "loose_root_images": len(images),
+            "sms_sent": 0,
+        }
+    )
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
