@@ -317,6 +317,32 @@ def pick_x_money_account(
     return None
 
 
+# X Money 3326 was renamed Collateral -> Assets on 2026-12-15. Config still pins
+# the space by the legacy name "Collateral", so match either name (or last-4
+# 3326) and never let the rename drop the pocket from x_money.spaces.
+_X_MONEY_SPACE_ALIASES: Tuple[Tuple[str, ...], ...] = (
+    ("collateral", "assets", "3326"),
+)
+
+
+def _space_aliases(want_low: str) -> Tuple[str, ...]:
+    for group in _X_MONEY_SPACE_ALIASES:
+        if any(alias in want_low for alias in group):
+            return group
+    return ()
+
+
+def _space_name_hit(name: str, want_low: str) -> bool:
+    low = name.lower()
+    if low == want_low or low.startswith(want_low) or want_low in low:
+        return True
+    n4 = account_last4(name)
+    for alias in _space_aliases(want_low):
+        if alias == n4 or (not alias.isdigit() and alias in low):
+            return True
+    return False
+
+
 def pick_x_money_spaces(
     accounts: List[Dict[str, Any]],
     space_names: Optional[Iterable[str]] = None,
@@ -348,7 +374,7 @@ def pick_x_money_spaces(
             if a.get("type") not in ("checking", "cash", "savings", None):
                 continue
             low = name.lower()
-            if low == want_low or low.startswith(want_low) or want_low in low:
+            if _space_name_hit(name, want_low):
                 match = a
                 break
             if want_last4 and n4 == want_last4:
