@@ -120,8 +120,8 @@ class TestDynamicWaterfall(unittest.TestCase):
         self.assertEqual(float(dep["macro_sleeves"]["stocks_growth"]["pct"]), 60.0)
         self.assertEqual(float(dep["macro_sleeves"]["sound_money"]["pct"]), 40.0)
         expected = {
-            "autonomy_robotics": 20.0,
-            "ai_infra": 20.0,
+            "core_frontier": 30.0,
+            "ai_infra": 10.0,
             "cybersecurity": 10.0,
             "energy": 10.0,
             "btc_digital_credit": 35.0,
@@ -157,7 +157,7 @@ class TestDynamicWaterfall(unittest.TestCase):
         ]
         held = {
             "STRC": Decimal("400"), "GLDM": Decimal("50"),
-            "TSLA": Decimal("210"), "SPCX": Decimal("100"),
+            "TSLA": Decimal("210"), "SPCX": Decimal("110"),  # core_frontier $320 >= 30% floor
             "PLTR": Decimal("100"), "CCJ": Decimal("100"),
         }
         legs, report = broker.allocate_dynamic_waterfall(
@@ -182,19 +182,20 @@ class TestDynamicWaterfall(unittest.TestCase):
 
     def test_first_time_watchlist_ticker_auto_buys_end_to_end_without_approval_card(self):
         # META is a first-time watchlist ticker in the AI Infrastructure dynamic pool (not currently held)
+        # core_frontier TSLA+SPCX = $320 >= 30% floor, so stock money goes to ai_infra.
         positions = [
             pos("STRC", 1, 400), pos("GLDM", 1, 50),
-            pos("TSLA", 1, 215), pos("NVDA", 1, 55),
+            pos("TSLA", 1, 225), pos("NVDA", 1, 55),
             pos("PLTR", 1, 105), pos("CCJ", 1, 105),
-            pos("SPCX", 1, 105),  # AI Infrastructure is $160 vs ~$210 target -> biggest Stocks gap
+            pos("SPCX", 1, 105),  # ai_infra holds NVDA $55 -> biggest remaining Stocks gap
         ]
         proposed = [
             {"symbol": "META", "side": "buy", "notional_usd": 30, "purpose": "deploy"},
-            {"symbol": "SPCX", "side": "buy", "notional_usd": 20, "purpose": "deploy"},
+            {"symbol": "AMZN", "side": "buy", "notional_usd": 20, "purpose": "deploy"},
         ]
         client = FakeClient(bp=50.0)
         orders, info = self._plan(proposed, snap(50.0, positions), client=client)
-        self.assertEqual({o["symbol"]: o["notional_usd"] for o in orders}, {"META": 30.0, "SPCX": 20.0})
+        self.assertEqual({o["symbol"]: o["notional_usd"] for o in orders}, {"META": 30.0, "AMZN": 20.0})
         self.assertEqual(info["pending_approvals"], [])
 
         # Gate + submit first-time watchlist ticker META automatically (no approval card)
@@ -206,7 +207,7 @@ class TestDynamicWaterfall(unittest.TestCase):
             out = broker.submit(gated, client=client, policy_path=self.policy, ledger_path=self.ledger, now=NOW)
             self.assertEqual(out["status"], "placed", out)
         placed_syms = [p["symbol"] for _, p in client.placed]
-        self.assertEqual(sorted(placed_syms), ["META", "SPCX"])
+        self.assertEqual(sorted(placed_syms), ["AMZN", "META"])
         self.assertTrue(all(p["side"] == "buy" for _, p in client.placed))
 
     def test_locked_2026_12_20_meta_and_be_active_rklb_removed(self):
@@ -230,9 +231,12 @@ class TestDynamicWaterfall(unittest.TestCase):
 
     def test_be_eligible_in_energy_pool_and_not_blocked_by_gate(self):
         # Energy empty -> Energy wins Level 2; BE is an eligible Energy candidate.
+        # ai_infra held at its 10% target (NVDA) so it does not tie with empty Energy
+        # (2026-12-21: SPCX counts toward core_frontier, not ai_infra).
         positions = [
             pos("STRC", 1, 400), pos("GLDM", 1, 50),
             pos("TSLA", 1, 210), pos("SPCX", 1, 210),
+            pos("NVDA", 1, 100),
             pos("PLTR", 1, 105),
         ]
         proposed = [{"symbol": "BE", "side": "buy", "notional_usd": 50, "purpose": "deploy"}]
@@ -246,9 +250,11 @@ class TestDynamicWaterfall(unittest.TestCase):
         self.assertEqual(len(res.allowed), 1)
 
     def test_legacy_sub_sleeve_tags_map_to_locked_pools(self):
-        self.assertEqual(broker._entry_sub_sleeve({"symbol": "X", "sub_sleeve": "autonomy"}), "autonomy_robotics")
+        self.assertEqual(broker._entry_sub_sleeve({"symbol": "X", "sub_sleeve": "autonomy"}), "core_frontier")
+        self.assertEqual(broker._entry_sub_sleeve({"symbol": "X", "sub_sleeve": "autonomy_robotics"}), "core_frontier")
+        self.assertEqual(broker._entry_sub_sleeve({"symbol": "X", "sub_sleeve": "core_frontier"}), "core_frontier")
         self.assertEqual(broker._entry_sub_sleeve({"symbol": "X", "sub_sleeve": "ai_defense"}), "cybersecurity")
-        self.assertEqual(broker._entry_sub_sleeve({"symbol": "X", "sub_sleeve": "space"}), "ai_infra")
+        self.assertEqual(broker._entry_sub_sleeve({"symbol": "X", "sub_sleeve": "space"}), "core_frontier")
         self.assertEqual(broker._entry_sub_sleeve({"symbol": "X", "sub_sleeve": "pure_ai"}), "ai_infra")
         self.assertEqual(broker._entry_sub_sleeve({"symbol": "X", "theme": "ai_stack"}), "ai_infra")
 

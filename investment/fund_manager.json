@@ -178,7 +178,7 @@
     "stocks_growth_pct": 0.6,
     "band_pct": 0.05,
     "cash_is_unallocated": true,
-    "notes": "Modernized 60/40. Level 1: Stocks 60% vs Sound Money & Digital Credit 40% (BTC + digital credit 35% + GLDM 5%). Level 2: most underweight sub-sleeve; every Stocks sub-sleeve is a dynamic pool (Autonomy & Robotics 20%, AI Infrastructure 20%, Cybersecurity 10%, Energy 10%; Chris 2026-12-20 locked Agentic Fund sleeve structure (relayed by Grok): Stocks 60% = Autonomy & Robotics (autonomy_robotics) 20 / AI Infrastructure (ai_infra) 20 / Cybersecurity (cybersecurity) 10 / Energy (energy) 10; Sound Money 40% = BTC+DC 35 + GLDM 5 unchanged. RKLB removed; META added to AI Infrastructure; BE unblocked and active in Energy.) Level 3: point-in-time ticker selection across current holdings + watchlist candidates tagged to the winning sub-sleeve, splitting new capital across one or more names at dynamic weights. Auto-buy with NO per-buy approval card, including first-time watchlist tickers. Strictly buy-only from new deposits; no sells. Cash counts as unallocated until deployed.",
+    "notes": "Modernized 60/40. Level 1: Stocks 60% vs Sound Money & Digital Credit 40% (BTC + digital credit 35% + GLDM 5%). Level 2: most underweight sub-sleeve; every Stocks sub-sleeve is a dynamic pool (Autonomy & Robotics 20%, AI Infrastructure 20%, Cybersecurity 10%, Energy 10%; Chris 2026-12-20 locked Agentic Fund sleeve structure (relayed by Grok): Stocks 60% = Autonomy & Robotics (autonomy_robotics) 20 / AI Infrastructure (ai_infra) 20 / Cybersecurity (cybersecurity) 10 / Energy (energy) 10; Sound Money 40% = BTC+DC 35 + GLDM 5 unchanged. RKLB removed; META added to AI Infrastructure; BE unblocked and active in Energy.) Level 3: point-in-time ticker selection across current holdings + watchlist candidates tagged to the winning sub-sleeve, splitting new capital across one or more names at dynamic weights. Auto-buy with NO per-buy approval card, including first-time watchlist tickers. Strictly buy-only from new deposits; no sells. Cash counts as unallocated until deployed. | Chris 2026-12-21 core_frontier ruling (via Nakatoshi/Grok): Level 1 unchanged (60% Stocks / 40% Sound Money & Digital Credit = 35% BTC+DC + 5% GLDM). Level 2 Stocks 60% = Core Frontier (core_frontier: TSLA + SPCX) 30% whole-fund FLOOR, filled first while below 30%, + AI Infrastructure (ai_infra) 10 [NVDA, GOOGL, AMZN, AAPL, ASML, META; SPCX moved to core_frontier] / Cybersecurity (cybersecurity) 10 / Energy (energy) 10. Floor, not ceiling: if TSLA + SPCX drifts above 30%, never sell; new stock deposits go to the 10/10/10 sub-sleeves. Buy-only from new deposits.",
     "sound_money_display_name": "Sound Money & Digital Credit",
     "symbol_targets": {
       "bias_pin_sot": "investment/consider_share.json",
@@ -215,9 +215,9 @@
     },
     "deploy": {
       "mode": "dynamic_waterfall",
-      "as_of": "2026-12-20",
-      "ruled_by": "Chris 2026-12-19 12:37 AM ET (relayed by Nakatoshi/Grok); ANT removed from watchlist 2026-12-19 10:49 PM ET; sleeve structure locked by Chris 2026-12-20 (Autonomy & Robotics 20 / AI Infrastructure 20 / Cybersecurity 10 / Energy 10; RKLB removed, META added, BE unblocked)",
-      "fill": "level1_macro_underweight_then_level2_sub_sleeve_then_level3_dynamic_pool",
+      "as_of": "2026-12-21",
+      "ruled_by": "Chris 2026-12-19 12:37 AM ET (relayed by Nakatoshi/Grok); ANT removed from watchlist 2026-12-19 10:49 PM ET; sleeve structure locked by Chris 2026-12-20 (Autonomy & Robotics 20 / AI Infrastructure 20 / Cybersecurity 10 / Energy 10; RKLB removed, META added, BE unblocked); core_frontier 30% floor + ai_infra/cybersecurity/energy 10/10/10 by Chris 2026-12-21 (via Nakatoshi/Grok)",
+      "fill": "level1_macro_underweight_then_level2_core_frontier_floor_first_then_underweight_sub_sleeve_then_level3_dynamic_pool",
       "basis": "whole_fund_pct of invested value plus this run's cash",
       "buy_only": true,
       "no_sells": true,
@@ -230,7 +230,7 @@
         "stocks_growth": {
           "whole_fund_pct": 60,
           "sub_sleeves": [
-            "autonomy_robotics",
+            "core_frontier",
             "ai_infra",
             "cybersecurity",
             "energy"
@@ -280,22 +280,25 @@
             "GLDM": 100
           }
         },
-        "autonomy_robotics": {
+        "core_frontier": {
           "macro": "stocks_growth",
-          "whole_fund_pct": 20,
-          "display_name": "Autonomy & Robotics",
+          "whole_fund_pct": 30,
+          "display_name": "Core Frontier",
           "selection": "dynamic_pool",
           "seed_symbols": [
-            "TSLA"
-          ]
+            "TSLA",
+            "SPCX"
+          ],
+          "floor_first": true,
+          "floor_whole_fund_pct": 30,
+          "notes": "Chris 2026-12-21 (via Nakatoshi/Grok): TSLA + SPCX form core_frontier with a 30% whole-fund FLOOR (half of the 60% Stocks sleeve). Whenever Stocks is underweight and TSLA + SPCX < 30% of the whole fund, new stock buys go to core_frontier first until the 30% floor is met; any remainder spills to the underweight 10/10/10 sub-sleeves. At or above 30% core_frontier gets no new money; drift above 30% is never sold (buy-only). Replaces autonomy_robotics 20."
         },
         "ai_infra": {
           "macro": "stocks_growth",
-          "whole_fund_pct": 20,
+          "whole_fund_pct": 10,
           "display_name": "AI Infrastructure",
           "selection": "dynamic_pool",
           "seed_symbols": [
-            "SPCX",
             "NVDA",
             "GOOGL",
             "AMZN",
@@ -334,7 +337,7 @@
           ]
         }
       },
-      "notes": "3-level dynamic allocation waterfall (Chris 2026-12-19 12:37 AM ET). Chris 2026-12-20 locked Agentic Fund sleeve structure (relayed by Grok): Stocks 60% = Autonomy & Robotics (autonomy_robotics) 20 / AI Infrastructure (ai_infra) 20 / Cybersecurity (cybersecurity) 10 / Energy (energy) 10; Sound Money 40% = BTC+DC 35 + GLDM 5 unchanged. RKLB removed; META added to AI Infrastructure; BE unblocked and active in Energy. Level 1 picks underweight macro side (60% Stocks vs 40% Sound Money & Digital Credit); Level 2 picks most underweight sub-sleeve inside the light macro side; Level 3 evaluates current holdings + watchlist candidates tagged to the winning sub-sleeve and splits new capital across one or more tradable names at dynamic weights. Auto-executed with NO per-buy approval card, including first-time watchlist tickers. Strictly buy-only from new deposits; never sells. Read by treasury/fund_manager_broker._plan_dynamic_waterfall."
+      "notes": "3-level dynamic allocation waterfall (Chris 2026-12-19 12:37 AM ET). Chris 2026-12-20 locked Agentic Fund sleeve structure (relayed by Grok): Stocks 60% = Autonomy & Robotics (autonomy_robotics) 20 / AI Infrastructure (ai_infra) 20 / Cybersecurity (cybersecurity) 10 / Energy (energy) 10; Sound Money 40% = BTC+DC 35 + GLDM 5 unchanged. RKLB removed; META added to AI Infrastructure; BE unblocked and active in Energy. Level 1 picks underweight macro side (60% Stocks vs 40% Sound Money & Digital Credit); Level 2 picks most underweight sub-sleeve inside the light macro side; Level 3 evaluates current holdings + watchlist candidates tagged to the winning sub-sleeve and splits new capital across one or more tradable names at dynamic weights. Auto-executed with NO per-buy approval card, including first-time watchlist tickers. Strictly buy-only from new deposits; never sells. Read by treasury/fund_manager_broker._plan_dynamic_waterfall. | Chris 2026-12-21 core_frontier ruling (via Nakatoshi/Grok): Level 1 unchanged (60% Stocks / 40% Sound Money & Digital Credit = 35% BTC+DC + 5% GLDM). Level 2 Stocks 60% = Core Frontier (core_frontier: TSLA + SPCX) 30% whole-fund FLOOR, filled first while below 30%, + AI Infrastructure (ai_infra) 10 [NVDA, GOOGL, AMZN, AAPL, ASML, META; SPCX moved to core_frontier] / Cybersecurity (cybersecurity) 10 / Energy (energy) 10. Floor, not ceiling: if TSLA + SPCX drifts above 30%, never sell; new stock deposits go to the 10/10/10 sub-sleeves. Buy-only from new deposits."
     },
     "whole_fund_targets_2026_11_24": {
       "TSLA": 20,
@@ -369,6 +372,14 @@
     "whole_fund_sub_sleeves_2026_12_20": {
       "autonomy_robotics": 20,
       "ai_infra": 20,
+      "cybersecurity": 10,
+      "energy": 10,
+      "btc_digital_credit": 35,
+      "gldm": 5
+    },
+    "whole_fund_sub_sleeves_2026_12_21": {
+      "core_frontier": 30,
+      "ai_infra": 10,
       "cybersecurity": 10,
       "energy": 10,
       "btc_digital_credit": 35,

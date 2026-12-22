@@ -210,6 +210,12 @@ def build_fund_waterfall(
                     "count_toward_sleeve": count_toward,
                     "no_new_money_symbols": no_new_money_symbols,
                     "guard_residual_to": guard_residual_to,
+                    "floor_first": bool(sub_spec.get("floor_first", False)),
+                    "floor_whole_fund_pct": (
+                        _fmt_pct(sub_spec.get("floor_whole_fund_pct"))
+                        if sub_spec.get("floor_whole_fund_pct") is not None
+                        else None
+                    ),
                 }
             )
 

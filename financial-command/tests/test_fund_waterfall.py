@@ -38,16 +38,24 @@ class TestFundWaterfallModel(unittest.TestCase):
         stocks_subs = {s["key"]: s for s in macro["stocks_growth"]["sub_sleeves"]}
         self.assertEqual(
             list(stocks_subs.keys()),
-            ["autonomy_robotics", "ai_infra", "cybersecurity", "energy"],
+            ["core_frontier", "ai_infra", "cybersecurity", "energy"],
         )
-        self.assertEqual(stocks_subs["autonomy_robotics"]["whole_fund_pct"], 20.0)
-        self.assertEqual(stocks_subs["autonomy_robotics"]["active_tickers"], ["TSLA"])
+        self.assertEqual(stocks_subs["core_frontier"]["whole_fund_pct"], 30.0)
+        self.assertEqual(stocks_subs["core_frontier"]["active_tickers"], ["TSLA", "SPCX"])
+        self.assertTrue(stocks_subs["core_frontier"]["floor_first"])
+        self.assertEqual(stocks_subs["core_frontier"]["floor_whole_fund_pct"], 30.0)
+        self.assertEqual(stocks_subs["core_frontier"]["display_name"], "Core Frontier")
 
-        self.assertEqual(stocks_subs["ai_infra"]["whole_fund_pct"], 20.0)
+        self.assertEqual(stocks_subs["ai_infra"]["whole_fund_pct"], 10.0)
         self.assertEqual(
             stocks_subs["ai_infra"]["active_tickers"],
-            ["SPCX", "NVDA", "GOOGL", "AMZN", "AAPL", "ASML", "META"],
+            ["NVDA", "GOOGL", "AMZN", "AAPL", "ASML", "META"],
         )
+        self.assertNotIn("SPCX", stocks_subs["ai_infra"]["active_tickers"])
+        self.assertFalse(stocks_subs["ai_infra"]["floor_first"])
+        all_active = [t for s in stocks_subs.values() for t in s["active_tickers"]]
+        self.assertEqual(all_active.count("SPCX"), 1)  # no duplicate SPCX across sleeves
+        self.assertEqual(all_active.count("TSLA"), 1)
         self.assertNotIn("RKLB", stocks_subs["ai_infra"]["active_tickers"])
 
         self.assertEqual(stocks_subs["cybersecurity"]["whole_fund_pct"], 10.0)
@@ -122,6 +130,27 @@ class TestFundWaterfallModel(unittest.TestCase):
         self.assertNotIn("SKIP", excl)
 
 
+    def test_core_frontier_floor_and_no_duplicate_spcx(self) -> None:
+        # Chris 2026-12-21: core_frontier (TSLA + SPCX) 30% floor; ai_infra 10 / cyber 10 / energy 10.
+        wf = build_fund_waterfall()
+        macro = {m["key"]: m for m in wf["level1_macro"]}
+        stocks_subs = {s["key"]: s for s in macro["stocks_growth"]["sub_sleeves"]}
+        self.assertEqual(
+            {k: v["whole_fund_pct"] for k, v in stocks_subs.items()},
+            {"core_frontier": 30.0, "ai_infra": 10.0, "cybersecurity": 10.0, "energy": 10.0},
+        )
+        self.assertAlmostEqual(sum(v["whole_fund_pct"] for v in stocks_subs.values()), 60.0)
+        core = stocks_subs["core_frontier"]
+        self.assertTrue(core["floor_first"])
+        self.assertEqual(core["floor_whole_fund_pct"], 30.0)
+        self.assertEqual(core["active_tickers"], ["TSLA", "SPCX"])
+        holders = [k for k, v in stocks_subs.items() if "SPCX" in v["active_tickers"]]
+        self.assertEqual(holders, ["core_frontier"])
+        self.assertNotIn("EVGO", stocks_subs["energy"]["active_tickers"])
+        self.assertIn("TSLA", wf["guardrails"]["symbol_allowlist"])
+        self.assertIn("SPCX", wf["guardrails"]["symbol_allowlist"])
+        self.assertIn("core_frontier_floor_first", wf["fill"])
+
 class TestFundWaterfallServerAndHtml(unittest.TestCase):
     def setUp(self) -> None:
         self.srv = ThreadingHTTPServer(("127.0.0.1", 0), fcc_server.FCCHandler)
@@ -152,6 +181,8 @@ class TestFundWaterfallServerAndHtml(unittest.TestCase):
 
     def test_index_html_has_dynamic_waterfall_container_and_renderer(self) -> None:
         html = (FCC_DIR / "index.html").read_text(encoding="utf-8")
+        self.assertIn('sub.floor_first ? " floor" : ""', html)
+        self.assertIn("filled first while below floor", html)
         self.assertIn('id="fm-waterfall"', html)
         self.assertIn("function renderFundWaterfall(", html)
         self.assertIn("async function loadFundWaterfall(", html)
