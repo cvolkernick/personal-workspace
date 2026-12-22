@@ -506,6 +506,13 @@ def assess_data_quality(
         else:
             det = feed_row_detail(row, stale_after_hours=stale_after_hours)
         row["detail"] = det
+        # plaid_x_money is the same Plaid pocket block the core x_money row is
+        # graded on when via == "plaid". Keep it in feed_health (table row),
+        # but never emit it as a second source/stale detail: that rendered the
+        # X Money Plaid warning twice ("X Money (Plaid pockets)" +
+        # "X Money (4 Plaid pockets)") in the glance stale list.
+        if row["id"] == "plaid_x_money" and xm_detail["via"] == "plaid":
+            continue
         source_details.append(det)
 
     # Honest completeness score: manual fields filled / total + FRESH live sources / 6.
