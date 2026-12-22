@@ -169,7 +169,7 @@
         "charging"
       ],
       "sleeve_if_owned": "stocks_growth",
-      "status": "ready",
+      "status": "pass",
       "priority": "low",
       "thesis_fit": "Public DCFC / EV charging infrastructure; moderate Energy/electrification fit. Owner catalyst 2026-08-06: white-label Tesla V4 Superchargers (EVgo-owned/branded) may improve utilization and Tesla-driver discovery. Weaker Energy expression than BE (AI power equipment); adjacent to held TSLA. Show-me story — chart multi-year weak; charging growth real, Adj. EBITDA still negative.",
       "added": "2026-08-06",
@@ -179,7 +179,7 @@
       "last_deep_dive_path": "investment/research/EVGO_deep_dive.md",
       "last_verdict": "ready_consider_low_priority_show_me_superchargers",
       "next_catalyst": "First EVgo Supercharger sites live + utilization; next earnings; or >25% move from ~$1.5 base",
-      "notes": "Deep-dive 2026-08-06. Owner asked whether Supercharger white-label changes circumstances enough for watchlist. Verdict: yes, low-priority ready — homework done; no size until free capital + post-deployment proof. Chart skepticism stands. Not auto-buy.",
+      "notes": "Deep-dive 2026-08-06. Owner asked whether Supercharger white-label changes circumstances enough for watchlist. Verdict: yes, low-priority ready — homework done; no size until free capital + post-deployment proof. Chart skepticism stands. Not auto-buy. 2026-12-21 (Chris decision on #1499, relayed by Grok): EVGO dropped from the Energy dynamic pool; status set to pass so Level 3 no longer pulls it as an energy candidate. No sells.",
       "sub_sleeve": "energy"
     },
     {

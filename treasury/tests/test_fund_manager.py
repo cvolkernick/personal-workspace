@@ -151,9 +151,14 @@ class TestFundPolicy(unittest.TestCase):
             for s in ((p.get("sleeves") or {}).get("energy_opportunistic") or {}).get("watchlist_symbols") or []
         ]
         core = [str(s).upper() for s in ((p.get("allowlist") or {}).get("core") or [])]
-        for sym in ("GOOGL", "AAPL", "NVDA", "PLTR", "AMZN", "EVGO", "META", "BE"):
+        for sym in ("GOOGL", "AAPL", "NVDA", "PLTR", "AMZN", "META", "BE"):
             self.assertIn(sym, stocks_wl)
             self.assertEqual(entries[sym].get("status"), "ready")
+        self.assertIn("EVGO", stocks_wl)
+        self.assertEqual(entries["EVGO"].get("status"), "pass")
+        # Chris 2026-12-21 (#1499): EVGO dropped from the Energy pool; status pass keeps
+        # Level 3 from pulling it back in as an energy watchlist candidate.
+        self.assertEqual(entries["EVGO"].get("sub_sleeve"), "energy")
         for sym in ("CCJ", "BWXT"):
             self.assertIn(sym, energy_wl)
             self.assertEqual(entries[sym].get("status"), "ready")

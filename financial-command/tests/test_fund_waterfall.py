@@ -56,7 +56,7 @@ class TestFundWaterfallModel(unittest.TestCase):
         self.assertEqual(stocks_subs["energy"]["whole_fund_pct"], 10.0)
         self.assertEqual(
             stocks_subs["energy"]["active_tickers"],
-            ["CCJ", "GEV", "VRT", "OKLO", "MARA", "BWXT", "VST", "CEG", "EVGO", "BE"],
+            ["CCJ", "GEV", "VRT", "OKLO", "MARA", "BWXT", "VST", "CEG", "BE", "GRID"],
         )
         self.assertIn("BE", stocks_subs["energy"]["active_tickers"])
 

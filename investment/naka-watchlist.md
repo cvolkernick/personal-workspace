@@ -17,7 +17,7 @@
 | Autonomy & Robotics (`autonomy_robotics`) | 20.0% | `TSLA` |
 | AI Infrastructure (`ai_infra`) | 20.0% | `SPCX`, `NVDA`, `GOOGL`, `AMZN`, `AAPL`, `ASML`, `META` |
 | Cybersecurity (`cybersecurity`) | 10.0% | `PLTR`, `CRWD`, `S` |
-| Energy (`energy`) | 10.0% | `CCJ`, `GEV`, `VRT`, `OKLO`, `MARA`, `BWXT`, `VST`, `CEG`, `EVGO`, `BE` |
+| Energy (`energy`) | 10.0% | `CCJ`, `GEV`, `VRT`, `OKLO`, `MARA`, `BWXT`, `VST`, `CEG`, `BE`, `GRID` |
 
 ## B. Sound Money & Digital Credit (40% whole fund = 35% BTC+DC + 5% GLDM)
 
@@ -48,7 +48,8 @@
 | BWXT | BWX Technologies; naval nuclear components and fuel, microreactor work. |
 | VST | Vistra; power producer with nuclear fleet, AI-load power demand. |
 | CEG | Constellation Energy; largest US nuclear fleet, hyperscaler PPAs. |
-| EVGO | EV fast charging; electrification watch. |
+| EVGO | EV fast charging; dropped from the Energy pool by Chris 2026-12-21 (#1499); watchlist status `pass`. |
+| GRID | First Trust NASDAQ Clean Edge Smart Grid Infrastructure ETF; added to the Energy pool by Chris 2026-12-21 (#1499), replacing EVGO. |
 | BE | Bloom Energy; active in Energy since Chris 2026-12-20 (`status: ready`, removed from `guardrails.blocked_symbols`, allowlisted). |
 
 ## D. AI Infrastructure & Cybersecurity names (`ai_infra` 20% + `cybersecurity` 10%)

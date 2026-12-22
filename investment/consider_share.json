@@ -190,8 +190,8 @@
         "BWXT",
         "VST",
         "CEG",
-        "EVGO",
-        "BE"
+        "BE",
+        "GRID"
       ],
       "requires_per_buy_approval": false,
       "buy_only": true

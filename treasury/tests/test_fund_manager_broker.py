@@ -215,7 +215,7 @@ class TestAllowlist(Base):
             "STRC", "SATA", "STRK", "SATS", "MSTR", "ASST", "BITA", "IBIT",
             "MARA", "RIOT", "CLSK", "IREN", "WULF", "TSLA", "SPCX",
             "PLTR", "CRWD", "S", "CCJ", "GEV", "VRT", "OKLO", "GLDM",
-            "NVDA", "GOOGL", "AMZN", "AAPL", "ASML", "META", "BWXT", "VST", "CEG", "EVGO", "BE",
+            "NVDA", "GOOGL", "AMZN", "AAPL", "ASML", "META", "BWXT", "VST", "CEG", "EVGO", "GRID", "BE",
         })
         self.assertEqual({k: float(v) for k, v in cfg["fixed_weights"].items()},
                          {"STRC": 0.25, "SATA": 0.25, "STRK": 0.15, "SATS": 0.10,

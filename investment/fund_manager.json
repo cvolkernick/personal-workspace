@@ -329,8 +329,8 @@
             "BWXT",
             "VST",
             "CEG",
-            "EVGO",
-            "BE"
+            "BE",
+            "GRID"
           ]
         }
       },
@@ -774,6 +774,7 @@
         "VST",
         "CEG",
         "EVGO",
+        "GRID",
         "META",
         "BE"
       ],
