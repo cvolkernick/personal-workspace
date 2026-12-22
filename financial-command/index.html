@@ -74,6 +74,22 @@
       line-height: 1.2;
     }
     .broker-link:hover { filter: brightness(1.1); border-color: var(--accent); }
+    .glance-stale-host {
+      max-width: 1000px;
+      margin: 0 auto;
+      padding: 0 1.25rem;
+    }
+    .glance-stale-host:empty { display: none; }
+    #glance-stale-details {
+      margin: 0.45rem 0 0;
+      padding: 0.35rem 0.6rem 0.35rem 1.6rem;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--panel);
+    }
+    @media (max-width: 720px) {
+      .glance-stale-host { padding: 0 0.75rem; }
+    }
     .sticky-top .row {
       max-width: 1000px;
       margin: 0 auto;
@@ -2908,6 +2924,14 @@
   </div>
 
   <!--
+    Stale-feed warning list lives OUTSIDE .sticky-top so it scrolls away with
+    the page instead of staying pinned over ~1/3 of a phone screen.
+  -->
+  <div class="glance-stale-host" id="glance-stale-host">
+    <ul class="hint" id="glance-stale-details" style="display:none"></ul>
+  </div>
+
+  <!--
     Tab bar MUST stay outside .sticky-top: backdrop-filter on an ancestor
     breaks position:fixed (tabs stuck to header instead of viewport bottom).
   -->
@@ -4404,11 +4428,36 @@
       } catch (_) { /* keep stored evaluation rendering */ }
     }
 
+    // Defensive dedupe: plaid_x_money mirrors the core x_money row whenever
+    // x_money is graded via the Plaid pockets. Older stored evaluations (or a
+    // stale cached payload) can still carry both, so collapse them here too.
+    function dedupeStaleDetails(list) {
+      // Only collapse when the x_money entry itself is the Plaid pocket read;
+      // a YNAB-graded x_money entry is a different feed from the Plaid row.
+      const xmPlaid = list.some((d) => d && d.id === "x_money" &&
+        (d.via === "plaid" || /plaid/i.test(String(d.label || ""))));
+      const seen = new Set();
+      return list.filter((d) => {
+        if (!d) return false;
+        if (d.id === "plaid_x_money" && xmPlaid) return false;
+        const key = d.id
+          ? "id:" + d.id
+          : "txt:" + [d.label, d.last_synced_label, d.reason, d.action].join("|");
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+    }
+
     function staleDetailsOf(dq) {
       if (!dq) return [];
-      if (Array.isArray(dq.stale_details)) return dq.stale_details;
-      const rows = Array.isArray(dq.feed_health) ? dq.feed_health : [];
-      return rows.filter((r) => r && (r.stale || r.status === "missing" || r.status === "error")).map((r) => r.detail || r);
+      let list;
+      if (Array.isArray(dq.stale_details)) list = dq.stale_details;
+      else {
+        const rows = Array.isArray(dq.feed_health) ? dq.feed_health : [];
+        list = rows.filter((r) => r && (r.stale || r.status === "missing" || r.status === "error")).map((r) => r.detail || r);
+      }
+      return dedupeStaleDetails(list);
     }
 
     function staleDetailHtml(d) {
@@ -4422,17 +4471,23 @@
     }
 
     function renderGlanceStaleDetails(dq) {
-      const line = document.getElementById("feeds-line");
-      if (!line) return;
+      const host = document.getElementById("glance-stale-host");
+      const sticky = document.querySelector(".sticky-top");
       let box = document.getElementById("glance-stale-details");
       const stale = staleDetailsOf(dq);
       if (!box) {
         box = document.createElement("ul");
         box.id = "glance-stale-details";
         box.className = "hint";
-        box.style.margin = "0.3rem 0 0";
-        box.style.paddingLeft = "1.1rem";
-        line.parentNode.insertBefore(box, line.nextSibling);
+      }
+      // Always keep the list outside the sticky header (never a child of
+      // .sticky-top), so it scrolls with the page content.
+      if (host && box.parentNode !== host) {
+        host.appendChild(box);
+      } else if (!host && sticky && sticky.parentNode && (box.parentNode !== sticky.parentNode || sticky.contains(box))) {
+        sticky.parentNode.insertBefore(box, sticky.nextSibling);
+      } else if (!host && !sticky && !box.parentNode) {
+        return;
       }
       if (!stale.length) {
         box.innerHTML = "";
