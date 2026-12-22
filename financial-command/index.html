@@ -5345,6 +5345,14 @@
       };
       const pieCard = (title, positions, ramp, opts) => {
         const showBreakdown = !!(opts && opts.breakdown);
+        // Zero-balance accounts (e.g. X Money · Assets 3326 at $0.00) are listed
+        // in the breakdown table so the account is visibly present, but never
+        // become pie slices and never change the total or percentages.
+        const zeroRows = showBreakdown && opts && Array.isArray(opts.zeroRows)
+          ? opts.zeroRows
+              .filter((p) => p && p.market_value != null && Number(p.market_value) === 0)
+              .map((p) => ({ label: p.symbol || "—", value: 0 }))
+          : [];
         const colors = ramp || PIE_COLORS;
         const valued = positions
           .filter((p) => p.market_value != null && Number(p.market_value) > 0)
@@ -5354,7 +5362,7 @@
           }))
           .sort((a, b) => b.value - a.value)
           .map((p, i) => ({ ...p, color: colors[i % colors.length] }));
-        if (!valued.length) {
+        if (!valued.length && !zeroRows.length) {
           const missing = (positions || []).some(
             (p) => p && p.market_value == null && Number(p.quantity) > 0
           );
@@ -5374,21 +5382,23 @@
           slices = head;
         }
         const total = valued.reduce((a, s) => a + s.value, 0);
+        const pctOf = (v) => (total > 0 ? ((v / total) * 100).toFixed(1) : "0.0");
         const legend = slices
           .map(
             (s) =>
               `<li><span class="dot" style="background:${s.color}"></span>` +
-              `<span>${escapeHtml(s.label)}</span><span class="pct">${((s.value / total) * 100).toFixed(1)}%</span></li>`
+              `<span>${escapeHtml(s.label)}</span><span class="pct">${pctOf(s.value)}%</span></li>`
           )
           .join("");
         const breakdown = showBreakdown
           ? `<table class="pos-table pie-breakdown"><thead><tr><th>Account</th><th>$</th><th>%</th></tr></thead><tbody>` +
             valued
+              .concat(zeroRows)
               .map(
                 (s) =>
                   `<tr><td>${escapeHtml(s.label)}</td>` +
                   `<td>${money(s.value)}</td>` +
-                  `<td>${((s.value / total) * 100).toFixed(1)}%</td></tr>`
+                  `<td>${pctOf(s.value)}%</td></tr>`
               )
               .join("") +
             `<tr><td><strong>Total</strong></td><td><strong>${money(total)}</strong></td><td></td></tr>` +
@@ -5421,8 +5431,45 @@
           String(name || "")
             .replace(/\s+[–-]\s+\d{4}\s*$/, "")
             .trim() || String(name || "space");
-        const xmSpaces = Array.isArray(xm.spaces) ? xm.spaces : [];
+        // X Money 3326 was renamed Collateral -> Assets (2026-12-15). YNAB may
+        // still carry either name (or only the last-4), so key the pocket on
+        // last-4 3326 / either name and always display it as Assets.
+        const xmLast4 = (sp) => {
+          const n4 = String((sp && sp.last4) || "").trim();
+          if (/^\d{4}$/.test(n4)) return n4;
+          const m = String((sp && (sp.account_name || sp.name)) || "").match(/(\d{4})\s*$/);
+          return m ? m[1] : "";
+        };
+        const isAssets3326 = (sp) => {
+          const low = String((sp && (sp.account_name || sp.name)) || "").toLowerCase();
+          const n4 = xmLast4(sp);
+          if (n4) return n4 === "3326";
+          return /\b(assets|collateral)\b/.test(low);
+        };
+        const xmSpaceLabel = (sp) =>
+          isAssets3326(sp) ? "Assets" : shortXm(sp.account_name || sp.name);
+        // One row per pocket: collapse duplicate space entries (same account_id,
+        // same last-4, or Collateral + Assets for 3326) so nothing is counted twice.
+        const dedupeSpaces = (spaces) => {
+          const seen = new Set();
+          const out = [];
+          for (const sp of spaces) {
+            if (!sp || typeof sp !== "object") continue;
+            const keys = [];
+            if (sp.account_id) keys.push("id:" + sp.account_id);
+            const n4 = xmLast4(sp);
+            if (n4) keys.push("l4:" + n4);
+            if (isAssets3326(sp)) keys.push("l4:3326");
+            if (!keys.length) keys.push("nm:" + shortXm(sp.account_name || sp.name).toLowerCase());
+            if (keys.some((k) => seen.has(k))) continue;
+            keys.forEach((k) => seen.add(k));
+            out.push(sp);
+          }
+          return out;
+        };
+        const xmSpaces = dedupeSpaces(Array.isArray(xm.spaces) ? xm.spaces : []);
         let xmPools;
+        let xmZeroPools = [];
         if (xmSpaces.length) {
           const mainVal = f(xm.main_cash);
           xmPools = [
@@ -5430,9 +5477,13 @@
               ? [pool("X Money · " + shortXm(xm.account_name || "Main"), mainVal)]
               : []),
             ...xmSpaces.map((sp) =>
-              pool("X Money · " + shortXm(sp.account_name), sp.cash)
+              pool("X Money · " + xmSpaceLabel(sp), sp.cash)
             ),
           ];
+          // Keep a $0.00 Assets (3326) pocket visible in the Cash accounts table.
+          xmZeroPools = xmSpaces
+            .filter((sp) => isAssets3326(sp) && f(sp.cash, NaN) === 0)
+            .map((sp) => pool("X Money · Assets", 0));
         } else {
           xmPools = [pool("X Money", inp.x_money_cash ?? xm.cash)];
         }
@@ -5446,16 +5497,24 @@
           pool("HY LTV Buffer", inp.vault_usdc),
           pool("USDC security deposit", inp.card_security_deposit_usdc),
         ]);
-        return { cashPools, cryptoPools, allPools: cashPools.concat(cryptoPools) };
+        return {
+          cashPools,
+          cryptoPools,
+          allPools: cashPools.concat(cryptoPools),
+          cashZeroRows: xmZeroPools,
+        };
       };
 
       const ccPiesEl = document.getElementById("cc-pies");
       const ccHintEl = document.getElementById("cc-pies-hint");
       if (ccPiesEl) {
-        const { cashPools, cryptoPools, allPools } = cashAllocationPools();
+        const { cashPools, cryptoPools, allPools, cashZeroRows } = cashAllocationPools();
         ccPiesEl.innerHTML =
           pieCard("Capital allocation", allPools, null, { breakdown: true }) +
-          pieCard("Cash accounts", cashPools, CASH_RAMP, { breakdown: true }) +
+          pieCard("Cash accounts", cashPools, CASH_RAMP, {
+            breakdown: true,
+            zeroRows: cashZeroRows,
+          }) +
           pieCard("Crypto & deposits", cryptoPools, DEPOSIT_RAMP, { breakdown: true });
         if (ccHintEl) {
           const tot = allPools.reduce((a, p) => a + p.market_value, 0);
