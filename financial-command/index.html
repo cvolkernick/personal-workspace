@@ -7765,7 +7765,7 @@
           const cls = isSound ? "sound" : "stocks";
           const subs = Array.isArray(m.sub_sleeves) ? m.sub_sleeves : [];
           const subSummary = subs
-            .map((s) => escapeHtml(s.display_name) + " " + wfFmtPct(s.whole_fund_pct))
+            .map((s) => escapeHtml(s.display_name) + " " + wfFmtPct(s.whole_fund_pct) + (s.floor_first ? " floor" : ""))
             .join(" · ");
           const barW = Math.max(0, Math.min(100, Number(m.whole_fund_pct) || 0));
           return (
@@ -7796,9 +7796,12 @@
                 ? sub.no_new_money_symbols
                 : [];
               const modeLabel =
-                sub.selection === "fixed_underweight"
+                (sub.selection === "fixed_underweight"
                   ? "Fixed underweight"
-                  : "Dynamic pool · " + tickers.length + " active";
+                  : "Dynamic pool · " + tickers.length + " active") +
+                (sub.floor_first
+                  ? " · floor " + wfFmtPct(sub.floor_whole_fund_pct != null ? sub.floor_whole_fund_pct : sub.whole_fund_pct) + " · filled first while below floor"
+                  : "");
 
               const chips = tickers
                 .map((t) => {
@@ -7856,7 +7859,7 @@
                 '<div class="wf-sub ' + cls + '" data-sub-sleeve="' + escapeHtml(sub.key) + '">' +
                 '<div class="wf-sub-top">' +
                 '<span class="wf-sub-name">' + escapeHtml(sub.display_name) + "</span>" +
-                '<span class="wf-sub-pct">' + wfFmtPct(sub.whole_fund_pct) + "</span>" +
+                '<span class="wf-sub-pct">' + wfFmtPct(sub.whole_fund_pct) + (sub.floor_first ? " floor" : "") + "</span>" +
                 "</div>" +
                 '<div class="wf-sub-mode">' + escapeHtml(modeLabel) + "</div>" +
                 '<div class="wf-chips">' + chips + ibitBadge + exclChips + "</div>" +

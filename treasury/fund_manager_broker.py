@@ -378,14 +378,16 @@ DEPLOY_MODE_UNDERWEIGHT = "underweight_first"
 DEPLOY_MODE_DYNAMIC_WATERFALL = "dynamic_waterfall"
 
 _THEME_TO_SUB_SLEEVE: Dict[str, str] = {
-    # Chris 2026-12-20 locked sleeves: autonomy_robotics 20 / ai_infra 20 /
-    # cybersecurity 10 / energy 10. Legacy keys and themes map to the new pools.
-    "autonomy_robotics": "autonomy_robotics",
-    "autonomy": "autonomy_robotics",
-    "robotics": "autonomy_robotics",
+    # Chris 2026-12-21 core_frontier ruling: core_frontier 30 floor (TSLA + SPCX) /
+    # ai_infra 10 / cybersecurity 10 / energy 10. Legacy keys and themes map to
+    # the current pools; autonomy_robotics and the Space tags now mean core_frontier.
+    "core_frontier": "core_frontier",
+    "autonomy_robotics": "core_frontier",
+    "autonomy": "core_frontier",
+    "robotics": "core_frontier",
     "pure_ai": "ai_infra",
-    "space": "ai_infra",
-    "space_economy": "ai_infra",
+    "space": "core_frontier",
+    "space_economy": "core_frontier",
     "ai_infra": "ai_infra",
     "ai_infrastructure": "ai_infra",
     "ai_stack": "ai_infra",
@@ -699,6 +701,7 @@ def _load_dynamic_waterfall_targets(
             "residual_to": residual,
             "macro": str(spec.get("macro") or ""),
         }
+        sleeves[str(name)]["floor_first"] = bool(spec.get("floor_first", False))
         total_sub += pct
 
     if abs(total_sub - 100) > Decimal("0.01"):
@@ -898,15 +901,30 @@ def allocate_dynamic_waterfall(
         macro_spent = ZERO
 
         sub_gaps: List[Tuple[Decimal, str]] = []
+        floor_first: List[Tuple[Decimal, str]] = []
         for s_name in m_spec["sub_sleeves"]:
             sl = dep["sleeves"][s_name]
             sh = sub_held_map.get(s_name, ZERO)
             sgap = total_after * sl["pct"] / Decimal(100) - sh
+            if sl.get("floor_first"):
+                # Floor sleeve (core_frontier, Chris 2026-12-21): its whole_fund_pct is a
+                # FLOOR, not a target. Below the floor it goes first, ahead of the
+                # most-underweight ordering; at/above the floor it gets no new money
+                # (buy-only, never sold) and the budget goes to the other sub-sleeves.
+                if sgap > 0:
+                    floor_first.append((sgap, s_name))
+                continue
             if sgap > 0:
                 sub_gaps.append((sgap, s_name))
         sub_gaps.sort(key=lambda x: (-x[0], x[1]))
+        floor_first.sort(key=lambda x: (-x[0], x[1]))
+        if floor_first:
+            report.setdefault("level2_floor_first", {})[m_name] = {
+                "sleeves": [n for _, n in floor_first],
+                "gap_to_floor_usd": float(_cents(sum((g for g, _ in floor_first), ZERO))),
+            }
 
-        for s_gap, s_name in sub_gaps:
+        for s_gap, s_name in floor_first + sub_gaps:
             macro_left = macro_budget - macro_spent
             if macro_left < min_leg:
                 break

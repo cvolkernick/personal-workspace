@@ -230,7 +230,7 @@ class TestAllowlist(Base):
         pct = {n: float(sl["pct"]) for n, sl in dep["sleeves"].items()}
         self.assertEqual(pct, {
             "btc_digital_credit": 35, "gldm": 5,
-            "autonomy_robotics": 20, "ai_infra": 20,
+            "core_frontier": 30, "ai_infra": 10,
             "cybersecurity": 10, "energy": 10,
         })
         btc = dep["sleeves"]["btc_digital_credit"]
@@ -240,12 +240,16 @@ class TestAllowlist(Base):
         self.assertEqual(dep["sleeves"]["energy"]["selection"], "dynamic_pool")
         self.assertIn("AMZN", dep["sleeves"]["ai_infra"]["seed_symbols"])
         self.assertIn("META", dep["sleeves"]["ai_infra"]["seed_symbols"])
-        self.assertIn("SPCX", dep["sleeves"]["ai_infra"]["seed_symbols"])
+        self.assertNotIn("SPCX", dep["sleeves"]["ai_infra"]["seed_symbols"])  # moved to core_frontier 2026-12-21
+        self.assertEqual(dep["sleeves"]["core_frontier"]["seed_symbols"], ("TSLA", "SPCX"))
+        self.assertTrue(dep["sleeves"]["core_frontier"]["floor_first"])
+        self.assertIn("TSLA", cfg["allowlist"])
+        self.assertIn("SPCX", cfg["allowlist"])
         self.assertNotIn("RKLB", cfg["allowlist"])  # removed by Chris 2026-12-20
         self.assertNotIn("BE", cfg["blocked"])  # BE unblocked by Chris 2026-12-20
         self.assertEqual(
-            {k: SHIPPED_POLICY["targets"]["deploy"]["sleeves"][k].get("display_name") for k in ("autonomy_robotics", "ai_infra", "cybersecurity", "energy")},
-            {"autonomy_robotics": "Autonomy & Robotics", "ai_infra": "AI Infrastructure",
+            {k: SHIPPED_POLICY["targets"]["deploy"]["sleeves"][k].get("display_name") for k in ("core_frontier", "ai_infra", "cybersecurity", "energy")},
+            {"core_frontier": "Core Frontier", "ai_infra": "AI Infrastructure",
              "cybersecurity": "Cybersecurity", "energy": "Energy"},
         )
         self.assertNotIn("ANT", cfg["allowlist"])  # removed by Chris 2026-12-19 10:49 PM ET
@@ -1349,14 +1353,15 @@ class TestUnderweightFirst(Base):
         self.policy.write_text(json.dumps(p), encoding="utf-8")
 
     def test_most_underweight_sleeve_fills_first(self):
-        # $100 invested: BTC sleeve 50 (35 target), TSLA 25, SPCX 25; GLDM/AI/energy empty.
+        # $100 invested: BTC sleeve 50 (35 target), TSLA 25, SPCX 25; GLDM/AI/cyber/energy empty.
         positions = [pos("STRC", 0.5, 100), pos("TSLA", 1, 25), pos("SPCX", 1, 25)]
         orders, info = self.plan([], snapshot=snap(cash=10.0, positions=positions))
         legs = self.legs(info)
         # total after = 110: Level 1 picks stocks_growth ($50 vs $66 target);
-        # Level 2 picks ai_defense ($11 gap, tied with energy -> name order);
-        # Level 3 splits $10 across the empty ai_defense dynamic pool (CRWD, PLTR, S).
-        self.assertEqual(set(legs), {"PLTR", "CRWD", "S"})
+        # core_frontier TSLA+SPCX = $50 >= 30% floor ($33), so no new core money;
+        # Level 2 picks ai_infra ($11 gap, tied with cybersecurity/energy -> name order);
+        # Level 3 splits $10 across the empty ai_infra dynamic pool.
+        self.assertEqual(set(legs), {"NVDA", "GOOGL", "AMZN", "AAPL", "ASML", "META"})
         self.assertAlmostEqual(sum(legs.values()), 10.0, places=2)
         self.assertEqual(info["deploy_mode"], "dynamic_waterfall")
         self.assertTrue(all(o["side"] == "buy" for o in orders))
@@ -1402,7 +1407,11 @@ class TestUnderweightFirst(Base):
 
     def _mara_below_cost_book(self, mara_avg_cost):
         """Every sleeve near target except energy, where MARA is far below cost."""
-        return [pos("TSLA", 1, 210), pos("SPCX", 1, 175), pos("NVDA", 1, 50),
+        # 2026-12-21 core_frontier ruling: ai_infra is 10% and SPCX counts toward
+        # core_frontier, so $50 moves from TSLA to NVDA (Stocks total unchanged,
+        # core_frontier still above its 30% floor) to keep ai_infra/cybersecurity
+        # near 10% and energy the Stocks gap.
+        return [pos("TSLA", 1, 160), pos("SPCX", 1, 175), pos("NVDA", 1, 100),
                 pos("PLTR", 1, 50), pos("CRWD", 1, 25), pos("S", 1, 25), pos("GLDM", 1, 50),
                 pos("CCJ", 1, 40), pos("GEV", 1, 20), pos("VRT", 1, 20), pos("OKLO", 1, 10),
                 self._below_cost("MARA", 1, mara_avg_cost, 2),
