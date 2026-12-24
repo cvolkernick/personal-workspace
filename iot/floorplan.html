@@ -93,6 +93,12 @@
     .toast.show { display: block; }
     .toast.err { border-color: #5a3030; }
     .toast.ok { border-color: #2a5a40; }
+    #layout-note {
+      flex: 0 0 auto; text-align: center; color: var(--muted); font-size: 0.85rem;
+      padding: 0.15rem 0.5rem 0.35rem; letter-spacing: 0.02em;
+    }
+    #layout-note:empty { display: none; }
+    .room.context rect.box { fill: #0e151d; stroke: #22303d; stroke-dasharray: 4 6; }
     #err-banner { display: none; position: absolute; left: 1rem; right: 1rem; top: 0.6rem; padding: 0.6rem 0.9rem;
       background: #2a1a1a; border: 1px solid #5a3030; border-radius: 10px; z-index: 10; }
   </style>
@@ -111,6 +117,7 @@
     <div id="err-banner" role="alert"></div>
     <svg id="plan" xmlns="http://www.w3.org/2000/svg" role="group" aria-label="Home floor plan"></svg>
   </main>
+  <div id="layout-note" aria-label="Layout accuracy"></div>
   <div id="backdrop"></div>
   <section id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
     <h2><span class="swatch-dot" id="sheet-dot"></span><span id="sheet-title">Device</span></h2>
@@ -235,7 +242,8 @@
       }
 
       for (const r of cfg.rooms || []) {
-        const g = el("g", { "class": "room" + (r.outdoor ? " outdoor" : ""), "data-room": r.id }, svg);
+        const hasDevices = (cfg.devices || []).some(d => d.room === r.id);
+        const g = el("g", { "class": "room" + (r.outdoor ? " outdoor" : "") + (hasDevices ? "" : " context"), "data-room": r.id }, svg);
         const box = el("rect", { "class": "box", x: r.x, y: r.y, width: r.w, height: r.h, rx: 14 }, g);
         if (bg.image) box.setAttribute("fill-opacity", r.fill_opacity == null ? 0.35 : r.fill_opacity);
         if (r.fill) box.setAttribute("fill", r.fill);
@@ -428,6 +436,8 @@
       }
       cfg = data;
       if (cfg.title) { $("title").textContent = cfg.title; document.title = cfg.title + " · Floor plan"; }
+      const note = $("layout-note");
+      if (note) note.textContent = [cfg.layout_note, cfg.orientation].filter(Boolean).join(" · ");
     }
 
     async function refresh() {

@@ -41,3 +41,19 @@ Share → Add to Home Screen. It uses the dashboard's existing access; no new au
 
 The marker and control layer is deliberately separate from the drawing, so the parked 3D view (v2) can reuse the same
 device list, state mapping and `/api/control` calls.
+
+## Listing-based approximate layout (2026-12-24)
+The layout in `floorplan.json` is **approximate, based on listing** data for 316 Dania St, Lehigh Acres, FL 33936
+(Zillow zpid 45546232 and Redfin home 61871416). Neither listing has a floor plan image or room dimensions, so room
+positions are inferred from the listing photos (front, screened entry, back lanai, aerial), the MLS remarks and the
+facts (3 bed / 2 bath, split bedrooms, attached 2-car garage, lot 103x103 ft, faces west). The page footer shows
+`layout_note` ("Approximate, based on listing") plus `orientation`.
+
+Guesses, not from the listing:
+- The plant lights are placed on the back lanai (`location_guess: true`). The listing photos show potted plants along the back wall.
+- The office is placed in the back-left bedroom position. The listing does not name an office.
+- Bedroom, dining/kitchen and back yard blocks are context only and have no devices.
+
+New optional config keys: `layout_note`, `layout_sources`, `orientation`, `min_marker_spacing`, `location_guess`.
+`iot/tests/test_floorplan.py` checks minimum marker spacing and that marker/label boxes don't overlap each other,
+room titles, room bounds or the canvas.
