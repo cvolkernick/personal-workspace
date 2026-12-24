@@ -1,0 +1,189 @@
+{
+  "_comment": "Floor-plan layout for iot/floorplan.html. Coordinates are in the canvas units below (default 1200x800). Room x/y is the top-left corner. Device x/y is the marker centre. See iot/FLOORPLAN.md.",
+  "version": 1,
+  "title": "Home",
+  "canvas": {
+    "width": 1200,
+    "height": 800
+  },
+  "background": {
+    "image": null,
+    "opacity": 0.55,
+    "fit": "contain"
+  },
+  "poll_seconds": 20,
+  "default_on_color": "warm",
+  "rooms": [
+    {
+      "id": "exterior",
+      "label": "Exterior / Porch",
+      "x": 20,
+      "y": 20,
+      "w": 1160,
+      "h": 140,
+      "outdoor": true
+    },
+    {
+      "id": "entryway",
+      "label": "Entryway",
+      "x": 20,
+      "y": 180,
+      "w": 300,
+      "h": 290
+    },
+    {
+      "id": "livingroom",
+      "label": "Living Room",
+      "x": 340,
+      "y": 180,
+      "w": 480,
+      "h": 290
+    },
+    {
+      "id": "office",
+      "label": "Office",
+      "x": 840,
+      "y": 180,
+      "w": 340,
+      "h": 290
+    },
+    {
+      "id": "masterbedroom",
+      "label": "Master Bedroom",
+      "x": 20,
+      "y": 490,
+      "w": 400,
+      "h": 290
+    },
+    {
+      "id": "masterbathroom",
+      "label": "Master Bathroom",
+      "x": 440,
+      "y": 490,
+      "w": 240,
+      "h": 290
+    },
+    {
+      "id": "plants",
+      "label": "Plant Lights",
+      "x": 700,
+      "y": 490,
+      "w": 220,
+      "h": 290
+    },
+    {
+      "id": "garage",
+      "label": "Garage",
+      "x": 940,
+      "y": 490,
+      "w": 240,
+      "h": 290,
+      "outdoor": true
+    }
+  ],
+  "devices": [
+    {
+      "id": "exterior1",
+      "room": "exterior",
+      "x": 520,
+      "y": 85,
+      "label": "Exterior",
+      "label_pos": "right"
+    },
+    {
+      "id": "entryway1",
+      "room": "entryway",
+      "x": 100,
+      "y": 265,
+      "label": "Entry 1"
+    },
+    {
+      "id": "entryway2",
+      "room": "entryway",
+      "x": 240,
+      "y": 265,
+      "label": "Entry 2"
+    },
+    {
+      "id": "entryway3",
+      "room": "entryway",
+      "x": 100,
+      "y": 380,
+      "label": "Entry 3"
+    },
+    {
+      "id": "entryway4",
+      "room": "entryway",
+      "x": 240,
+      "y": 380,
+      "label": "Entry 4"
+    },
+    {
+      "id": "livingroom1",
+      "room": "livingroom",
+      "x": 470,
+      "y": 325,
+      "label": "Living 1"
+    },
+    {
+      "id": "livingroom2",
+      "room": "livingroom",
+      "x": 690,
+      "y": 325,
+      "label": "Living 2"
+    },
+    {
+      "id": "officelights",
+      "room": "office",
+      "x": 1010,
+      "y": 325,
+      "label": "Office Lights"
+    },
+    {
+      "id": "masterbedroom1",
+      "room": "masterbedroom",
+      "x": 220,
+      "y": 630,
+      "label": "Bedroom"
+    },
+    {
+      "id": "masterbathroom1",
+      "room": "masterbathroom",
+      "x": 560,
+      "y": 630,
+      "label": "Bathroom"
+    },
+    {
+      "id": "plantlight",
+      "room": "plants",
+      "x": 810,
+      "y": 580,
+      "label": "Plant Light"
+    },
+    {
+      "id": "smallplantlight",
+      "room": "plants",
+      "x": 810,
+      "y": 690,
+      "label": "Small Plant"
+    },
+    {
+      "id": "garage1",
+      "room": "garage",
+      "x": 1000,
+      "y": 630,
+      "label": "Garage 1",
+      "supported": false,
+      "note": "not supported yet (Tuya)"
+    },
+    {
+      "id": "garage2",
+      "room": "garage",
+      "x": 1120,
+      "y": 630,
+      "label": "Garage 2",
+      "supported": false,
+      "note": "not supported yet (Tuya)"
+    }
+  ]
+}

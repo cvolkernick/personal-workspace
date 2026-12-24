@@ -1,0 +1,490 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+  <meta name="theme-color" content="#070a0e" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Home" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="iot-floorplan" content="v1" />
+  <title>Home · Floor plan</title>
+  <link rel="manifest" href="floorplan.webmanifest" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b0f14'/%3E%3Ctext x='32' y='44' text-anchor='middle' font-size='40'%3E%F0%9F%8F%A0%3C/text%3E%3C/svg%3E" />
+  <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b0f14'/%3E%3Ctext x='32' y='44' text-anchor='middle' font-size='40'%3E%F0%9F%8F%A0%3C/text%3E%3C/svg%3E" />
+  <style>
+    :root {
+      --bg: #070a0e; --panel: #10171f; --border: #22303d; --text: #e7eef5; --muted: #8aa0b5;
+      --room: #121b25; --room-stroke: #2b3d4f; --outdoor: #0d141b;
+      --off: #3a4654; --unknown: #5b6b7c; --offline: #ff6b6b; --accent: #5b9fd4; --green: #3dd68c;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body { height: 100%; margin: 0; overflow: hidden; }
+    body {
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      background: var(--bg); color: var(--text);
+      display: flex; flex-direction: column;
+      padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+      -webkit-user-select: none; user-select: none; touch-action: manipulation;
+    }
+    header {
+      flex: 0 0 auto; display: flex; align-items: center; gap: 1rem; flex-wrap: wrap;
+      padding: 0.6rem 1rem; border-bottom: 1px solid var(--border); background: #0b0f14;
+    }
+    header h1 { margin: 0; font-size: 1.35rem; font-weight: 650; letter-spacing: -0.01em; }
+    .summary { color: var(--muted); font-size: 1rem; }
+    .summary b { color: var(--text); }
+    .spacer { flex: 1 1 auto; }
+    #clock { font-variant-numeric: tabular-nums; font-size: 1.6rem; font-weight: 600; }
+    .btn {
+      min-height: 48px; min-width: 48px; padding: 0.5rem 1rem; border-radius: 12px;
+      border: 1px solid var(--border); background: #1a2836; color: var(--text);
+      font: inherit; font-weight: 600; font-size: 1rem; cursor: pointer; text-decoration: none;
+      display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem;
+    }
+    .btn:active { transform: scale(0.97); border-color: var(--accent); }
+    .btn.off { background: #2a1a1a; border-color: #5a3030; }
+    main { flex: 1 1 auto; position: relative; min-height: 0; padding: 0.5rem; }
+    svg#plan { width: 100%; height: 100%; display: block; }
+    .room rect.box { fill: var(--room); stroke: var(--room-stroke); stroke-width: 3; }
+    .room.outdoor rect.box { fill: var(--outdoor); stroke-dasharray: 10 8; }
+    .room text.name { fill: var(--muted); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; pointer-events: none; }
+    .room .room-hit { fill: transparent; cursor: pointer; }
+    .marker { cursor: pointer; }
+    .marker .halo { opacity: 0.0; }
+    .marker.on .halo { opacity: 0.35; }
+    .marker .bulb { fill: var(--off); stroke: #0b0f14; stroke-width: 3; }
+    .marker.unknown .bulb { fill: var(--unknown); }
+    .marker.offline .bulb { fill: #1a222b; stroke: var(--offline); stroke-dasharray: 6 5; }
+    .marker.unsupported { cursor: default; opacity: 0.55; }
+    .marker.unsupported .bulb { fill: #1a222b; stroke: #56657a; stroke-dasharray: 4 4; }
+    .marker.busy .bulb { stroke: var(--accent); stroke-width: 5; }
+    .marker text { pointer-events: none; text-anchor: middle; fill: var(--text); font-weight: 600; }
+    .marker text.state { fill: var(--muted); font-weight: 500; }
+    .marker.unsupported text, .marker.offline text { fill: #7d8b99; }
+    .marker:focus { outline: none; }
+    .marker:focus-visible .ring { stroke: var(--accent); stroke-width: 4; }
+    .marker .ring { fill: none; stroke: none; }
+    #backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.55); display: none; z-index: 40; }
+    #sheet {
+      position: fixed; left: 50%; bottom: 1.25rem; transform: translateX(-50%);
+      width: min(720px, 94vw); background: var(--panel); border: 1px solid var(--border);
+      border-radius: 18px; padding: 1rem 1.1rem 1.1rem; z-index: 41; display: none;
+      box-shadow: 0 20px 60px rgba(0,0,0,0.6);
+    }
+    #backdrop.show, #sheet.show { display: block; }
+    #sheet h2 { margin: 0; font-size: 1.3rem; display: flex; align-items: center; gap: 0.6rem; }
+    #sheet .sub { color: var(--muted); margin: 0.2rem 0 0.8rem; font-size: 0.95rem; }
+    .swatch-dot { width: 1.1rem; height: 1.1rem; border-radius: 50%; display: inline-block; border: 2px solid #0b0f14; background: var(--off); }
+    .power-row { display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem; margin-bottom: 0.7rem; }
+    .power-row .btn { min-height: 68px; font-size: 1.25rem; }
+    .btn.on-btn { background: #1a2e22; border-color: #2a5a40; }
+    .colors { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.6rem; }
+    .colors .btn { min-height: 64px; flex-direction: column; font-size: 0.9rem; gap: 0.25rem; }
+    .colors .chip { width: 1.6rem; height: 1.6rem; border-radius: 50%; border: 2px solid rgba(255,255,255,0.25); }
+    .sheet-foot { display: flex; justify-content: flex-end; margin-top: 0.8rem; }
+    .toast {
+      position: fixed; top: 4.6rem; left: 50%; transform: translateX(-50%);
+      background: #162231; border: 1px solid var(--border); border-radius: 12px;
+      padding: 0.7rem 1.1rem; z-index: 60; font-size: 1rem; display: none; max-width: 90vw;
+    }
+    .toast.show { display: block; }
+    .toast.err { border-color: #5a3030; }
+    .toast.ok { border-color: #2a5a40; }
+    #err-banner { display: none; position: absolute; left: 1rem; right: 1rem; top: 0.6rem; padding: 0.6rem 0.9rem;
+      background: #2a1a1a; border: 1px solid #5a3030; border-radius: 10px; z-index: 10; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1 id="title">Home</h1>
+    <div class="summary" id="summary">Loading…</div>
+    <div class="spacer"></div>
+    <div id="clock" aria-hidden="true"></div>
+    <button type="button" class="btn" id="btn-refresh">Refresh</button>
+    <button type="button" class="btn off" id="btn-all-off">All off</button>
+    <a class="btn" href="./" id="nav-dashboard">Dashboard</a>
+  </header>
+  <main>
+    <div id="err-banner" role="alert"></div>
+    <svg id="plan" xmlns="http://www.w3.org/2000/svg" role="group" aria-label="Home floor plan"></svg>
+  </main>
+  <div id="backdrop"></div>
+  <section id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+    <h2><span class="swatch-dot" id="sheet-dot"></span><span id="sheet-title">Device</span></h2>
+    <div class="sub" id="sheet-sub"></div>
+    <div class="power-row">
+      <button type="button" class="btn on-btn" data-sheet-color="__on">On</button>
+      <button type="button" class="btn off" data-sheet-color="off">Off</button>
+    </div>
+    <div class="colors" id="sheet-colors"></div>
+    <div class="sheet-foot"><button type="button" class="btn" id="sheet-close">Close</button></div>
+  </section>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+  (function () {
+    "use strict";
+    const SVG_NS = "http://www.w3.org/2000/svg";
+    const PRESET_COLORS = {
+      white: "#ffffff", red: "#ff3333", green: "#33cc66", blue: "#3388ff",
+      cyan: "#33e0e0", magenta: "#e033e0", yellow: "#e0e033", orange: "#ff8800",
+      purple: "#9933ff", warm: "#ffb464"
+    };
+    const PLUG_TYPES = new Set(["kasa", "vesync", "plug", "outlet"]);
+    const CONFIG_URL = "floorplan.json";
+
+    let cfg = null;
+    let devicesById = {};
+    let selected = null;      // device id shown in sheet
+    let sheetRoom = null;     // room id when sheet controls a whole room
+    const busy = new Set();
+    let refreshing = false;
+    let pollTimer = null;
+
+    const $ = (id) => document.getElementById(id);
+
+    function toast(msg, ok) {
+      const el = $("toast");
+      el.textContent = msg;
+      el.className = "toast show " + (ok ? "ok" : "err");
+      clearTimeout(toast._t);
+      toast._t = setTimeout(() => { el.className = "toast"; }, 3000);
+    }
+
+    function banner(msg) {
+      const el = $("err-banner");
+      if (!msg) { el.style.display = "none"; return; }
+      el.textContent = msg;
+      el.style.display = "block";
+    }
+
+    async function api(method, path, body, timeoutMs) {
+      const opts = { method, headers: {}, cache: "no-store" };
+      if (body !== undefined) {
+        opts.headers["Content-Type"] = "application/json";
+        opts.body = JSON.stringify(body);
+      }
+      const ms = timeoutMs || 45000;
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), ms);
+      opts.signal = ctrl.signal;
+      try {
+        const resp = await fetch(path, opts);
+        const text = await resp.text();
+        let data;
+        try { data = JSON.parse(text); } catch (e) { data = { ok: false, error: text || "non-JSON response" }; }
+        return { status: resp.status, data };
+      } catch (e) {
+        return { status: 0, data: { ok: false, error: e.name === "AbortError" ? "timeout" : String(e) } };
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    function el(name, attrs, parent) {
+      const n = document.createElementNS(SVG_NS, name);
+      for (const k in (attrs || {})) n.setAttribute(k, String(attrs[k]));
+      if (parent) parent.appendChild(n);
+      return n;
+    }
+
+    // ---- state helpers -------------------------------------------------
+    function devState(d) {
+      // returns {kind: on|off|offline|unknown|unsupported, color, label}
+      if (d.supported === false) return { kind: "unsupported", label: d.note || "not supported yet" };
+      const live = devicesById[d.id];
+      if (!live) return { kind: Object.keys(devicesById).length ? "offline" : "unknown", label: Object.keys(devicesById).length ? "offline" : "…" };
+      const st = live.status;
+      if (!st) return { kind: "unknown", label: "…" };
+      if (!st.ok) return { kind: "offline", label: "offline" };
+      if (!st.on) return { kind: "off", label: "off" };
+      let color = "#ffd27a";
+      if (Array.isArray(st.rgb) && st.rgb.length === 3 && st.rgb.some(v => v > 0)) {
+        color = "rgb(" + st.rgb.map(v => Math.max(0, Math.min(255, v | 0))).join(",") + ")";
+      }
+      const bri = st.brightness != null ? " · " + Math.round((st.brightness / 255) * 100) + "%" : "";
+      return { kind: "on", color, label: "on" + bri };
+    }
+
+    function isPlug(id) {
+      const live = devicesById[id];
+      return !!(live && PLUG_TYPES.has(String(live.type || "").toLowerCase()));
+    }
+
+    function supportedInRoom(roomId) {
+      return (cfg.devices || []).filter(d => d.room === roomId && d.supported !== false);
+    }
+
+    // ---- rendering -------------------------------------------------------
+    function render() {
+      const svg = $("plan");
+      svg.innerHTML = "";
+      const W = cfg.canvas.width, H = cfg.canvas.height;
+      svg.setAttribute("viewBox", "0 0 " + W + " " + H);
+      svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
+
+      const bg = cfg.background || {};
+      if (bg.image) {
+        const img = el("image", { x: 0, y: 0, width: W, height: H, opacity: bg.opacity == null ? 0.55 : bg.opacity,
+          preserveAspectRatio: bg.fit === "stretch" ? "none" : (bg.fit === "cover" ? "xMidYMid slice" : "xMidYMid meet") }, svg);
+        img.setAttribute("href", bg.image);
+        img.setAttributeNS("http://www.w3.org/1999/xlink", "xlink:href", bg.image);
+      }
+
+      for (const r of cfg.rooms || []) {
+        const g = el("g", { "class": "room" + (r.outdoor ? " outdoor" : ""), "data-room": r.id }, svg);
+        const box = el("rect", { "class": "box", x: r.x, y: r.y, width: r.w, height: r.h, rx: 14 }, g);
+        if (bg.image) box.setAttribute("fill-opacity", r.fill_opacity == null ? 0.35 : r.fill_opacity);
+        if (r.fill) box.setAttribute("fill", r.fill);
+        el("rect", { "class": "room-hit", x: r.x, y: r.y, width: r.w, height: 44 }, g)
+          .addEventListener("click", () => openRoomSheet(r.id));
+        const t = el("text", { "class": "name", x: r.x + 16, y: r.y + 30, "font-size": 22 }, g);
+        t.textContent = r.label || r.id;
+      }
+
+      let on = 0, off = 0, offline = 0, unsupported = 0;
+      for (const d of cfg.devices || []) {
+        const s = devState(d);
+        if (s.kind === "on") on++;
+        else if (s.kind === "off") off++;
+        else if (s.kind === "offline") offline++;
+        else if (s.kind === "unsupported") unsupported++;
+        drawMarker(svg, d, s);
+      }
+      let pending = 0;
+      for (const d of cfg.devices || []) if (devState(d).kind === "unknown") pending++;
+      const parts = pending && !on && !off && !offline
+        ? ["loading state…"]
+        : ["<b>" + on + "</b> on", "<b>" + off + "</b> off"];
+      if (offline) parts.push("<b>" + offline + "</b> offline");
+      if (unsupported) parts.push(unsupported + " not supported");
+      $("summary").innerHTML = parts.join(" · ");
+      if (selected || sheetRoom) refreshSheetText();
+    }
+
+    function drawMarker(svg, d, s) {
+      const R = 34;
+      const g = el("g", {
+        "class": "marker " + s.kind + (busy.has(d.id) ? " busy" : ""),
+        "data-id": d.id, transform: "translate(" + d.x + " " + d.y + ")",
+        tabindex: s.kind === "unsupported" ? -1 : 0, role: "button",
+        "aria-label": (d.label || d.id) + ": " + s.label
+      }, svg);
+      el("circle", { "class": "hit", r: 62, fill: "transparent" }, g);
+      el("circle", { "class": "halo", r: R + 16, fill: s.color || "#ffd27a" }, g);
+      el("circle", { "class": "bulb", r: R, fill: s.kind === "on" ? s.color : undefined }, g);
+      el("circle", { "class": "ring", r: R + 6 }, g);
+      if (s.kind === "unsupported" || s.kind === "offline") {
+        const x = el("text", { y: 9, "font-size": 30 }, g);
+        x.textContent = s.kind === "offline" ? "!" : "–";
+      } else if (isPlug(d.id)) {
+        const p = el("text", { y: 8, "font-size": 24 }, g);
+        p.textContent = "⏻";
+      }
+      const right = d.label_pos === "right";
+      const lx = right ? R + 30 : 0;
+      const lab = el("text", { x: lx, y: right ? -2 : R + 28, "font-size": 20 }, g);
+      if (right) lab.setAttribute("text-anchor", "start");
+      lab.textContent = d.label || d.id;
+      const st = el("text", { "class": "state", x: lx, y: right ? 22 : R + 50, "font-size": s.kind === "unsupported" ? 14 : 17 }, g);
+      if (right) st.setAttribute("text-anchor", "start");
+      const words = String(s.label || "").split(" ");
+      if (String(s.label || "").length > 16 && words.length > 1) {
+        const half = Math.ceil(words.length / 2);
+        const l1 = el("tspan", { x: lx, dy: 0 }, st); l1.textContent = words.slice(0, half).join(" ");
+        const l2 = el("tspan", { x: lx, dy: 20 }, st); l2.textContent = words.slice(half).join(" ");
+      } else {
+        st.textContent = s.label;
+      }
+      const activate = () => {
+        if (d.supported === false) { toast((d.label || d.id) + ": " + (d.note || "not supported yet"), false); return; }
+        toggle(d.id);
+      };
+      g.addEventListener("click", activate);
+      g.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); activate(); } });
+      let pressTimer = null;
+      let longPressed = false;
+      g.addEventListener("pointerdown", (e) => {
+        if (d.supported === false) return;
+        longPressed = false;
+        try { g.setPointerCapture(e.pointerId); } catch (_) {}
+        clearTimeout(pressTimer);
+        pressTimer = setTimeout(() => { longPressed = true; openSheet(d.id); }, 550);
+      });
+      const cancel = () => { clearTimeout(pressTimer); };
+      g.addEventListener("pointerup", cancel);
+      g.addEventListener("pointercancel", cancel);
+      g.addEventListener("contextmenu", (e) => { e.preventDefault(); if (d.supported !== false) { longPressed = true; openSheet(d.id); } });
+      // swallow the click that follows a long-press
+      g.addEventListener("click", (e) => {
+        if (longPressed) { e.stopImmediatePropagation(); e.preventDefault(); longPressed = false; }
+      }, true);
+    }
+
+    // ---- control ---------------------------------------------------------
+    async function control(target, color) {
+      if (busy.has(target)) return;
+      busy.add(target);
+      render();
+      try {
+        const { data } = await api("POST", "/api/control", { target, color });
+        if (data && data.ok) toast(target + " → " + color, true);
+        else toast((data && data.error) || ("Failed: " + target), false);
+      } finally {
+        busy.delete(target);
+        await refresh();
+      }
+    }
+
+    function toggle(id) {
+      const d = (cfg.devices || []).find(x => x.id === id);
+      const s = devState(d || { id });
+      if (s.kind === "on") return control(id, "off");
+      return control(id, cfg.default_on_color || "warm");
+    }
+
+    // ---- sheet -----------------------------------------------------------
+    function buildColorButtons() {
+      const root = $("sheet-colors");
+      root.innerHTML = "";
+      for (const c of Object.keys(PRESET_COLORS)) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "btn";
+        b.dataset.sheetColor = c;
+        b.innerHTML = '<span class="chip" style="background:' + PRESET_COLORS[c] + '"></span>' + c;
+        root.appendChild(b);
+      }
+    }
+
+    function refreshSheetText() {
+      if (sheetRoom) {
+        const room = (cfg.rooms || []).find(r => r.id === sheetRoom) || { id: sheetRoom };
+        const members = supportedInRoom(sheetRoom);
+        const onN = members.filter(d => devState(d).kind === "on").length;
+        $("sheet-title").textContent = (room.label || room.id) + " (room)";
+        $("sheet-sub").textContent = onN + " of " + members.length + " on · controls every supported device in this room";
+        $("sheet-dot").style.background = onN ? "#ffd27a" : "var(--off)";
+        $("sheet-colors").style.display = members.every(d => isPlug(d.id)) ? "none" : "grid";
+        return;
+      }
+      if (!selected) return;
+      const d = (cfg.devices || []).find(x => x.id === selected) || { id: selected };
+      const s = devState(d);
+      $("sheet-title").textContent = d.label || d.id;
+      $("sheet-sub").textContent = d.id + " · " + s.label + (isPlug(d.id) ? " · on/off switch" : "");
+      $("sheet-dot").style.background = s.kind === "on" ? s.color : "var(--off)";
+      $("sheet-colors").style.display = isPlug(d.id) ? "none" : "grid";
+    }
+
+    function openSheet(id) {
+      selected = id; sheetRoom = null;
+      refreshSheetText();
+      $("backdrop").classList.add("show");
+      $("sheet").classList.add("show");
+    }
+
+    function openRoomSheet(roomId) {
+      if (!supportedInRoom(roomId).length) return;
+      selected = null; sheetRoom = roomId;
+      refreshSheetText();
+      $("backdrop").classList.add("show");
+      $("sheet").classList.add("show");
+    }
+
+    function closeSheet() {
+      selected = null; sheetRoom = null;
+      $("backdrop").classList.remove("show");
+      $("sheet").classList.remove("show");
+    }
+
+    async function sheetAction(color) {
+      const onColor = cfg.default_on_color || "warm";
+      if (sheetRoom) {
+        const members = supportedInRoom(sheetRoom);
+        const c = color === "__on" ? onColor : color;
+        closeSheet();
+        // No room-group ids are assumed: control each member through the same per-device API.
+        for (const m of members) await control(m.id, c);
+        return;
+      }
+      if (!selected) return;
+      const id = selected;
+      const c = color === "__on" ? onColor : color;
+      closeSheet();
+      await control(id, c);
+    }
+
+    // ---- data ------------------------------------------------------------
+    async function loadConfig() {
+      const resp = await fetch(CONFIG_URL, { cache: "no-store" });
+      if (!resp.ok) throw new Error("floorplan.json HTTP " + resp.status);
+      const data = await resp.json();
+      if (!data.canvas || !Array.isArray(data.rooms) || !Array.isArray(data.devices)) {
+        throw new Error("floorplan.json missing canvas/rooms/devices");
+      }
+      cfg = data;
+      if (cfg.title) { $("title").textContent = cfg.title; document.title = cfg.title + " · Floor plan"; }
+    }
+
+    async function refresh() {
+      if (refreshing) return;
+      refreshing = true;
+      try {
+        const { data } = await api("GET", "/api/devices?status=1", undefined, 60000);
+        if (data && data.ok && Array.isArray(data.devices)) {
+          devicesById = {};
+          for (const d of data.devices) devicesById[d.id || d.name] = d;
+          banner("");
+        } else {
+          banner("Could not load device state: " + ((data && data.error) || "unknown error"));
+        }
+        render();
+      } finally {
+        refreshing = false;
+      }
+    }
+
+    function tickClock() {
+      $("clock").textContent = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    }
+
+    function schedulePoll() {
+      clearInterval(pollTimer);
+      const secs = Math.max(5, Number(cfg.poll_seconds) || 20);
+      pollTimer = setInterval(() => { if (!document.hidden && !busy.size) refresh(); }, secs * 1000);
+    }
+
+    async function init() {
+      buildColorButtons();
+      tickClock();
+      setInterval(tickClock, 15000);
+      try {
+        await loadConfig();
+      } catch (e) {
+        banner("Floor plan config failed to load: " + e.message);
+        return;
+      }
+      render();
+      await refresh();
+      schedulePoll();
+      document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+    }
+
+    $("btn-refresh").addEventListener("click", () => refresh());
+    $("btn-all-off").addEventListener("click", () => control("all", "off"));
+    $("backdrop").addEventListener("click", closeSheet);
+    $("sheet-close").addEventListener("click", closeSheet);
+    $("sheet").addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-sheet-color]");
+      if (b) sheetAction(b.dataset.sheetColor);
+    });
+    document.addEventListener("gesturestart", (e) => e.preventDefault());
+    init();
+  })();
+  </script>
+</body>
+</html>
