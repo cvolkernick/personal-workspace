@@ -169,3 +169,93 @@ class FloorplanServerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FloorplanSpacingTests(unittest.TestCase):
+    """Markers and their labels must not overlap each other or room titles.
+
+    Bounding boxes are estimated in canvas units from how floorplan.html draws a
+    marker: circle radius 34 (halo 50), name baseline R+28 (font 20), state
+    baseline R+50 (font 17; unsupported font 14, wraps to two lines when long).
+    Label widths use a conservative 0.62 em per character.
+    """
+
+    R = 34
+    HALO = 50
+
+    @staticmethod
+    def _text_w(text: str, size: float) -> float:
+        return len(text) * size * 0.62
+
+    def _marker_boxes(self, d: dict) -> list[tuple[float, float, float, float]]:
+        x, y = d["x"], d["y"]
+        boxes = [(x - self.HALO, y - self.HALO, x + self.HALO, y + self.HALO)]
+        name = str(d.get("label") or d["id"])
+        if d.get("supported", True):
+            states = [name, "offline", "on · 100%"]
+        else:
+            note = str(d.get("note") or "not supported yet")
+            words = note.split(" ")
+            if len(note) > 16 and len(words) > 1:
+                half = (len(words) + 1) // 2
+                states = [" ".join(words[:half]), " ".join(words[half:])]
+            else:
+                states = [note]
+        if d.get("label_pos") == "right":
+            lx = x + self.R + 30
+            w = max([self._text_w(name, 20)] + [self._text_w(s, 17) for s in states])
+            boxes.append((lx, y - 20, lx + w, y + 30 + (20 if len(states) > 1 else 0)))
+        else:
+            w = max([self._text_w(name, 20)] + [self._text_w(s, 14 if not d.get("supported", True) else 17) for s in states])
+            bottom = y + self.R + 56 + (20 if len(states) > 1 else 0)
+            boxes.append((x - w / 2, y + self.R + 8, x + w / 2, bottom))
+        return boxes
+
+    @staticmethod
+    def _overlap(a, b, pad: float = 0.0) -> bool:
+        return not (a[2] + pad <= b[0] or b[2] + pad <= a[0] or a[3] + pad <= b[1] or b[3] + pad <= a[1])
+
+    def test_layout_note_marks_approximate(self) -> None:
+        cfg = load_config()
+        self.assertIn("approximate", str(cfg.get("layout_note", "")).lower())
+        html = PAGE.read_text(encoding="utf-8")
+        self.assertIn('id="layout-note"', html)
+        self.assertIn("cfg.layout_note", html)
+
+    def test_minimum_marker_spacing(self) -> None:
+        cfg = load_config()
+        devs = cfg["devices"]
+        min_spacing = float(cfg.get("min_marker_spacing", 100))
+        for i, a in enumerate(devs):
+            for b in devs[i + 1:]:
+                dist = ((a["x"] - b["x"]) ** 2 + (a["y"] - b["y"]) ** 2) ** 0.5
+                self.assertGreaterEqual(dist, min_spacing, f"{a['id']} and {b['id']} are {dist:.0f} apart")
+
+    def test_marker_and_label_boxes_do_not_overlap(self) -> None:
+        cfg = load_config()
+        rooms = {r["id"]: r for r in cfg["rooms"]}
+        boxes = {d["id"]: self._marker_boxes(d) for d in cfg["devices"]}
+        ids = list(boxes)
+        for i, a in enumerate(ids):
+            for b in ids[i + 1:]:
+                for ba in boxes[a]:
+                    for bb in boxes[b]:
+                        self.assertFalse(self._overlap(ba, bb, pad=4), f"{a} overlaps {b}")
+        # Room titles sit at the top-left of each room (baseline y+30, font 22).
+        for r in cfg["rooms"]:
+            title = str(r.get("label") or r["id"]).upper()
+            tb = (r["x"] + 16, r["y"] + 12, r["x"] + 16 + self._text_w(title, 22), r["y"] + 36)
+            for d in cfg["devices"]:
+                for bd in boxes[d["id"]]:
+                    self.assertFalse(self._overlap(tb, bd, pad=2), f"{d['id']} overlaps room title {r['id']}")
+        # Everything stays inside the canvas and inside its own room.
+        w, h = cfg["canvas"]["width"], cfg["canvas"]["height"]
+        dev_room = {d["id"]: rooms[d["room"]] for d in cfg["devices"]}
+        for did, bs in boxes.items():
+            r = dev_room[did]
+            for bx in bs:
+                self.assertTrue(0 <= bx[0] and bx[2] <= w and 0 <= bx[1] and bx[3] <= h, f"{did} label outside canvas")
+                self.assertTrue(
+                    r["x"] <= bx[0] + 6 and bx[2] - 6 <= r["x"] + r["w"] and r["y"] <= bx[1] + 6 and bx[3] - 6 <= r["y"] + r["h"],
+                    f"{did} label outside room {r['id']}: {bx}",
+                )

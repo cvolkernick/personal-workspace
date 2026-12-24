@@ -1,10 +1,16 @@
 {
-  "_comment": "Floor-plan layout for iot/floorplan.html. Coordinates are in the canvas units below (default 1200x800). Room x/y is the top-left corner. Device x/y is the marker centre. See iot/FLOORPLAN.md.",
-  "version": 1,
+  "_comment": "Floor-plan layout for iot/floorplan.html. Coordinates are in canvas units. Room x/y is the top-left corner. Device x/y is the marker centre. See iot/FLOORPLAN.md.",
+  "version": 2,
   "title": "Home",
+  "layout_note": "Approximate, based on listing",
+  "layout_sources": [
+    "Zillow 316 Dania St, Lehigh Acres FL 33936 (zpid 45546232): 3 bd, 2 ba, 1,566 sqft, built 1973, 0.27 acre lot, attached garage, listing photos incl. aerial",
+    "Redfin 316 Dania St (home/61871416): MLS remarks (screened-in front entryway, master suite with ensuite, living/dining, kitchen, laundry in garage, back lanai, backyard gazebo/shed), split bedrooms, lot 103x103 ft rectangular, faces west"
+  ],
+  "orientation": "Street/front at the bottom, back yard at the top, as seen from above with the west-facing front at the bottom. Not to scale.",
   "canvas": {
     "width": 1200,
-    "height": 800
+    "height": 1020
   },
   "background": {
     "image": null,
@@ -13,165 +19,157 @@
   },
   "poll_seconds": 20,
   "default_on_color": "warm",
+  "min_marker_spacing": 100,
   "rooms": [
     {
-      "id": "exterior",
-      "label": "Exterior / Porch",
+      "id": "backyard",
+      "label": "Back yard (gazebo, shed)",
       "x": 20,
-      "y": 20,
+      "y": 16,
       "w": 1160,
-      "h": 140,
+      "h": 96,
       "outdoor": true
     },
     {
-      "id": "entryway",
-      "label": "Entryway",
+      "id": "lanai",
+      "label": "Back lanai (screened)",
       "x": 20,
-      "y": 180,
-      "w": 300,
-      "h": 290
-    },
-    {
-      "id": "livingroom",
-      "label": "Living Room",
-      "x": 340,
-      "y": 180,
-      "w": 480,
-      "h": 290
+      "y": 124,
+      "w": 1160,
+      "h": 170,
+      "outdoor": true
     },
     {
       "id": "office",
-      "label": "Office",
-      "x": 840,
-      "y": 180,
-      "w": 340,
-      "h": 290
+      "label": "Office (bedroom?)",
+      "x": 20,
+      "y": 306,
+      "w": 300,
+      "h": 270
+    },
+    {
+      "id": "livingroom",
+      "label": "Living room",
+      "x": 332,
+      "y": 306,
+      "w": 520,
+      "h": 270
     },
     {
       "id": "masterbedroom",
-      "label": "Master Bedroom",
+      "label": "Master bedroom",
+      "x": 864,
+      "y": 306,
+      "w": 316,
+      "h": 270
+    },
+    {
+      "id": "bedroom2",
+      "label": "Bedroom (approx.)",
       "x": 20,
-      "y": 490,
-      "w": 400,
-      "h": 290
+      "y": 588,
+      "w": 300,
+      "h": 150
+    },
+    {
+      "id": "dining",
+      "label": "Dining / kitchen (approx.)",
+      "x": 332,
+      "y": 588,
+      "w": 520,
+      "h": 150
     },
     {
       "id": "masterbathroom",
-      "label": "Master Bathroom",
-      "x": 440,
-      "y": 490,
-      "w": 240,
-      "h": 290
-    },
-    {
-      "id": "plants",
-      "label": "Plant Lights",
-      "x": 700,
-      "y": 490,
-      "w": 220,
-      "h": 290
+      "label": "M. bath",
+      "x": 864,
+      "y": 588,
+      "w": 316,
+      "h": 150
     },
     {
       "id": "garage",
-      "label": "Garage",
-      "x": 940,
-      "y": 490,
-      "w": 240,
-      "h": 290,
+      "label": "Garage (attached, 2-car)",
+      "x": 20,
+      "y": 750,
+      "w": 330,
+      "h": 234
+    },
+    {
+      "id": "entryway",
+      "label": "Entryway (screened front entry)",
+      "x": 362,
+      "y": 750,
+      "w": 560,
+      "h": 234
+    },
+    {
+      "id": "exterior",
+      "label": "Front / exterior",
+      "x": 934,
+      "y": 750,
+      "w": 246,
+      "h": 234,
       "outdoor": true
     }
   ],
   "devices": [
     {
-      "id": "exterior1",
-      "room": "exterior",
-      "x": 520,
-      "y": 85,
-      "label": "Exterior",
-      "label_pos": "right"
+      "id": "plantlight",
+      "room": "lanai",
+      "x": 500,
+      "y": 186,
+      "label": "Plant Light",
+      "location_guess": true
     },
     {
-      "id": "entryway1",
-      "room": "entryway",
-      "x": 100,
-      "y": 265,
-      "label": "Entry 1"
+      "id": "smallplantlight",
+      "room": "lanai",
+      "x": 740,
+      "y": 186,
+      "label": "Small Plant",
+      "location_guess": true
     },
     {
-      "id": "entryway2",
-      "room": "entryway",
-      "x": 240,
-      "y": 265,
-      "label": "Entry 2"
-    },
-    {
-      "id": "entryway3",
-      "room": "entryway",
-      "x": 100,
-      "y": 380,
-      "label": "Entry 3"
-    },
-    {
-      "id": "entryway4",
-      "room": "entryway",
-      "x": 240,
-      "y": 380,
-      "label": "Entry 4"
+      "id": "officelights",
+      "room": "office",
+      "x": 170,
+      "y": 430,
+      "label": "Office Lights"
     },
     {
       "id": "livingroom1",
       "room": "livingroom",
       "x": 470,
-      "y": 325,
+      "y": 430,
       "label": "Living 1"
     },
     {
       "id": "livingroom2",
       "room": "livingroom",
-      "x": 690,
-      "y": 325,
+      "x": 714,
+      "y": 430,
       "label": "Living 2"
-    },
-    {
-      "id": "officelights",
-      "room": "office",
-      "x": 1010,
-      "y": 325,
-      "label": "Office Lights"
     },
     {
       "id": "masterbedroom1",
       "room": "masterbedroom",
-      "x": 220,
-      "y": 630,
+      "x": 1022,
+      "y": 430,
       "label": "Bedroom"
     },
     {
       "id": "masterbathroom1",
       "room": "masterbathroom",
-      "x": 560,
-      "y": 630,
+      "x": 1040,
+      "y": 632,
       "label": "Bathroom"
-    },
-    {
-      "id": "plantlight",
-      "room": "plants",
-      "x": 810,
-      "y": 580,
-      "label": "Plant Light"
-    },
-    {
-      "id": "smallplantlight",
-      "room": "plants",
-      "x": 810,
-      "y": 690,
-      "label": "Small Plant"
     },
     {
       "id": "garage1",
       "room": "garage",
-      "x": 1000,
-      "y": 630,
+      "x": 105,
+      "y": 840,
       "label": "Garage 1",
       "supported": false,
       "note": "not supported yet (Tuya)"
@@ -179,11 +177,47 @@
     {
       "id": "garage2",
       "room": "garage",
-      "x": 1120,
-      "y": 630,
+      "x": 265,
+      "y": 840,
       "label": "Garage 2",
       "supported": false,
       "note": "not supported yet (Tuya)"
+    },
+    {
+      "id": "entryway1",
+      "room": "entryway",
+      "x": 432,
+      "y": 845,
+      "label": "Entry 1"
+    },
+    {
+      "id": "entryway2",
+      "room": "entryway",
+      "x": 572,
+      "y": 845,
+      "label": "Entry 2"
+    },
+    {
+      "id": "entryway3",
+      "room": "entryway",
+      "x": 712,
+      "y": 845,
+      "label": "Entry 3"
+    },
+    {
+      "id": "entryway4",
+      "room": "entryway",
+      "x": 852,
+      "y": 845,
+      "label": "Entry 4"
+    },
+    {
+      "id": "exterior1",
+      "room": "exterior",
+      "x": 1057,
+      "y": 845,
+      "label": "Exterior"
     }
-  ]
+  ],
+  "plant_light_location": "guess: back lanai (listing shows potted plants along the back wall; no plant lights shown)"
 }
