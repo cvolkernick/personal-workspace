@@ -40,13 +40,17 @@ python3 -m venv ~/.venvs/fitdash-mcp
 
 ## Configuration (env)
 
-| Var | Default | Notes |
-|-----|---------|-------|
-| `FITDASH_AGENT_TOKEN` | — | Bearer token. Takes precedence over the file. |
+Defaults below reflect the live connector (`tools/fitdash-mcp/server.py`);
+differences in the legacy `tools/fitdash-mcp/fitdash_mcp.py` wrapper are noted
+in the **Notes** column.
+
+| Var | Default (`server.py`) | Notes |
+|-----|-----------------------|-------|
+| `FITDASH_AGENT_TOKEN` | — | Bearer token (`fitdash_mcp.py` only; takes precedence over the file). `server.py` reads the token from `FITDASH_AGENT_TOKEN_FILE`. |
 | `FITDASH_AGENT_TOKEN_FILE` | `/workspace/.fitdash_agent_token` | Keep it mode 600. Never commit it. |
 | `FITDASH_API_BASE` | `https://prism-gateway.tailb1085a.ts.net:10001` | |
-| `FITDASH_PROXY` | *(direct)* | e.g. `socks5h://127.0.0.1:1055` from a box without tailnet routing (hostname resolved by the proxy, like `curl --socks5-hostname`). |
-| `FITDASH_TIMEOUT` | `20` | seconds |
+| `FITDASH_PROXY` | `socks5://127.0.0.1:1055` | Set to `""` for direct connections on a tailnet host. `socks5h://` is normalized to `socks5://` (`httpx` resolves hostnames via the proxy, like `curl --socks5-hostname`). Legacy `fitdash_mcp.py` defaults to *(direct)* (`""`). |
+| `FITDASH_TIMEOUT` | `60` | Seconds. Legacy `fitdash_mcp.py` defaults to `20`. |
 
 Errors are clear and never echo the token: 401 → "agent token missing, wrong
 or rotated"; connection failure → "FitDash API unreachable at <url> … check
