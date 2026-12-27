@@ -112,3 +112,17 @@ nutrition_inventory JSON payload; no schema change. Create refuses an existing
 id or name (409). Delete refuses an ingredient that saved recipes still use (409).
 Writes use FITDASH_INVENTORY_AGENT_TOKEN_FILE (default
 /workspace/.fitdash_inventory_agent_token).
+
+## Read tools (live connector `server.py`)
+
+In addition to the shared section/coaching tools and the inventory tools above,
+`tools/fitdash-mcp/server.py` exposes 5 read-only summary/history tools backed
+by the read agent token:
+
+| Tool | Parameters & defaults | Purpose |
+|------|-----------------------|---------|
+| `get_today()` | *(none)* | Today's FitDash brief trimmed from `GET /api/agent/today`: date, bodyweight/body fat, steps, calories/protein vs targets, workout plan and logged exercises, hydration, wake window (sleep battery), weekly summary, main-lift trends, phase, guardrails, and coach recommendation. |
+| `get_macros_30d(end_date=None)` | `end_date`: optional `YYYY-MM-DD` (default `None`, today ET) | Daily calories, protein, carbs, and fat totals for the 30 days ending `end_date` summed from logged meals (`GET /api/agent/logs`), plus 30-day averages over logged days and current targets (`GET /api/agent/targets`). Days with no food logs are omitted. |
+| `get_recent_food_logs(days=3, limit=60)` | `days`: int `1`–`30` (default `3`); `limit`: int `1`–`200` (default `60`) | Meal-level food logs for the last `days` days (`GET /api/agent/logs`), newest first, capped at `limit` entries (date, time, name, meal type, calories, protein/carbs/fat, serving label). |
+| `get_recent_workouts(days=14, limit=10)` | `days`: int `1`–`92` (default `14`); `limit`: int `1`–`50` (default `10`) | Logged workout sessions for the last `days` days (`GET /api/agent/logs`), newest first, capped at `limit` sessions (date, session type, volume, and per-exercise sets). |
+| `get_steps_history(weeks=8, end_date=None)` | `weeks`: int `1`–`13` (default `8`); `end_date`: optional `YYYY-MM-DD` (default `None`, today ET) | Daily steps (`null` = not logged), 7-day rolling average, Mon–Sun weekly averages matching the coach card, step target, and coverage (`GET /api/agent/steps_history`). |
