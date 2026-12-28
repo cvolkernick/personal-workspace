@@ -96,6 +96,11 @@ RESERVATIONS_PATH = ROOT / "investment" / "fund_manager_reservations.json"
 PENDING_PATH = ROOT / "investment" / "fund_manager_pending_approvals.json"
 LEDGER_KEEP_DAYS = 45
 CENT = Decimal("0.01")
+# Keep dollar buys a few cents under live buying power. Sizing to exactly 100%
+# of buying power is fragile, and buying power can fall between planning and
+# review (2026-12-28 GLDM $35.24 review: EQUITY_NOT_ENOUGH_BP_DOLLAR_BASED).
+BP_COLLAR_USD = Decimal("0.05")
+BP_SHORT_ALERT = "EQUITY_NOT_ENOUGH_BP_DOLLAR_BASED"
 ZERO = Decimal("0")
 
 # ---- terminal statuses ----------------------------------------------------
@@ -1846,8 +1851,17 @@ def _external_hits(orders: List[Dict[str, Any]], run_date: str, own_ids: set) ->
 
 
 def _external_usd(hits: List[Dict[str, Any]]) -> Decimal:
+    """Cash reserved by external buys that have not filled yet.
+
+    Filled external buys are already reflected in live cash / buying power, so
+    subtracting them again understates investable cash (2026-12-28: $31.16 left
+    after $4.08 of outside fills was counted as $27.08).
+    """
     total = ZERO
     for order in hits:
+        state = gate._norm_token(order.get("state") or order.get("status") or "")
+        if state and not _is_open_state(order):
+            continue
         amt = _order_amount(order)
         if amt is not None and amt > 0:
             total += amt
@@ -2533,6 +2547,34 @@ def _order_amount(o: Dict[str, Any]) -> Optional[Decimal]:
     return None
 
 
+
+def _collar_amount(amount: Decimal, bp: Decimal, sc: Optional[Decimal], cfg: Dict[str, Any]) -> Optional[Decimal]:
+    """Largest amount <= ``amount`` that stays BP_COLLAR_USD under live buying
+    power and settled cash. None when that is below the dollar-order minimum."""
+    cap = bp - BP_COLLAR_USD
+    if sc is not None:
+        cap = min(cap, sc - BP_COLLAR_USD)
+    out = _cents(min(amount, cap))
+    if out < cfg["min_order"] or out <= 0:
+        return None
+    return out
+
+
+def _bp_short_reject(rv: Dict[str, Any]) -> bool:
+    text = " ".join([str(rv.get("reason") or "")] + [str(w) for w in (rv.get("warnings") or [])])
+    return BP_SHORT_ALERT in text
+
+
+def _resize_plan_leg(led: "BrokerLedger", run_id: str, symbol: str, amount: Decimal) -> None:
+    """Record the collared leg so the ledger matches what was submitted."""
+    try:
+        plan = led.data["runs"].get(run_id)
+        if plan and symbol in (plan.get("legs") or {}):
+            plan["legs"][symbol] = f"{amount:.2f}"
+    except Exception:
+        pass
+
+
 def _live_buy(o: Any) -> bool:
     return (
         isinstance(o, dict)
@@ -2544,11 +2586,18 @@ def _live_buy(o: Any) -> bool:
 def _external_same_day(orders: List[Dict[str, Any]], run_date: str, own_ids: set) -> Optional[str]:
     """A live external buy that claims the day.
 
-    Counts a buy this run did not place when it was created today ET (filled or
-    open; undated fails closed) or when it is still open from any created date,
-    including the prior ET day. A filled order from a prior day does not claim today.
+    Only a buy that is still open claims the day: it can still fill and spend
+    the cash this run would deploy (including one queued on a prior ET day).
+    A filled buy placed outside the adapter does not claim the day
+    (2026-12-28: three outside Energy fills blocked the remaining cash); its
+    spend is already out of live cash / buying power, and the buying-power
+    collar plus the live buying-power check keep this run within what is left.
     """
-    hits = _external_hits(orders, run_date, own_ids)
+    hits = []
+    for o in _external_hits(orders, run_date, own_ids):
+        state = gate._norm_token(o.get("state") or o.get("status") or "")
+        if not state or _is_open_state(o):
+            hits.append(o)  # unknown state fails closed
     if not hits:
         return None
     order = hits[0]
@@ -2707,11 +2756,21 @@ def _review_and_place(led, it, cfg, client, symbol, amount, run_date, key, now) 
         bp = _d(acc.get("buying_power"))
         if bp is None:
             return rec(S_REVIEW_FAILED, "buying power unknown")
-        if amount > bp:
-            return rec(S_REVIEW_FAILED, f"${amount} exceeds live buying power ${bp}")
         sc = settled_cash(acc)
-        if sc is not None and amount > sc:
-            return rec(S_REVIEW_FAILED, f"${amount} exceeds settled cash ${sc}")
+        # Buying-power collar: never submit the last few cents of live buying
+        # power / settled cash. Shrink this leg instead of failing the run.
+        capped = _collar_amount(amount, bp, sc, cfg)
+        if capped is None:
+            return rec(
+                S_REVIEW_FAILED,
+                f"${amount} leaves less than ${cfg['min_order']} after the ${BP_COLLAR_USD} buying-power collar"
+                f" (live buying power ${bp})",
+            )
+        if capped < amount:
+            _log(f"buying-power collar: {symbol} ${amount} -> ${capped} (live buying power ${bp})")
+            amount = capped
+            order["dollar_amount"] = f"{amount:.2f}"
+            _resize_plan_leg(led, run_id, symbol, amount)
         since = now - timedelta(days=45)
         orders = client.get_recent_orders(acct, since)
         if not isinstance(orders, list):
@@ -2753,7 +2812,35 @@ def _review_and_place(led, it, cfg, client, symbol, amount, run_date, key, now) 
         return rec(S_REVIEW_FAILED, f"broker review error: {exc}"[:200])
     except Exception as exc:
         return rec(S_REVIEW_FAILED, f"broker review error {type(exc).__name__}")
-    if rv.get("ok") is not True:
+    if rv.get("ok") is not True and _bp_short_reject(rv):
+        # One smaller retry, only for the dollar-based buying-power reject.
+        try:
+            acc2 = client.get_account(acct) or {}
+            bp2 = _d(acc2.get("buying_power"))
+            sc2 = settled_cash(acc2)
+        except Exception:
+            bp2, sc2 = None, None
+        smaller = None
+        if bp2 is not None:
+            smaller = _collar_amount(amount - BP_COLLAR_USD, bp2, sc2, cfg)
+        if smaller is not None and smaller < amount and smaller >= cfg["min_order"]:
+            _log(f"buying-power reject: retry {symbol} once at ${smaller} (was ${amount})")
+            amount = smaller
+            order["dollar_amount"] = f"{amount:.2f}"
+            _resize_plan_leg(led, run_id, symbol, amount)
+            bp = bp2
+            try:
+                rv = client.review_order(review_payload(order)) or {}
+            except BrokerUnavailable as exc:
+                _mark_unavailable(led, str(exc), now)
+                return rec(S_UNAVAILABLE, f"{exc}; backoff for the rest of this ET day"[:200])
+            except Exception as exc:
+                return rec(S_REVIEW_FAILED, f"broker review error on buying-power retry {type(exc).__name__}")
+            if rv.get("ok") is not True:
+                return rec(S_REVIEW_FAILED, f"broker review rejected after one smaller retry: {str(rv.get('reason') or 'no reason')[:160]}")
+        else:
+            return rec(S_REVIEW_FAILED, f"broker review rejected: {str(rv.get('reason') or 'no reason')[:160]} (no smaller retry possible)")
+    elif rv.get("ok") is not True:
         return rec(S_REVIEW_FAILED, f"broker review rejected: {str(rv.get('reason') or 'no reason')[:160]} (not retried)")
     review = {"buying_power": str(bp), "warnings": [str(w)[:120] for w in (rv.get("warnings") or [])][:5]}
     rec("placing", "reviewed; placing", review=review)

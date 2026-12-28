@@ -225,7 +225,7 @@ class TestSubmitWithGrokClient(Base):
         allowed, _ = self.gated(TEN)
         out = self.submit(allowed[0], cl)
         self.assertEqual(out["status"], broker.S_REVIEW_FAILED)
-        self.assertIn("exceeds live buying power", out["broker_reason"])
+        self.assertIn("buying-power collar", out["broker_reason"])
 
 
 if __name__ == "__main__":  # pragma: no cover
