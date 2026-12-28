@@ -10,6 +10,10 @@ Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONPATH=%h/personal-workspace:%h/personal-workspace/projects-dashboard
 ExecStart=/usr/bin/python3 %h/personal-workspace/projects-dashboard/server.py --bind 0.0.0.0 --port 8765 --no-browser --local
 Restart=always
+# Memory guard (2026-12-28 OOM incident). NOTE: only enforced if the kernel memory cgroup controller is enabled
+# (Pi currently boots with cgroup_disable=memory, so these are recorded but inert until that changes).
+MemoryHigh=400M
+MemoryMax=600M
 RestartSec=5
 
 [Install]

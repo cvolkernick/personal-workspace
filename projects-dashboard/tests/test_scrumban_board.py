@@ -298,6 +298,37 @@ class TestETagAndTTLCache(unittest.TestCase):
         self.assertEqual(b4["cache"]["etag_hits"], 3)
 
 
+class TestETagCacheBounded(unittest.TestCase):
+    """Regression: the ETag cache must not grow without bound (workflow-dashboard leak)."""
+
+    @staticmethod
+    def _opener(req: urllib.request.Request, timeout: int = 20) -> _FakeResponse:
+        return _FakeResponse([{"number": 1}], headers={"ETag": 'W/"e"'})
+
+    def test_cache_is_capped_when_since_changes_every_refresh(self) -> None:
+        client = sb.GitHubETagClient("t", opener=self._opener, etag_cache_max=50)
+        for i in range(500):
+            # closed-issue URL carries a fresh `since=` timestamp on every refresh
+            client.get_json(f"/repos/o/r/issues?state=closed&since=2026-12-21T00%3A{i // 60:02d}%3A{i % 60:02d}Z")
+        self.assertLessEqual(len(client._etag_cache), 50)
+        self.assertEqual(len(client._etag_cache), 50)
+
+    def test_default_cap_applies(self) -> None:
+        client = sb.GitHubETagClient("t", opener=self._opener)
+        for i in range(sb.ETAG_CACHE_MAX_ENTRIES + 25):
+            client.get_json(f"/repos/o/r/commits/{i:040x}/status")
+        self.assertEqual(len(client._etag_cache), sb.ETAG_CACHE_MAX_ENTRIES)
+
+    def test_recently_used_entry_survives_eviction(self) -> None:
+        client = sb.GitHubETagClient("t", opener=self._opener, etag_cache_max=3)
+        for key in ("a", "b", "c"):
+            client.get_json(f"/x/{key}")
+        client.get_json("/x/a")  # touch "a" so it becomes most-recently used
+        client.get_json("/x/d")  # evicts least-recently used ("b")
+        keys = {u.rsplit("/", 1)[-1] for u in client._etag_cache}
+        self.assertEqual(keys, {"a", "c", "d"})
+
+
 class TestServerIntegration(unittest.TestCase):
     def test_http_endpoints(self) -> None:
         httpd = ThreadingHTTPServer(("127.0.0.1", 0), dashboard_server.ProjectsHandler)
