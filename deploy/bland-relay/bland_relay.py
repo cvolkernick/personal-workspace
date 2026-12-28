@@ -64,6 +64,7 @@ _PARTS = (
     "relay_turo.py",
     "relay_helm_sms.py",
     "relay_autoreply.py",
+    "relay_media.py",
     "relay_http.py",
 )
 
