@@ -2,7 +2,7 @@
 
 Stdlib HTTP relay on prism. Listens on `127.0.0.1:8799` (user unit `bland-relay.service`). Tailscale Funnel `:8443` is the existing public front. Secret paths stay unguessable. This tree is the source for `~/bin`. The unit keeps running the copy in `~/bin`, not this checkout.
 
-`bland_relay.py` is the import surface (`import bland_relay`, and the `bland-relay.py` wrapper). It loads these parts from the same directory: `relay_config.py`, `relay_audit.py`, `relay_sms.py`, `relay_fc.py`, `relay_send.py`, `relay_rcs.py`, `relay_turo.py`, `relay_helm_sms.py`, `relay_autoreply.py`, `relay_http.py`. `caller_context.py`, `meeting_check.py`, `post_call.py` and `turo_email.py` stay beside them. Each of those source files stays under ~40 KB.
+`bland_relay.py` is the import surface (`import bland_relay`, and the `bland-relay.py` wrapper). It loads these parts from the same directory: `relay_config.py`, `relay_audit.py`, `relay_sms.py`, `relay_fc.py`, `relay_send.py`, `relay_rcs.py`, `relay_turo.py`, `relay_helm_sms.py`, `relay_autoreply.py`, `relay_media.py`, `relay_http.py`. `caller_context.py`, `meeting_check.py`, `post_call.py` and `turo_email.py` stay beside them. Each of those source files stays under ~40 KB.
 
 ## Routes
 
@@ -741,20 +741,44 @@ Before a POST, `textcheck_post` runs a guard that affects only this webhook:
 - Journal: one `textcheck queued|fired|filtered|coalesced|capped reason=... id=... from=***1234 via=... n=...` line per decision. No bodies or names.
 - `TEXTCHECK_DRY_RUN=1` logs decisions and posts nothing. `TEXTCHECK_GUARD=0` restores one POST per `message_id`. A guard store error sends the text.
 
+## 904 photo capture (MMS and RCS)
+
+Photos texted to 904 used to reach Alexandra only as the notification text "Image". `relay_media.py` stores each photo privately and delivers it to Alexandra with the sender and any caption.
+
+**MMS (SMSGate).** The existing SMSGate webhook route (`POST /<SMSGW_HOOK_PATH>`) now also accepts `mms:downloaded` and `mms:batch:downloaded`. `mms:received` / `mms:batch:received` carry metadata only and are acknowledged. Signature check is the same as `sms:received`: verified when `SMSGW_SIGNING_KEY` is set, otherwise the secret path authenticates. This route reads bodies up to 24 MiB (base64 attachments); other routes keep the 2 MiB limit. SMSGate must be app v1.68.0 or newer (incoming MMS attachments, July 2026) and have a webhook registered for `mms:downloaded` pointing at the same URL as `sms:received`. Google Messages stays the default SMS app; SMSGate reads the downloaded MMS from the phone's MMS store (needs READ_SMS and Settings → Inbox → content provider monitoring, on by default). RCS photos never produce SMSGate events.
+
+**RCS (companion app).** A companion notification listener on the 904 phone posts to the existing RCS route (`POST /<RCS_HOOK_PATH>`, `Authorization: Bearer <RCS_HOOK_TOKEN>`) with:
+
+```json
+{"kind": "rcs_media", "package": "com.google.android.apps.messaging", "sender": "+12392701252",
+ "title": "Addy", "text": "Image", "posted_at": "2026-12-28T22:42:40Z", "notification_key": "...",
+ "attachments": [{"content_type": "image/png", "name": null, "data": "<base64>"}]}
+```
+
+`sender` may be a number or a contact name (mapped through `RCS_NAME_MAP`; unmapped names arrive as `unknown sender <name>`). Plain notification posts without `kind: rcs_media` are handled exactly as before.
+
+**Storage.** `~/.local/state/bland-relay/media/` (dir 700), files and `index.json` mode 600, outside the repo. `MEDIA_STORE_DIR` overrides the directory. Files older than `MEDIA_RETENTION_DAYS` (default 30) are pruned when a new photo is stored.
+
+**Dedupe.** By attachment id. MMS: sha256 of deviceId, messageId, partId and the content hash. RCS: sha256 of sender and the content hash, so a notification refresh that re-posts the same image is dropped, while a different photo from the same sender is delivered. The text "Image" is never used as a dedupe key. An attachment is marked delivered only after Alexandra's webhook accepts it; a failed forward returns 502 so SMSGate retries.
+
+**Delivery.** One POST per photo message through the same `forward()` to `ALEXANDRA_ALERT_URL` that inbound 904 texts use, plus the Alexandra textcheck webhook. Payload: the normal 904 record plus `"kind": "inbound_media"`, `channel` (`mms` or `rcs`), `via` (`smsgate-mms` or `rcs-media`), `text` (caption), and `attachments`: `[{id, content_type, name, size, url, expires_at}]`. `body` holds the caption, a "[N photos]" label and one signed link per photo. Helm inbound SMS is not sent for photos.
+
+**Links.** `GET /media/<id>?exp=<unix>&sig=<hex>` on the relay, reachable through Funnel :8443. The signature is HMAC-SHA256 over id and expiry with a key derived from `RCS_HOOK_TOKEN` (or `SEND_TOKEN`, `FWD_TOKEN`). Links expire after `MEDIA_LINK_TTL_H` hours (default 168). The base URL is `MEDIA_PUBLIC_BASE` if set, otherwise the public Host header of the incoming webhook. Bad signature 403, expired 410, unknown id 404.
+
 ## Deploy
 
 Not done by this PR. Do not copy these files onto prism, do not restart the unit, and do not run `install_remote.sh`, from a review. Ops runs this checklist after merge, off-peak, with no call in progress. `bland-relay.py` is the unit entry (`chmod 755`). `bland_relay.py` loads every `relay_*.py` part from the same directory (`chmod 644`), and that load imports `caller_context.py`, `meeting_check.py`, `post_call.py` and `turo_email.py`. A partial copy crash-loops the unit.
 
 `smoke.py` is a local read-only tool. It is not copied.
 
-Deploy files: `bland-relay.py`, `bland_relay.py`, `relay_config.py`, `relay_audit.py`, `relay_sms.py`, `relay_fc.py`, `relay_send.py`, `relay_rcs.py`, `relay_turo.py`, `relay_helm_sms.py`, `relay_autoreply.py`, `relay_http.py`, `caller_context.py`, `meeting_check.py`, `post_call.py`, `turo_email.py`, `bland-relay-setkey`, `send-904`, `send-904-fc`.
+Deploy files: `bland-relay.py`, `bland_relay.py`, `relay_config.py`, `relay_audit.py`, `relay_sms.py`, `relay_fc.py`, `relay_send.py`, `relay_rcs.py`, `relay_turo.py`, `relay_helm_sms.py`, `relay_autoreply.py`, `relay_media.py`, `relay_http.py`, `caller_context.py`, `meeting_check.py`, `post_call.py`, `turo_email.py`, `bland-relay-setkey`, `send-904`, `send-904-fc`.
 
 1. Back up the files already on prism. A name that is not on prism yet (`post_call.py` on the first #1231 deploy) is skipped. `bak-pre1230` was the #1230 stamp; this slice uses `bak-pre1231`.
 
 ```bash
 stamp=bak-pre1231
 for f in bland-relay.py bland_relay.py relay_config.py relay_audit.py relay_sms.py \
-  relay_fc.py relay_send.py relay_rcs.py relay_turo.py relay_helm_sms.py relay_autoreply.py relay_http.py \
+  relay_fc.py relay_send.py relay_rcs.py relay_turo.py relay_helm_sms.py relay_autoreply.py relay_media.py relay_http.py \
   caller_context.py meeting_check.py post_call.py turo_email.py bland-relay-setkey send-904 send-904-fc; do
   if [ -f ~/bin/$f ]; then cp ~/bin/$f ~/bin/$f.$stamp; fi
 done
@@ -774,6 +798,7 @@ cp deploy/bland-relay/bland-relay.py \
   deploy/bland-relay/relay_turo.py \
   deploy/bland-relay/relay_helm_sms.py \
   deploy/bland-relay/relay_autoreply.py \
+  deploy/bland-relay/relay_media.py \
   deploy/bland-relay/relay_http.py \
   deploy/bland-relay/caller_context.py \
   deploy/bland-relay/meeting_check.py \
@@ -783,7 +808,7 @@ cp deploy/bland-relay/bland-relay.py \
 cp deploy/bland-relay/bland-relay-setkey deploy/bland-relay/send-904 deploy/bland-relay/send-904-fc ~/bin/
 chmod 755 ~/bin/bland-relay.py ~/bin/bland-relay-setkey ~/bin/send-904 ~/bin/send-904-fc
 chmod 644 ~/bin/bland_relay.py ~/bin/relay_config.py ~/bin/relay_audit.py ~/bin/relay_sms.py \
-  ~/bin/relay_fc.py ~/bin/relay_send.py ~/bin/relay_rcs.py ~/bin/relay_turo.py ~/bin/relay_helm_sms.py ~/bin/relay_autoreply.py ~/bin/relay_http.py \
+  ~/bin/relay_fc.py ~/bin/relay_send.py ~/bin/relay_rcs.py ~/bin/relay_turo.py ~/bin/relay_helm_sms.py ~/bin/relay_autoreply.py ~/bin/relay_media.py ~/bin/relay_http.py \
   ~/bin/caller_context.py ~/bin/meeting_check.py ~/bin/post_call.py ~/bin/turo_email.py
 ```
 
@@ -831,7 +856,7 @@ Rollback restores the `$stamp` copies over `~/bin`, then removes any `~/bin/rela
 ```bash
 stamp=bak-pre1231
 for f in bland-relay.py bland_relay.py relay_config.py relay_audit.py relay_sms.py \
-  relay_fc.py relay_send.py relay_rcs.py relay_turo.py relay_helm_sms.py relay_autoreply.py relay_http.py \
+  relay_fc.py relay_send.py relay_rcs.py relay_turo.py relay_helm_sms.py relay_autoreply.py relay_media.py relay_http.py \
   caller_context.py meeting_check.py post_call.py turo_email.py bland-relay-setkey send-904 send-904-fc; do
   if [ -f ~/bin/$f.$stamp ]; then cp ~/bin/$f.$stamp ~/bin/$f; fi
 done

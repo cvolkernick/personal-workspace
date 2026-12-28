@@ -101,12 +101,13 @@ class H(BaseHTTPRequestHandler):
 
     do_PUT = do_PATCH = do_HEAD = _nf
 
-    def _read_body(self):
+    def _read_body(self, limit=None):
+        limit = MAX_BODY if limit is None else limit
         try:
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             n = -1
-        if n < 0 or n > MAX_BODY:
+        if n < 0 or n > limit:
             return None
         return self.rfile.read(n)
 
@@ -174,6 +175,8 @@ class H(BaseHTTPRequestHandler):
         return self._send(*caller_context.handle_tool(got, body, ip))
 
     def do_GET(self):
+        if self.path.split("?", 1)[0].startswith(MEDIA_ROUTE_PREFIX):
+            return media_serve(self)
         return self._caller_context()
 
     def do_DELETE(self):
@@ -211,7 +214,7 @@ class H(BaseHTTPRequestHandler):
         return self._send(502, {"ok": False, "error": "forward failed"})
 
     def _smsgate_inbound(self):
-        body = self._read_body()
+        body = self._read_body(MEDIA_MAX_BODY)
         if body is None:
             return self._send(413, {"ok": False, "error": "bad length"})
         key = env("SMSGW_SIGNING_KEY")
@@ -232,6 +235,8 @@ class H(BaseHTTPRequestHandler):
         event = data.get("event")
         if event in SEND_STATE_EVENTS:
             return self._smsgate_state(data, event)
+        if event in ("mms:downloaded", "mms:batch:downloaded", "mms:received", "mms:batch:received"):
+            return self._send(*media_handle_mms(data, self.headers))
         if event != "sms:received":
             # 2xx so the phone does not retry an event this route does not handle.
             log.info("smsgate webhook: ignored event=%s", re.sub(r"[^a-z:_-]", "", str(event))[:32] or "-")
@@ -329,9 +334,12 @@ class H(BaseHTTPRequestHandler):
         if not token_ok(got, tok):
             log.warning("rcs webhook: bad/missing token (len %d)", len(got))
             return self._send(401, {"ok": False, "error": "unauthorized"})
-        body = self._read_body()
+        body = self._read_body(MEDIA_MAX_BODY)
         if body is None:
             return self._send(413, {"ok": False, "error": "bad length"})
+        media = media_is_rcs_upload(body)
+        if media is not None:
+            return self._send(*media_handle_rcs(media, self.headers))
         parsed = parse_rcs_notification(body)
         if parsed is None:
             log.warning("rcs webhook: unparseable body (%d bytes)", len(body))
