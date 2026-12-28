@@ -749,6 +749,7 @@ def main():
     )
     log.info("%s", auto_reply_906_startup_line())
     meeting_check.start_sync()
+    textcheck_resume()
     srv = ThreadingHTTPServer((HOST, PORT), H)
     log.info("listening on %s:%d", HOST, PORT)
     srv.serve_forever()

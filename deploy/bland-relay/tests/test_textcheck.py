@@ -42,6 +42,7 @@ def isolated(monkeypatch, tmp_path):
     ):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("BLAND_RELAY_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("TEXTCHECK_COALESCE_S", "0")
     monkeypatch.setattr(bland_relay, "_spawn", lambda target, args=(): target(*args))
 
 
@@ -111,7 +112,7 @@ def test_http_error_and_exception_are_swallowed(isolated, monkeypatch, caplog):
     def boom(req, timeout=None):
         raise TimeoutError("timed out " + req.full_url)
 
-    bland_relay.textcheck_post(REC, "smsgate:boom", opener=boom)
+    bland_relay.textcheck_post(dict(REC, **{"from": "+19045550198"}), "smsgate:boom", opener=boom)
     assert "textcheck webhook failed status=err" in caplog.text
     assert URL not in caplog.text
     assert KEY not in caplog.text
@@ -177,6 +178,7 @@ def test_unset_does_not_start_a_thread(isolated, monkeypatch):
 def test_accepted_smsgate_posts_once_and_still_forwards(monkeypatch, tmp_path):
     monkeypatch.setenv("BLAND_RELAY_STATE_DIR", str(tmp_path))
     monkeypatch.setenv("SMSGW_HOOK_PATH", "smsgate-secret-path")
+    monkeypatch.setenv("TEXTCHECK_COALESCE_S", "0")
     monkeypatch.setenv("ALEXANDRA_TEXTCHECK_WEBHOOK_URL", URL)
     monkeypatch.setenv("ALEXANDRA_TEXTCHECK_WEBHOOK_KEY", KEY)
     monkeypatch.setattr(bland_relay, "_spawn", lambda target, args=(): None)
