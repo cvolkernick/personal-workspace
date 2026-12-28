@@ -730,6 +730,17 @@ The names below go in `~/.config/bland-relay/env` on prism-gateway. That is the 
 
 Either name unset: no request and no log. Timeout is 3 seconds. The journal line is `textcheck webhook sent status=<code>` or `textcheck webhook failed status=<code>`. A raised error is `textcheck webhook failed status=err`. The URL, the key, and the header are not logged. The same `message_id` is not posted twice.
 
+### Textcheck pre-filter and burst guard
+
+Before a POST, `textcheck_post` runs a guard that affects only this webhook:
+
+- Pre-filter (`textcheck_filter_reason`): drops status/delivery callbacks, outbound echoes (from 904, `direction` outbound, or an RCS `You: ...` line), read receipts and typing events, empty or placeholder bodies, a missing sender, and Google Messages system or ongoing notifications. RCS senders shown by contact name and business short codes still pass.
+- Replay dedupe: salted hashes of sender + body live 24 h in `<state>/textcheck_guard.json`. Short codes match whether they arrive as `636424` or `unknown sender 636424`. A repeated RCS notification is dropped, even after a reply when the body is 30+ characters or when it arrives within 20 s of another sender's text (a notification refresh). A long body repeated between a named contact and a number is dropped too. SMSGate repeats with a new carrier time pass.
+- Debounce: a text is held `TEXTCHECK_COALESCE_S` seconds (default 90; 0 sends at once) and every text from that sender in that window goes out with it as one wake, so a sender wakes Alexandra at most once per window. A batch of two or more joins the bodies with newlines in `body` and adds `batched` and `messages`. Held texts are saved on disk until sent, and `textcheck_resume` re-arms them after a restart.
+- Global cap: at most `TEXTCHECK_CAP_MAX` wakes (default 6) per 10 minutes. An excess follow-up is logged as `capped` and held, coalesced, until the window frees. A sender not seen in 24 h always goes through.
+- Journal: one `textcheck queued|fired|filtered|coalesced|capped reason=... id=... from=***1234 via=... n=...` line per decision. No bodies or names.
+- `TEXTCHECK_DRY_RUN=1` logs decisions and posts nothing. `TEXTCHECK_GUARD=0` restores one POST per `message_id`. A guard store error sends the text.
+
 ## Deploy
 
 Not done by this PR. Do not copy these files onto prism, do not restart the unit, and do not run `install_remote.sh`, from a review. Ops runs this checklist after merge, off-peak, with no call in progress. `bland-relay.py` is the unit entry (`chmod 755`). `bland_relay.py` loads every `relay_*.py` part from the same directory (`chmod 644`), and that load imports `caller_context.py`, `meeting_check.py`, `post_call.py` and `turo_email.py`. A partial copy crash-loops the unit.

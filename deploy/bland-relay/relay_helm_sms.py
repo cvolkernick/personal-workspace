@@ -406,6 +406,7 @@ def helm_sms_spawn(rec, source_id=None, content_checked=False):
 # Inbound 904 text -> Alexandra textcheck. One POST per message_id, after the
 # handler has already accepted the text and dispatched Helm. Daemon thread.
 # Unset URL or key: no request and no log. Failures stay in this thread.
+# The guard below (TEXTCHECK_GUARD=0 turns it off) decides what is sent.
 TEXTCHECK_TIMEOUT_S = 3.0
 _textcheck_lock = threading.Lock()
 
@@ -467,8 +468,332 @@ def _textcheck_claim(mid, now):
     return True
 
 
+# Textcheck pre-filter and burst guard. Only this webhook is affected; the
+# Alexandra forward and the Helm post keep their own behavior. State lives in
+# <state>/textcheck_guard.json: salted hashes for seen content and senders,
+# wake times for the cap, and held messages until their batch is sent.
+TEXTCHECK_COALESCE_S = 90.0
+TEXTCHECK_CAP_MAX = 6
+TEXTCHECK_CAP_WINDOW_S = 600.0
+TEXTCHECK_REPEAT_TTL_S = 24 * 3600
+TEXTCHECK_REPEAT_LONG = 30
+TEXTCHECK_REFRESH_S = 20.0
+TEXTCHECK_STATE_MAX = 2000
+TEXTCHECK_BATCH_MAX = 20
+
+_TC_STATUS_RE = re.compile(r"(^|[:_.-])(status|delivered|delivery|sent|failed|receipt|dlr)($|[:_.-])", re.I)
+_TC_READ_RE = re.compile(r"(^|[:_.-])(read|typing|seen|is_typing|composing)($|[:_.-])", re.I)
+_TC_OUT_DIRS = frozenset({"outbound", "out", "outgoing", "sent", "outbox", "send"})
+_TC_ECHO_RE = re.compile(r"^(you|me)\s*:\s+\S", re.I)
+_TC_READ_BODY_RE = re.compile(
+    r"^(typing(\.\.\.|…)?|.{0,64}\b(is|are) typing(\.\.\.|…)?|(message |read )?read receipt|"
+    r"delivery receipt|(message )?(delivered|read|seen) at .*)$", re.I)
+_TC_SYSTEM_BODY_RE = re.compile(
+    r"^(\d+ new messages?|new messages?|messages? is doing work in the background.*|"
+    r"(now )?(using|chatting with) rcs.*|chat features? .*(turned|enabled|connected).*|"
+    r".*\bturned (on|off) (rcs|chat features?)\b.*|.{0,64}\b(joined|left) the (group|chat|conversation)|"
+    r".*\bis now using rcs.*|rcs (chat|messaging) (connected|disconnected|setup|setting up).*|"
+    r"(missed call|you have a new voicemail|new voicemail)|"
+    r".*\b\d+ messages? (to .*)?(was|were) not sent.*|message not sent.*|you('|’)ve been unsubscribed.*|"
+    r"you have (successfully )?been unsubscribed.*|you are (now )?(unsubscribed|subscribed).*)$", re.I)
+_TC_SYSTEM_NAMES = frozenset({"messages", "google messages", "android system", "system", "system ui"})
+
+
+def _tc_num_env(name, default, lo=0.0):
+    try:
+        v = float(env(name) or default)
+    except ValueError:
+        return default
+    return v if v == v and v >= lo else default
+
+
+def _tc_sender(frm):
+    """Canonical sender key: NANP, short-code digits, or case-folded name."""
+    s = " ".join(str(frm or "").split())
+    if s.lower().startswith("unknown sender"):
+        s = s[len("unknown sender"):].strip()
+    num = normalize_nanp(s)
+    if num:
+        return num
+    if re.fullmatch(r"\+?[\d\s().-]+", s):
+        digits = re.sub(r"\D", "", s)
+        if digits:
+            return digits
+    return s.casefold()
+
+
+def _tc_fields(rec):
+    raw = rec.get("raw") if isinstance(rec.get("raw"), dict) else {}
+    inner = raw.get("payload") if isinstance(raw.get("payload"), dict) else {}
+    out = {}
+    for src in (inner, raw, rec):
+        for k, v in src.items():
+            if isinstance(v, (str, int, float, bool)):
+                out.setdefault(str(k).lower(), v)
+    return out
+
+
+def textcheck_filter_reason(rec):
+    """None for a genuine inbound text to 904, else the drop reason."""
+    f = _tc_fields(rec)
+    raw = rec.get("raw") if isinstance(rec.get("raw"), dict) else {}
+    for name in ("event", "event_type", "eventtype", "type", "kind", "message_type", "status", "messagestatus"):
+        val = str(f.get(name) or "").strip()
+        if not val or val.lower() in ("sms:received", "received", "sms", "mms", "rcs", "inbound"):
+            continue
+        if _TC_READ_RE.search(val):
+            return "read-or-typing"
+        if _TC_STATUS_RE.search(val):
+            return "status-callback"
+    if str(f.get("direction") or "").strip().lower() in _TC_OUT_DIRS or f.get("from_me") in (True, "true", 1, "1"):
+        return "outbound-echo"
+    if rec.get("line") not in (None, "", LINE_904):
+        return "wrong-line"
+    sender = _tc_sender(rec.get("from"))
+    if not sender:
+        return "no-sender"
+    if sender == LINE_904 or sender in ("you", "me"):
+        return "outbound-echo"
+    body = " ".join(str(rec.get("body") or "").split())
+    if not body or _placeholder(body):
+        return "empty-body"
+    rcs = str(rec.get("via") or "").startswith("rcs")
+    pkg = str(raw.get("package") or "")
+    if rcs and pkg and not _placeholder(pkg) and pkg != RCS_PACKAGE:
+        return "not-messages-app"
+    if rcs and raw.get("ongoing") in (True, "true", "True", 1, "1"):
+        return "system-message"
+    if rcs and _TC_ECHO_RE.match(body):
+        return "outbound-echo"
+    if _TC_READ_BODY_RE.match(body):
+        return "read-or-typing"
+    if sender in _TC_SYSTEM_NAMES or _TC_SYSTEM_BODY_RE.match(body):
+        return "system-message"
+    return None
+
+
+def _tc_log(decision, payload, via, reason="-", n=1):
+    log.info("textcheck %s reason=%s id=%s from=***%s via=%s n=%d", decision, reason,
+             str(payload.get("message_id") or "-")[:40], _tail4(_tc_sender(payload.get("from"))), via or "sms", n)
+
+
+def _tc_guard_path():
+    return _state_dir() / "textcheck_guard.json"
+
+
+def _tc_mutate(fn, now):
+    with _textcheck_lock:
+        path = _tc_guard_path()
+        st = _load_json(path)
+        if not isinstance(st.get("salt"), str) or len(st["salt"]) < 32:
+            import secrets
+            st = {"salt": secrets.token_hex(16)}
+        for k in ("content", "senders", "held"):
+            if not isinstance(st.get(k), dict):
+                st[k] = {}
+        st["content"] = {k: v for k, v in st["content"].items()
+                         if isinstance(v, dict) and now - float(v.get("t") or 0) <= TEXTCHECK_REPEAT_TTL_S}
+        st["senders"] = {k: v for k, v in st["senders"].items()
+                         if isinstance(v, dict) and now - float(v.get("t") or 0) <= TEXTCHECK_REPEAT_TTL_S}
+        st["wakes"] = [t for t in st.get("wakes") or [] if isinstance(t, (int, float)) and now - t < TEXTCHECK_CAP_WINDOW_S]
+        result = fn(st)
+        for k in ("content", "senders"):
+            extra = len(st[k]) - TEXTCHECK_STATE_MAX
+            if extra > 0:
+                for key in sorted(st[k], key=lambda x: st[k][x].get("t", 0))[:extra]:
+                    st[k].pop(key, None)
+        _save_json(path, st)
+        return result
+
+
+def _tc_repeat(st, rec, sender, now, last_send):
+    """Content dedupe for replayed texts. Records new ones. -> reason or None."""
+    body = _text_key(rec.get("body"))
+    salt = st["salt"]
+    rcs = str(rec.get("via") or "").startswith("rcs")
+    epoch = _helm_sms_epoch(rec.get("received_at"))
+    named = bool(rcs and not normalize_nanp(sender) and not sender.isdigit())
+    ckey = _helm_sms_hash(salt, "c", sender, body)
+    bkey = _helm_sms_hash(salt, "b", body) if len(body) >= 30 else None
+    content = st["content"]
+    prev = content.get(ckey)
+    stable = epoch is not None and not rcs
+    reason = None
+    if prev:
+        if stable:
+            if prev.get("e") is not None and abs(prev["e"] - epoch) < 1:
+                reason = "duplicate-content"
+            elif prev.get("rcs") and prev["t"] >= epoch - HELM_SMS_XPATH_TOL_S:
+                reason = "duplicate-xpath"
+        elif len(body) >= TEXTCHECK_REPEAT_LONG or last_send is None or last_send <= prev["t"]:
+            reason = "replay"
+        else:
+            last = st.get("last") or {}
+            if last.get("s") != _helm_sms_hash(salt, "s", sender) and now - float(last.get("t") or 0) <= TEXTCHECK_REFRESH_S:
+                reason = "replay-refresh"
+    if reason is None and bkey and bkey in content:
+        other = content[bkey]
+        if other.get("s") != ckey and (named or other.get("named")):
+            reason = "duplicate-xpath"
+    if reason is None:
+        content[ckey] = {"t": now, "rcs": rcs, "e": epoch if stable else None}
+        if bkey:
+            content[bkey] = {"t": now, "s": ckey, "named": named}
+    st["last"] = {"t": now, "s": _helm_sms_hash(salt, "s", sender)}
+    return reason
+
+
+def _tc_batch(items):
+    if len(items) == 1:
+        return dict(items[0])
+    out = dict(items[0])
+    out["body"] = "\n".join(i.get("body") or "" for i in items)
+    out["batched"] = len(items)
+    out["messages"] = [{"message_id": i.get("message_id"), "received_at": i.get("received_at"),
+                        "body": i.get("body")} for i in items]
+    return out
+
+
+def _tc_cap():
+    return int(_tc_num_env("TEXTCHECK_CAP_MAX", TEXTCHECK_CAP_MAX, 1))
+
+
+def _tc_window():
+    return _tc_num_env("TEXTCHECK_COALESCE_S", TEXTCHECK_COALESCE_S, 0)
+
+
+def _tc_wake(st, skey, now):
+    st["wakes"].append(now)
+    info = st["senders"].setdefault(skey, {})
+    info.update(t=now, w=now)
+
+
+def _tc_new_conversation(st, skey):
+    return skey not in st["senders"]
+
+
+def textcheck_decide(rec, payload, now):
+    """-> (decision, reason, delay). decision: fire | filtered | queued | coalesced | capped."""
+    reason = textcheck_filter_reason(rec)
+    if reason:
+        return "filtered", reason, 0.0
+    sender = _tc_sender(rec.get("from"))
+    num = normalize_nanp(sender)
+    try:
+        last_send = _helm_sms_last_send(num) if num else None
+    except Exception:  # noqa: BLE001
+        last_send = None
+    body = str(rec.get("body") or "")
+    via = rec.get("via") or "sms"
+    exempt = bool(rec.get("test") or FC_SMS_APPROVE_RE.match(body))
+
+    def fn(st):
+        if not exempt:
+            dup = _tc_repeat(st, rec, sender, now, last_send)
+            if dup:
+                return "filtered", dup, 0.0
+        skey = _helm_sms_hash(st["salt"], "s", sender)
+        window = _tc_window()
+        first = _tc_new_conversation(st, skey)
+        held = st["held"].get(skey)
+        info = st["senders"].setdefault(skey, {"w": 0.0})
+        info["t"] = now
+        if held:
+            held["items"] = (held["items"] + [payload])[-TEXTCHECK_BATCH_MAX:]
+            return "coalesced", "burst", None
+        if window > 0:
+            due = max(now + window, float(info.get("w") or 0) + window)
+            st["held"][skey] = {"due": due, "via": via, "new": first, "items": [payload]}
+            return "queued", "new-conversation" if first else "inbound", due - now
+        if len(st["wakes"]) >= _tc_cap() and not first:
+            due = st["wakes"][0] + TEXTCHECK_CAP_WINDOW_S
+            st["held"][skey] = {"due": due, "via": via, "new": False, "items": [payload]}
+            return "capped", "global-cap", due - now
+        _tc_wake(st, skey, now)
+        return "fire", "new-conversation" if first else "inbound", 0.0
+    return _tc_mutate(fn, now)
+
+
+def _tc_schedule(delay, fn):
+    timer = threading.Timer(max(0.0, delay) + 0.05, fn)
+    timer.daemon = True
+    timer.start()
+
+
+def textcheck_flush(now=None, opener=None):
+    """Send every held batch that is due. Never raises."""
+    try:
+        url, key = env("ALEXANDRA_TEXTCHECK_WEBHOOK_URL"), env("ALEXANDRA_TEXTCHECK_WEBHOOK_KEY")
+        if not url or not key:
+            return
+        now = time.time() if now is None else now
+        ready, waits = [], []
+
+        def fn(st):
+            for skey in sorted(st["held"], key=lambda k: st["held"][k].get("due", 0)):
+                held = st["held"][skey]
+                items = held.get("items") or []
+                if not items:
+                    st["held"].pop(skey)
+                    continue
+                if held.get("due", 0) > now:
+                    continue
+                new = bool(held.get("new"))
+                over = len(st["wakes"]) >= _tc_cap()
+                if over and not new:
+                    held["due"] = st["wakes"][0] + TEXTCHECK_CAP_WINDOW_S
+                    _tc_log("capped", items[0], held.get("via"), "global-cap", len(items))
+                    waits.append(held["due"] - now)
+                    continue
+                st["held"].pop(skey)
+                _tc_wake(st, skey, now)
+                why = "new-conversation-over-cap" if over else (
+                    "batch" if len(items) > 1 else ("new-conversation" if new else "inbound"))
+                ready.append((_tc_batch(items), held.get("via"), len(items), why))
+        _tc_mutate(fn, now)
+        for payload, via, n, why in ready:
+            _tc_log("fired", payload, via, why, n)
+            _textcheck_send(url, key, payload, opener)
+        if waits:
+            _tc_schedule(min(waits), lambda: textcheck_flush(opener=opener))
+    except Exception as e:  # noqa: BLE001
+        log.error("textcheck flush failed: %s", type(e).__name__)
+
+
+def textcheck_resume():
+    """Startup: re-arm batches held across a restart."""
+    try:
+        if not env("ALEXANDRA_TEXTCHECK_WEBHOOK_URL") or not env("ALEXANDRA_TEXTCHECK_WEBHOOK_KEY"):
+            return
+        held = _load_json(_tc_guard_path()).get("held") or {}
+        for h in held.values() if isinstance(held, dict) else ():
+            _tc_schedule(float(h.get("due") or 0) - time.time(), textcheck_flush)
+    except Exception as e:  # noqa: BLE001
+        log.error("textcheck resume failed: %s", type(e).__name__)
+
+
+def _textcheck_send(url, key, payload, opener=None):
+    if env("TEXTCHECK_DRY_RUN") == "1":
+        log.info("textcheck dry-run: not posted")
+        return
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": textcheck_authorization(key),
+    }
+    post = opener or urllib.request.urlopen
+    req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+    try:
+        with post(req, timeout=TEXTCHECK_TIMEOUT_S) as resp:
+            log.info("textcheck webhook sent status=%s", resp.status)
+    except urllib.error.HTTPError as exc:
+        log.info("textcheck webhook failed status=%s", exc.code)
+    except Exception:
+        log.info("textcheck webhook failed status=err")
+
+
 def textcheck_post(rec, source_id=None, now=None, opener=None):
-    """POST once. Swallows every error. Logs only sent/failed status."""
+    """Filter, dedupe, coalesce, then POST. Swallows every error."""
     try:
         url = env("ALEXANDRA_TEXTCHECK_WEBHOOK_URL")
         key = env("ALEXANDRA_TEXTCHECK_WEBHOOK_KEY")
@@ -476,22 +801,33 @@ def textcheck_post(rec, source_id=None, now=None, opener=None):
             return
         now = time.time() if now is None else now
         payload = textcheck_payload(rec, source_id, now)
+        via = rec.get("via") or "sms"
+        guard = env("TEXTCHECK_GUARD") != "0"
+        if guard:
+            reason = textcheck_filter_reason(rec)
+            if reason:
+                _tc_log("filtered", payload, via, reason)
+                return
         if not payload.get("message_id") or not _textcheck_claim(payload["message_id"], now):
+            if guard:
+                _tc_log("filtered", payload, via, "duplicate-id")
             return
-        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        headers = {
-            "Content-Type": "application/json",
-            "Authorization": textcheck_authorization(key),
-        }
-        post = opener or urllib.request.urlopen
-        req = urllib.request.Request(url, data=data, headers=headers, method="POST")
-        try:
-            with post(req, timeout=TEXTCHECK_TIMEOUT_S) as resp:
-                log.info("textcheck webhook sent status=%s", resp.status)
-        except urllib.error.HTTPError as exc:
-            log.info("textcheck webhook failed status=%s", exc.code)
-        except Exception:
-            log.info("textcheck webhook failed status=err")
+        if guard:
+            try:
+                decision, reason, delay = textcheck_decide(rec, payload, now)
+            except Exception as e:  # noqa: BLE001 - never lose a text on the guard store
+                log.error("textcheck guard failed: %s (sending)", type(e).__name__)
+                decision, reason, delay = "fire", "guard-error", 0.0
+            if decision in ("queued", "coalesced", "capped"):
+                _tc_log(decision, payload, via, reason)
+                if delay is not None:
+                    _tc_schedule(delay, lambda: textcheck_flush(opener=opener))
+                return
+            if decision == "filtered":
+                _tc_log("filtered", payload, via, reason)
+                return
+            _tc_log("fired", payload, via, reason)
+        _textcheck_send(url, key, payload, opener)
     except Exception:
         log.info("textcheck webhook failed status=err")
 
