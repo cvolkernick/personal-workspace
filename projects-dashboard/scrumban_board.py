@@ -22,6 +22,7 @@ import re
 import subprocess
 import threading
 import time
+from collections import OrderedDict
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -35,6 +36,9 @@ DEFAULT_CONFIG_PATH = ROOT / "scrumban_repos.json"
 DEFAULT_TTL_SECONDS = 60.0
 DONE_WINDOW_DAYS = 7
 MAX_PAGES = 10
+# Bound the ETag cache: closed-issue URLs embed a per-refresh `since=` timestamp and CI
+# URLs embed commit SHAs, so an unbounded dict grows forever (workflow-dashboard leak, 2026-12-28).
+ETAG_CACHE_MAX_ENTRIES = 512
 TOKEN_ENV_KEYS = ("PI_SCRUMBAN_GITHUB_TOKEN", "GITHUB_TOKEN", "GH_TOKEN", "BUZZ_BOARD_GITHUB_TOKEN")
 
 DEFAULT_REPOS: tuple[dict[str, str], ...] = (
@@ -463,12 +467,14 @@ class GitHubETagClient:
         token: str,
         api_host: str = API_HOST,
         opener: Callable[..., Any] | None = None,
+        etag_cache_max: int = ETAG_CACHE_MAX_ENTRIES,
     ) -> None:
         self.token = token
         self.api_host = api_host.rstrip("/")
         self._opener = opener or urllib.request.urlopen
         self._lock = threading.Lock()
-        self._etag_cache: dict[str, dict[str, Any]] = {}
+        self._etag_cache: OrderedDict[str, dict[str, Any]] = OrderedDict()
+        self._etag_cache_max = max(1, int(etag_cache_max))
         self.stats = {"requests": 0, "etag_hits": 0, "network_200": 0}
 
     @classmethod
@@ -487,6 +493,8 @@ class GitHubETagClient:
         )
         with self._lock:
             cached = self._etag_cache.get(url)
+            if cached is not None:
+                self._etag_cache.move_to_end(url)
             etag = cached.get("etag") if cached else None
 
         headers = {
@@ -515,6 +523,9 @@ class GitHubETagClient:
                         "data": data,
                         "headers": resp_headers,
                     }
+                    self._etag_cache.move_to_end(url)
+                    while len(self._etag_cache) > self._etag_cache_max:
+                        self._etag_cache.popitem(last=False)
                 return data, False, resp_headers
         except urllib.error.HTTPError as exc:
             if exc.code == 304 and cached is not None:
