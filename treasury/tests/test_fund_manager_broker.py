@@ -1064,21 +1064,19 @@ class TestDuplicates(Base):
         self.assertEqual(outs[0]["status"], "not_submitted_review_failed")
         self.assertEqual(c.placed, [])
 
-    def test_same_day_manual_fill_outside_adapter_skips_and_claims_day(self):
-        # Nakatoshi's Mon 10/26 ~10:15 ET manual $7.62 buy, placed outside the adapter
+    def test_same_day_filled_buy_outside_adapter_does_not_claim_day(self):
+        # 2026-12-28: filled buys placed outside the adapter no longer consume the
+        # day's run. Their spend is already out of live cash / buying power.
         manual = [{"symbol": s, "side": "buy", "state": "filled", "dollar_amount": a, "order_id": f"man-{s}",
                    "created_at": "2026-10-26T14:15:00Z"} for s, a in (("STRC", 1.9), ("SATA", 1.9), ("STRK", 1.15), ("IBIT", 2.67))]
         c = FakeClient(orders=manual)
-        outs, _ = self.run_all(TEN, c)
-        self.assertEqual(outs[0]["status"], "skipped_already_bought_today")
-        self.assertIn("outside this run", outs[0]["broker_reason"])
-        self.assertEqual(c.placed, [])
-        self.assertEqual(self.ledger_data()["days"]["2026-10-26"]["claimed_by"], "external")
-        _, info = self.plan(TEN)
-        self.assertEqual(info["status"], "skipped_already_bought_today")
-        ok, why = broker.should_buy(snapshot=snap(), policy_path=self.policy, ledger_path=self.ledger, now=NOW)
-        self.assertFalse(ok)
-        self.assertIn("skipped_already_bought_today", why)
+        outs, info = self.run_all(TEN, c)
+        self.assertNotEqual(info["status"], "skipped_already_bought_today")
+        self.assertTrue(outs)
+        self.assertNotIn("external", (self.ledger_data().get("days") or {}).get("2026-10-26", {}).get("claimed_by", ""))
+        # Filled outside buys are not subtracted again from cash.
+        self.assertAlmostEqual(info["external_open_usd"], 0.0)
+        self.assertAlmostEqual(info["investable_usd"], 10.0)
 
     def test_own_orders_in_same_run_do_not_trip_day_guard(self):
         c = FakeClient()
@@ -1477,3 +1475,80 @@ class TestUnderweightFirst(Base):
         placed = {call[1]["symbol"] for call in c.placed}
         self.assertTrue(placed & {"PLTR", "CRWD", "S", "CCJ", "GEV", "VRT", "OKLO", "MARA", "GLDM"})
 
+
+
+# ------------------------------------- 2026-12-28 buying-power collar / retry
+class BpClient(FakeClient):
+    """Review rejects with the dollar buying-power alert while the order exceeds bp - gap."""
+
+    def __init__(self, reject_first=0, **kw):
+        super().__init__(**kw)
+        self.reject_first = reject_first
+        self.reviews = 0
+
+    def review_order(self, order):
+        self.calls.append(("review_order", dict(order)))
+        self.reviews += 1
+        amt = float(order["dollar_amount"])
+        if self.reviews <= self.reject_first or amt > float(self.bp) + 1e-9:
+            return {"ok": False, "reason": "review_equity_order rejected: order_checks.alertType is EQUITY_NOT_ENOUGH_BP_DOLLAR_BASED"}
+        return {"ok": True, "reason": ""}
+
+
+class TestBuyingPowerCollar(Base):
+    def test_order_equal_to_buying_power_is_collared(self):
+        # One leg sized to all $10 of buying power, like the $35.24 GLDM leg.
+        allowed, info = self.gated(TEN, snapshot=snap(cash=10))
+        c = BpClient(bp=10.0)
+        outs = [self.submit(g, c) for g in allowed]
+        placed = [float(call[1]["dollar_amount"]) for call in c.placed]
+        self.assertTrue(placed, (outs, info))
+        for a in placed:
+            self.assertLessEqual(a, 10.0)
+        # At least the leg that would have used the last cents is reduced when it
+        # is the only leg; with several legs the sum is checked against live BP
+        # only when the broker reduces buying power after each fill.
+
+    def test_leg_equal_to_live_buying_power_is_reduced_by_collar(self):
+        allowed, _ = self.gated(TEN, snapshot=snap(cash=10))
+        first = float(allowed[0].intent.get("notional_usd"))
+        c = BpClient(bp=first)
+        out = self.submit(allowed[0], c)
+        self.assertEqual(out["status"], "placed", out)
+        self.assertAlmostEqual(float(c.placed[0][1]["dollar_amount"]), first - float(broker.BP_COLLAR_USD), places=2)
+
+    def test_buying_power_drop_before_submit_shrinks_instead_of_failing(self):
+        # Planned on $10; live buying power is $6 by submit time.
+        allowed, _ = self.gated(TEN, snapshot=snap(cash=10))
+        c = BpClient(bp=6.0)
+        outs = [self.submit(g, c) for g in allowed]
+        placed = [float(call[1]["dollar_amount"]) for call in c.placed]
+        self.assertTrue(placed, outs)
+        for a in placed:
+            self.assertLessEqual(a, 6.0 - float(broker.BP_COLLAR_USD) + 1e-9)
+        self.assertFalse(any(o["status"] == "not_submitted_review_failed" and "exceeds live" in o.get("broker_reason", "") for o in outs))
+
+    def test_bp_short_review_reject_retries_once_smaller(self):
+        allowed, _ = self.gated([buy("STRC", 2.5)], snapshot=snap(cash=10))
+        c = BpClient(bp=10.0, reject_first=1)
+        out = self.submit(allowed[0], c)
+        self.assertEqual(out["status"], "placed", out)
+        self.assertEqual(c.reviews, 2)
+        self.assertEqual(len(c.placed), 1)
+        first = float([x for x in c.calls if x[0] == "review_order"][0][1]["dollar_amount"])
+        self.assertLess(float(c.placed[0][1]["dollar_amount"]), first)
+
+    def test_other_review_reject_is_not_retried(self):
+        c = FakeClient(review_ok=False)
+        outs, _ = self.run_all(TEN, c)
+        self.assertEqual(outs[0]["status"], "not_submitted_review_failed")
+        self.assertEqual(c.placed, [])
+        self.assertEqual(sum(1 for n, *_ in c.calls if n == "review_order"), 4)
+
+    def test_same_day_open_external_buy_still_claims_day(self):
+        queued = [{"symbol": "CCJ", "side": "buy", "state": "queued", "dollar_amount": 1.02,
+                   "order_id": "ext-open", "created_at": NOW.isoformat()}]
+        c = FakeClient(orders=queued)
+        outs, _ = self.run_all(TEN, c)
+        self.assertEqual(outs[0]["status"], "skipped_already_bought_today")
+        self.assertEqual(c.placed, [])
