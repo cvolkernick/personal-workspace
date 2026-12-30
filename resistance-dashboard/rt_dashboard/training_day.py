@@ -240,6 +240,38 @@ def training_day_iso(
     return wake.astimezone(clock.tzinfo).strftime("%Y-%m-%d")
 
 
+def current_plan_day(
+    *,
+    now: Optional[datetime] = None,
+    last_wake_at: Any = None,
+    tz_name: Optional[str] = None,
+) -> str:
+    """Current workout_plan day, matching the dashboard's meta.training_day."""
+    return training_day_iso(now=now, last_wake_at=last_wake_at, tz_name=tz_name)
+
+
+def payload_plan_day(payload: Optional[dict], *, fallback: Optional[str] = None) -> str:
+    """Training day for plan reads, pins and presentation (#1432).
+
+    Prefer meta.training_day (supplied by build_dashboard_data).
+    Keep coach.today.date / meta.local_today as the fallback for
+    older callers that omit it.
+    """
+    if not isinstance(payload, dict):
+        return str(fallback or "")[:10]
+    meta = payload.get("meta") if isinstance(payload.get("meta"), dict) else {}
+    coach = payload.get("coach") if isinstance(payload.get("coach"), dict) else {}
+    today = coach.get("today") if isinstance(coach.get("today"), dict) else {}
+    raw = (
+        meta.get("training_day")
+        or today.get("date")
+        or meta.get("local_today")
+        or fallback
+        or ""
+    )
+    return str(raw)[:10]
+
+
 def resolve_log_date(
     date: Any,
     *,

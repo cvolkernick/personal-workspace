@@ -1798,9 +1798,14 @@ def sync_gym_from_workout(
 ) -> Dict[str, Any]:
     plan = workout if isinstance(workout, dict) else None
     civil = str(day)[:10]
+    from .training_day import current_plan_day, last_wake_from
+
+    plan_ctx = plan.get("context") if plan is not None and isinstance(plan.get("context"), dict) else {}
+    wake = last_wake_from(last_wake_at=(plan or {}).get("last_wake_at") or plan_ctx.get("last_wake_at"))
+    plan_day = current_plan_day(now=now, last_wake_at=wake)
     rearmed = _explicit_rearm(plan, rearm)
     if plan is not None and user_id and not rearmed:
-        _merge_saved_chip_stamp(plan, user_id, civil)
+        _merge_saved_chip_stamp(plan, user_id, plan_day)
     gym = gym_day_from_workout(workout, day, now=now)
     if gym is None:
         return {
@@ -1829,7 +1834,7 @@ def sync_gym_from_workout(
         remember_gym_chip(plan, civil)
         _process_chip_add(user_id, civil)
         if user_id:
-            persist_gym_chip_stamp(user_id, civil, plan)
+            persist_gym_chip_stamp(user_id, plan_day, plan)
     return result
 
 
