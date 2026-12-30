@@ -378,9 +378,11 @@ def price_line(line: dict, client_offers: Optional[dict]) -> dict:
         raw = client_offers.get(iid) or client_offers.get(line.get("name")) or []
         if isinstance(raw, list):
             posted = [row for row in raw if isinstance(row, dict)]
+    used_fallback = not posted
     candidates = posted or _table_offers(iid, str(line.get("name") or iid))
     picked = _pick_cheapest(list(candidates))
     if not picked:
+        line["price_source"] = None
         return line
     match = next((row for row in candidates if _offer_id(row) == picked.get("offer_id")), None)
     venue = ""
@@ -392,6 +394,7 @@ def price_line(line: dict, client_offers: Optional[dict]) -> dict:
     line["offer_id"] = picked.get("offer_id")
     line["unit_price"] = picked.get("price")
     line["offer_name"] = picked.get("name")
+    line["price_source"] = "estimate" if used_fallback else "offer"
     if venue:
         line["venue"] = venue
     return line
@@ -879,21 +882,33 @@ def _agent_line(line: dict, frozen: Optional[dict], days: Optional[Sequence[dict
         "recipe_ids": _recipe_ids_for(iid, frozen, days),
         "dietary_constraints": _dietary_constraints(iid, name),
         "estimated_price": price,
+        "price_source": line.get("price_source") if status == "buy" else None,
         "flags": flags,
         "walmart_alternative": walmart_alt,
         "reason": line.get("reason"),
     }
 
 
-def pickup_split_hint(lines: Sequence[dict], estimated_total: Optional[float]) -> dict:
+def pickup_split_hint(
+    lines: Sequence[dict],
+    estimated_total: Optional[float],
+    *,
+    based_on_estimates: bool = False,
+) -> dict:
     """If the week is over $50, split into 2 pickups and never drop food."""
     buy = [row for row in lines if isinstance(row, dict) and row.get("status") == "buy"]
+    estimate_note = (
+        " Split is based on fallback estimated prices."
+        if based_on_estimates
+        else " Split is based on posted offer prices."
+    )
     if estimated_total is None:
         return {
             "needed": False,
             "pickups": 1,
             "threshold_usd": PICKUP_SPLIT_USD,
             "reason": "estimated total incomplete because a price is missing",
+            "based_on_estimates": based_on_estimates,
             "pickup_1": [row.get("ingredient_id") for row in buy],
             "pickup_2": [],
             "dropped": [],
@@ -904,6 +919,7 @@ def pickup_split_hint(lines: Sequence[dict], estimated_total: Optional[float]) -
             "pickups": 1,
             "threshold_usd": PICKUP_SPLIT_USD,
             "estimated_total": estimated_total,
+            "based_on_estimates": based_on_estimates,
             "pickup_1": [row.get("ingredient_id") for row in buy],
             "pickup_2": [],
             "dropped": [],
@@ -930,7 +946,8 @@ def pickup_split_hint(lines: Sequence[dict], estimated_total: Optional[float]) -
         "pickups": 2,
         "threshold_usd": PICKUP_SPLIT_USD,
         "estimated_total": estimated_total,
-        "reason": "full week is over $50; split pickups and keep every food line",
+        "reason": "full week is over $50; split pickups and keep every food line." + estimate_note,
+        "based_on_estimates": based_on_estimates,
         "pickup_1": first,
         "pickup_2": second,
         "dropped": dropped,
@@ -984,7 +1001,13 @@ def saved_week_grocery_payload(
                 break
             estimated += float(price)
         estimated = None if incomplete else round(estimated, 2)
-    split = pickup_split_hint(buy, estimated)
+    estimated_lines = [
+        row["ingredient_id"]
+        for row in buy
+        if row.get("price_source") == "estimate"
+    ]
+    based_on_estimates = bool(estimated_lines)
+    split = pickup_split_hint(buy, estimated, based_on_estimates=based_on_estimates)
     stamp = generated_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     revision = week.get("plan_revision") or week.get("revision")
     return {
@@ -1011,6 +1034,8 @@ def saved_week_grocery_payload(
         "walmart": walmart,
         "optional_restock": optional_restock,
         "estimated_total": estimated,
+        "estimated_total_is_estimate": based_on_estimates,
+        "estimated_line_count": len(estimated_lines),
         "price_missing": missing_prices,
         "pickup_split": split,
         "writes_stock": False,

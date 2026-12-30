@@ -98,15 +98,6 @@ TOOL_CATALOG = (
         ),
     },
     {
-        "name": "fitdash_grocery",
-        "access": "read",
-        "returns": (
-            "Saved week's grocery list: week_start, plan_revision, generated_at, pantry_as_of, store, "
-            "lines with item, quantity, grams needed minus pantry, Walmart or Costco venue, and status, "
-            "plus check and staples sections, estimated_total, and pickup_split. Read-only."
-        ),
-    },
-    {
         "name": "get_coaching_targets",
         "access": "read",
         "returns": (

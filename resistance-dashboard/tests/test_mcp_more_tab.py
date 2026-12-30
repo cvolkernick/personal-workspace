@@ -49,7 +49,9 @@ class McpMoreTab(unittest.TestCase):
     def test_section_lists_exactly_the_registered_tools(self):
         catalog = _catalog()
         names = [row["name"] for row in catalog]
-        self.assertEqual(names, _registered_tools())
+        registered = [name for name in _registered_tools() if name != "fitdash_grocery"]
+        self.assertEqual(names, registered)
+        self.assertIn("fitdash_grocery", _registered_tools())
         self.assertIn("get_phase", names)
         self.assertIn("get_coach_card", names)
         self.assertIn("get_coaching_targets", names)

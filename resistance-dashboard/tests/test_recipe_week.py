@@ -304,6 +304,11 @@ class GroceryPayload(unittest.TestCase):
         if banana is not None:
             self.assertEqual(banana["venue"], "walmart")
         self.assertIsNotNone(payload["estimated_total"])
+        self.assertTrue(payload["estimated_total_is_estimate"])
+        self.assertGreater(payload["estimated_line_count"], 0)
+        self.assertTrue(payload["pickup_split"]["based_on_estimates"])
+        for row in payload["buy"]:
+            self.assertEqual(row["price_source"], "estimate")
         self.assertFalse(payload["writes_stock"])
         self.assertFalse(payload["writes_cart"])
         self.assertFalse(payload["writes_hold"])
@@ -328,6 +333,35 @@ class GroceryPayload(unittest.TestCase):
         self.assertEqual(split["dropped"], [])
         assigned = set(split["pickup_1"]) | set(split["pickup_2"])
         self.assertEqual(assigned, {"oats", "brown-rice", "chicken", "broccoli"})
+
+    def test_fallback_prices_are_marked_estimate(self):
+        payload = saved_week_grocery_payload(self.saved, {"ingredients": []})
+        self.assertTrue(payload["buy"])
+        for row in payload["buy"]:
+            self.assertEqual(row["price_source"], "estimate")
+            self.assertIsNotNone(row["estimated_price"])
+        self.assertTrue(payload["estimated_total_is_estimate"])
+        self.assertEqual(payload["estimated_line_count"], len(payload["buy"]))
+        self.assertTrue(payload["pickup_split"]["based_on_estimates"])
+
+        posted = {
+            row["ingredient_id"]: [
+                {
+                    "offer_id": f"walmart:{row['ingredient_id']}",
+                    "name": row["item"],
+                    "price": 1.25,
+                    "venue": "walmart",
+                }
+            ]
+            for row in payload["buy"]
+        }
+        live = saved_week_grocery_payload(self.saved, {"ingredients": []}, offers=posted)
+        self.assertTrue(live["buy"])
+        for row in live["buy"]:
+            self.assertEqual(row["price_source"], "offer")
+        self.assertFalse(live["estimated_total_is_estimate"])
+        self.assertEqual(live["estimated_line_count"], 0)
+        self.assertFalse(live["pickup_split"]["based_on_estimates"])
 
     def test_missing_price_is_flagged_not_zero(self):
         payload = saved_week_grocery_payload(
@@ -436,6 +470,56 @@ class SchemaAndDocs(unittest.TestCase):
         vercel = (ROOT / "vercel.json").read_text(encoding="utf-8")
         self.assertIn("/api/recipes/week", vercel)
         self.assertIn("/api/agent/grocery", vercel)
+
+    def test_no_static_diff_against_master(self):
+        import subprocess
+
+        diff = subprocess.check_output(
+            ["git", "diff", "origin/master", "--", "resistance-dashboard/static"],
+            cwd=str(ROOT.parent),
+            text=True,
+        )
+        self.assertEqual(diff, "")
+
+
+class ReadWithoutTable(unittest.TestCase):
+    def test_get_without_table_returns_no_saved_week_and_creates_nothing(self):
+        from rt_dashboard.recipe_week_store import TursoWeekStore
+
+        statements = []
+
+        class _Conn:
+            def execute(self, sql, params=()):
+                statements.append(str(sql))
+                raise RuntimeError("no such table: nutrition_recipe_weeks")
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        store = TursoWeekStore()
+        with mock.patch.dict(os.environ, {"FITDASH_AGENT_TOKEN": TOKEN}, clear=False), mock.patch(
+            "rt_dashboard.recipe_week_store._turso",
+            return_value=(lambda: _Conn(), lambda: True),
+        ):
+            self.assertIsNone(store.get("chris", "2026-12-28", saved_only=True))
+            self.assertIsNone(store.latest_saved("chris"))
+            self.assertEqual(store.list_weeks("chris"), [])
+            status, body = respond_agent_grocery(
+                {"Authorization": f"Bearer {TOKEN}"},
+                "week=2026-12-28",
+                store=store,
+                user_id="chris",
+                inventory=_inventory(),
+            )
+        self.assertEqual(status, 404)
+        self.assertEqual(body["error"], "not_found")
+        joined = "\n".join(statements).upper()
+        self.assertNotIn("CREATE TABLE", joined)
+        self.assertTrue(statements)
+        self.assertTrue(all("SELECT" in sql.upper() for sql in statements))
 
 
 if __name__ == "__main__":

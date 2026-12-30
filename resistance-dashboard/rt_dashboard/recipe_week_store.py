@@ -256,7 +256,6 @@ class TursoWeekStore:
         connect, turso_enabled = _turso()
         if not turso_enabled():
             return None
-        self.ensure()
         uid = str(user_id or "")
         start = str(week_start or "")[:10]
         sql = """
@@ -273,44 +272,52 @@ class TursoWeekStore:
             sql += " AND status = ?"
             params.append(STATUS_SAVED)
         sql += " ORDER BY revision DESC"
-        with connect() as conn:
-            row = conn.execute(sql, tuple(params)).fetchone()
+        try:
+            with connect() as conn:
+                row = conn.execute(sql, tuple(params)).fetchone()
+        except Exception:
+            # Missing table is "no saved week". Reads never create schema.
+            return None
         return row_to_week(row)
 
     def latest_saved(self, user_id: str) -> Optional[dict]:
         connect, turso_enabled = _turso()
         if not turso_enabled():
             return None
-        self.ensure()
-        with connect() as conn:
-            row = conn.execute(
-                """
-                SELECT user_id, week_start, revision, status, target_snapshot, days,
-                       cooking_batches, frozen_recipe_quantities, created_at, updated_at
-                FROM nutrition_recipe_weeks
-                WHERE user_id = ? AND status = ?
-                ORDER BY week_start DESC, revision DESC
-                """,
-                (str(user_id or ""), STATUS_SAVED),
-            ).fetchone()
+        try:
+            with connect() as conn:
+                row = conn.execute(
+                    """
+                    SELECT user_id, week_start, revision, status, target_snapshot, days,
+                           cooking_batches, frozen_recipe_quantities, created_at, updated_at
+                    FROM nutrition_recipe_weeks
+                    WHERE user_id = ? AND status = ?
+                    ORDER BY week_start DESC, revision DESC
+                    """,
+                    (str(user_id or ""), STATUS_SAVED),
+                ).fetchone()
+        except Exception:
+            return None
         return row_to_week(row)
 
     def list_weeks(self, user_id: str) -> List[dict]:
         connect, turso_enabled = _turso()
         if not turso_enabled():
             return []
-        self.ensure()
-        with connect() as conn:
-            rows = conn.execute(
-                """
-                SELECT user_id, week_start, revision, status, target_snapshot, days,
-                       cooking_batches, frozen_recipe_quantities, created_at, updated_at
-                FROM nutrition_recipe_weeks
-                WHERE user_id = ?
-                ORDER BY week_start DESC, revision DESC
-                """,
-                (str(user_id or ""),),
-            ).fetchall()
+        try:
+            with connect() as conn:
+                rows = conn.execute(
+                    """
+                    SELECT user_id, week_start, revision, status, target_snapshot, days,
+                           cooking_batches, frozen_recipe_quantities, created_at, updated_at
+                    FROM nutrition_recipe_weeks
+                    WHERE user_id = ?
+                    ORDER BY week_start DESC, revision DESC
+                    """,
+                    (str(user_id or ""),),
+                ).fetchall()
+        except Exception:
+            return []
         latest: Dict[str, dict] = {}
         for row in rows or []:
             parsed = row_to_week(row)
