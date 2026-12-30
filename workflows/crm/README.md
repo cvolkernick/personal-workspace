@@ -36,3 +36,25 @@ Importer `--dry-run` uses a throwaway database. `--backup` copies the roadside
 JSON to `store.json.bak-p1` once and never writes that file again.
 
 Per-seat tokens, revocation, and rotation: see [OPS_HANDOFF_P2_PR2.md](OPS_HANDOFF_P2_PR2.md).
+
+## Phone lookup and caller context (#1097 PR 3)
+
+`GET /v1/contacts/by-phone?pn=<phone>&limit=5` normalizes the input to E.164
+and reads an active contact. Numbers without an international prefix are US
+numbers. International numbers must start with `+` (encode as `%2B` in URLs)
+or `011`. `phone` is an alias for `pn`. The limit defaults to 5 and is capped
+at 20. Unknown or archived contacts return 404; invalid input returns 400.
+
+The `caller-context` seat can only use this GET route, in addition to its
+identity and health checks. Its response contains the caller type, Turo flag,
+up to five open follow-ups, and recent calls and texts from the last 180 days.
+If an interaction has no recorded purpose, its scrubbed summary is used.
+Other seats with the existing phone or party read permissions also receive the
+selected contact's basic details. No lookup response returns message bodies,
+transcripts, identity values, notes, or vehicle records. Free text is scrubbed,
+and records belonging to other contacts are excluded. Email interactions are
+available in filtered form to internal CRM seats only.
+
+This endpoint does not write or delete data and needs no schema migration.
+It adds no credentials and changes no feature flags or service settings.
+Rollback is a code revert.

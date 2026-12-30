@@ -27,6 +27,34 @@ def phone_e164(value: object) -> str:
     return f"+1{digits}" if digits else ""
 
 
+_LOOKUP_CHARS = re.compile(r"\+?[0-9 ().-]+")
+
+
+def lookup_phone_e164(value: object) -> str:
+    """Strict E.164 for lookups. Local numbers are US; international needs + or 011."""
+    text = str(value or "").strip()
+    if not text or len(text) > 64:
+        return ""
+    if text.lower().startswith("tel:"):
+        text = text[4:].strip()
+    if not _LOOKUP_CHARS.fullmatch(text):
+        return ""
+    digits = "".join(ch for ch in text if ch in "0123456789")
+    international = text.startswith("+")
+    if not international and digits.startswith("011"):
+        international = True
+        digits = digits[3:]
+    if not international:
+        return phone_e164(digits)
+    if digits.startswith("1"):
+        if len(digits) == 11:
+            return phone_e164(digits)
+        return ""
+    if 8 <= len(digits) <= 15 and digits[0] != "0":
+        return "+" + digits
+    return ""
+
+
 def phone_key(value: object) -> str:
     """Suppression / FileStore key. Empty when the value is not a phone."""
     digits = nanp_digits(value)

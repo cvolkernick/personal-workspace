@@ -10,7 +10,9 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from workflows.crm.auth import FORGET_SCOPE, RESTRICTED_SEATS, CrmError, require
+from workflows.crm.contacts import contact_by_phone
 from workflows.crm.core import CrmDB
+from workflows.crm.normalize import lookup_phone_e164
 from workflows.crm.schema import default_db_path
 
 _AUDIT_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
@@ -119,8 +121,15 @@ def _route(
             _has(actor, "read:phone") or _has(actor, "read:party")
         ):
             require(actor, "read:phone")
-        # Full phone lookup with PII filtering is the next slice.
-        return 501, {"error": "phone lookup is not available yet"}
+        pn = query.get("pn") or ""
+        alias = query.get("phone") or ""
+        if pn and alias:
+            if lookup_phone_e164(pn) != lookup_phone_e164(alias):
+                raise CrmError(400, "conflicting phone parameters")
+        found = contact_by_phone(db, actor, pn or alias, limit=query.get("limit") or "")
+        if found is None:
+            return 404, {"error": "not found"}
+        return 200, found
 
     if route == "/v1/parties" and method == "POST":
         doc, created = db.create_party(actor, payload)
