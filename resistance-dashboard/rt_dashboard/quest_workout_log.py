@@ -10,8 +10,8 @@ from __future__ import annotations
 
 import re
 from copy import deepcopy
-from datetime import datetime
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from datetime import datetime, timedelta
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from .models import ExerciseEntry, Session, SetEntry, is_planner_status_exercise_name
 from .timeutil import local_today_iso
@@ -358,6 +358,33 @@ def find_exercise(session: Session, name: str) -> Tuple[Optional[int], Optional[
     return None, None
 
 
+def _previous_day(day: str) -> Optional[str]:
+    raw = str(day or "").strip()[:10]
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw):
+        return None
+    try:
+        parsed = datetime.strptime(raw, "%Y-%m-%d").date()
+    except ValueError:
+        return None
+    return (parsed - timedelta(days=1)).isoformat()
+
+
+def _matching_entries_on_day(
+    sessions: Sequence[Session], day: str, keys: Set[str]
+) -> List[Tuple[Session, int, ExerciseEntry]]:
+    target_day = str(day or "").strip()[:10]
+    if not target_day or not keys:
+        return []
+    matches: List[Tuple[Session, int, ExerciseEntry]] = []
+    for session in sessions or []:
+        if str(getattr(session, "date", "") or "")[:10] != target_day:
+            continue
+        for idx, ex in enumerate(session.exercises or []):
+            if _norm(ex.name) in keys:
+                matches.append((session, idx, ex))
+    return matches
+
+
 def apply_quest_to_session(
     *,
     completed: bool,
@@ -385,10 +412,9 @@ def apply_quest_to_session(
         return None, info
 
     parsed = parse_quest_title(title)
-    name = str(parsed.get("name") or "").strip()
-    planned = _planned_match(today_workout, name) if name else None
-    if planned:
-        name = str(planned.get("name") or name).strip()
+    raw_name = str(parsed.get("name") or "").strip()
+    planned = _planned_match(today_workout, raw_name) if raw_name else None
+    name = str(planned.get("name") or raw_name).strip() if planned else raw_name
     if not name:
         info["reason"] = "no_exercise_name"
         return None, info
@@ -407,15 +433,14 @@ def apply_quest_to_session(
         from .workout_log import same_day_default_session_type
 
         st = same_day_default_session_type(sessions, today, st)
-    if st not in SESSION_TYPES:
-        info["ok"] = False
-        info["reason"] = "session_type_required"
-        return None, info
-
-    existing = find_today_session(sessions, today, st)
-    idx, found = find_exercise(existing, name) if existing else (None, None)
 
     if completed:
+        if st not in SESSION_TYPES:
+            info["ok"] = False
+            info["reason"] = "session_type_required"
+            return None, info
+        existing = find_today_session(sessions, today, st)
+        idx, found = find_exercise(existing, name) if existing else (None, None)
         if found is not None:
             info["action"] = "dedupe"
             info["reason"] = "already_logged"
@@ -440,30 +465,91 @@ def apply_quest_to_session(
         info["wrote"] = True
         info["name"] = seeded.name
         info["session_type"] = st
+        info["date"] = str(session.date)[:10]
         info["quest_seeded"] = True
         info["movement_only"] = not bool(seeded.sets)
         info["exercise"] = seeded.to_dict()
         return session, info
 
-    # Uncheck: drop only an unedited seed.
-    if found is None or existing is None:
-        info["action"] = "uncheck_noop"
-        info["reason"] = "not_logged"
-        return None, info
-    if not is_unedited_seed(found):
-        info["action"] = "uncheck_keep"
-        info["reason"] = "edited"
+    # Uncheck: look first on the resolved day; fall back to the immediately
+    # preceding training day only when the resolved day has no matching lift.
+    match_keys = {k for k in (_norm(raw_name), _norm(name)) if k}
+    existing = find_today_session(sessions, today, st) if st in SESSION_TYPES else None
+    idx, found = find_exercise(existing, name) if existing else (None, None)
+    if found is not None and existing is not None:
+        if not is_unedited_seed(found):
+            info["action"] = "uncheck_keep"
+            info["reason"] = "edited"
+            info["name"] = found.name
+            return None, info
+        session = deepcopy(existing)
+        session.exercises = [
+            ex for i, ex in enumerate(session.exercises or []) if i != idx
+        ]
+        info["action"] = "uncheck_remove"
+        info["wrote"] = True
         info["name"] = found.name
+        info["session_type"] = st
+        info["date"] = str(session.date)[:10]
+        return session, info
+
+    today_matches = _matching_entries_on_day(sessions, today, match_keys)
+    if today_matches:
+        if len(today_matches) == 1:
+            t_session, t_idx, t_entry = today_matches[0]
+            if not is_unedited_seed(t_entry):
+                info["action"] = "uncheck_keep"
+                info["reason"] = "edited"
+                info["name"] = t_entry.name
+                return None, info
+            session = deepcopy(t_session)
+            session.exercises = [
+                ex for i, ex in enumerate(session.exercises or []) if i != t_idx
+            ]
+            info["action"] = "uncheck_remove"
+            info["wrote"] = True
+            info["name"] = t_entry.name
+            info["session_type"] = str(t_session.session_type or "").lower()
+            info["date"] = str(session.date)[:10]
+            return session, info
+        for _s, _i, entry in today_matches:
+            if not is_unedited_seed(entry):
+                info["action"] = "uncheck_keep"
+                info["reason"] = "edited"
+                info["name"] = entry.name
+                return None, info
+        info["action"] = "uncheck_noop"
+        info["reason"] = "ambiguous"
         return None, info
-    session = deepcopy(existing)
-    session.exercises = [
-        ex for i, ex in enumerate(session.exercises or []) if i != idx
-    ]
-    info["action"] = "uncheck_remove"
-    info["wrote"] = True
-    info["name"] = found.name
-    info["session_type"] = st
-    return session, info
+
+    prev_day = _previous_day(today)
+    prev_matches = (
+        _matching_entries_on_day(sessions, prev_day, match_keys) if prev_day else []
+    )
+    if len(prev_matches) == 1:
+        p_session, p_idx, p_entry = prev_matches[0]
+        if is_unedited_seed(p_entry):
+            session = deepcopy(p_session)
+            session.exercises = [
+                ex for i, ex in enumerate(session.exercises or []) if i != p_idx
+            ]
+            info["action"] = "uncheck_remove"
+            info["wrote"] = True
+            info["name"] = p_entry.name
+            info["session_type"] = str(p_session.session_type or "").lower()
+            info["date"] = str(session.date)[:10]
+            return session, info
+        info["action"] = "uncheck_noop"
+        info["reason"] = "not_unedited_seed"
+        return None, info
+    if len(prev_matches) > 1:
+        info["action"] = "uncheck_noop"
+        info["reason"] = "ambiguous"
+        return None, info
+
+    info["action"] = "uncheck_noop"
+    info["reason"] = "not_logged"
+    return None, info
 
 
 def persist_quest_session(user_id: str, session: Session) -> Dict[str, Any]:
@@ -519,15 +605,26 @@ def quest_log_day(
     now: Optional[datetime] = None,
 ) -> str:
     """Session date a Quest lift check-off writes to. Never civil payload.date."""
-    from .training_day import default_log_date, last_wake_from
+    from .training_day import default_log_date, last_wake_from, resolve_log_date
 
     payload = payload if isinstance(payload, dict) else {}
-    return default_log_date(
+    last_wake_at = last_wake_from(payload=payload)
+    tz_name = _quest_tz_name(payload, headers)
+    server_day = resolve_log_date(
+        "",
+        now=now,
+        last_wake_at=last_wake_at,
+        tz_name=tz_name,
+    )
+    day = default_log_date(
         payload.get("training_day"),
         now=now,
-        last_wake_at=last_wake_from(payload=payload),
-        tz_name=_quest_tz_name(payload, headers),
+        last_wake_at=last_wake_at,
+        tz_name=tz_name,
     )
+    if day < server_day:
+        return server_day
+    return day
 
 
 def quest_log_context(
@@ -542,13 +639,12 @@ def quest_log_context(
 
     Quest has no date picker. ``payload.date`` is the quest board's civil
     day (the GT / local leaf key), not a log-date choice, so it is ignored
-    here. The log date is ``training_day.default_log_date``: the client's
-    ``training_day`` when valid, else the 4 AM-cutoff / wake training day.
-    That is the same default the Log form prefills, so a 03:30 ET check-off
-    and a 03:30 ET manual log land on one session (2026-11-24). #771 picker
-    authority applies to ``#log-date`` and history Save date only.
-    session_type prefers an explicit PPL value, then next_session_type —
-    never ``rest``.
+    here. The log date comes from ``quest_log_day``: the server's current
+    training day (4 AM cutoff / wake) is a floor so a stale client
+    ``training_day`` from before the rollover cannot write to yesterday.
+    #771 picker authority applies to ``#log-date`` and history Save date
+    only. session_type prefers an explicit PPL value, then
+    next_session_type — never ``rest``.
     """
     payload = payload if isinstance(payload, dict) else {}
     day = quest_log_day(payload, headers=headers, now=now)
@@ -638,10 +734,11 @@ def attach_lift_quest_log(
             from .workout_log import finalize_logged_session, find_same_day_session
 
             planned = []
-            if isinstance(payload.get("planned_exercises"), list):
-                planned = payload.get("planned_exercises") or []
-            elif isinstance(tw, dict) and isinstance(tw.get("exercises"), list):
-                planned = tw.get("exercises") or []
+            if str(session.date)[:10] == day:
+                if isinstance(payload.get("planned_exercises"), list):
+                    planned = payload.get("planned_exercises") or []
+                elif isinstance(tw, dict) and isinstance(tw.get("exercises"), list):
+                    planned = tw.get("exercises") or []
             prior = find_same_day_session(
                 list(sessions or []), str(session.date)[:10], session.session_type
             )
