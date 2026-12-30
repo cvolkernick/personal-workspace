@@ -414,9 +414,18 @@ class CrmDB:
             return after_s
 
     def add_interaction(
-        self, actor: Actor, payload: dict[str, Any], request_id: str = ""
+        self, actor: Actor, payload: dict[str, Any], request_id: str = "",
+        *, historical: bool = False,
     ) -> tuple[dict[str, Any], bool]:
         require(actor, "write:interaction")
+        from workflows.crm import followups
+
+        enforce = followups.enabled()
+        automatic = historical or actor.seat in ("relay", "gmail-poller")
+        purpose = ""
+        flag = ""
+        if enforce:
+            purpose, flag = followups.resolve_purpose(payload, automatic=automatic)
         if actor.seat in ("relay", "gmail-poller"):
             payload = dict(payload)
             payload["logged_by"] = actor.seat
@@ -473,13 +482,27 @@ class CrmDB:
             if msg_id:
                 existing = self._interaction_by_msg(msg_id)
                 if existing is not None:
+                    if enforce and followups.outbound(existing["direction"]) and not followups.outbound(payload.get("direction")):
+                        raise CrmError(409, "existing interaction direction is outbound")
                     changed = self._touch_interaction(existing, payload)
+                    if enforce and followups.outbound(existing["direction"]) and purpose in followups.PURPOSES:
+                        stored = self.conn.execute(
+                            "SELECT purpose FROM interaction WHERE id=?", (existing["id"],)
+                        ).fetchone()
+                        if followups.purpose_flag(stored["purpose"]):
+                            self.conn.execute(
+                                "UPDATE interaction SET purpose=? WHERE id=?",
+                                (purpose, existing["id"]),
+                            )
+                            changed = True
                     row = self._interaction_doc(existing["id"])
                     if changed:
                         self._audit(
                             actor, "interaction", row["id"], "update", existing, row, request_id
                         )
                     self._apply_interaction_effects(actor, party_id, row, request_id)
+                    if enforce:
+                        row = followups.enrichment(self, row)
                     return row, False
             now = utc_now()
             interaction_id = str(payload.get("id") or "").strip() or ulid()
@@ -511,10 +534,24 @@ class CrmDB:
                     str(payload.get("logged_by") or actor.seat),
                 ),
             )
+            if enforce:
+                self.conn.execute(
+                    "UPDATE interaction SET purpose=?, placed_by=? WHERE id=?",
+                    (
+                        purpose,
+                        actor.seat if followups.outbound(payload.get("direction")) else "",
+                        interaction_id,
+                    ),
+                )
             row = self._interaction_doc(interaction_id)
-            self._audit(actor, "interaction", interaction_id, "create", None, row, request_id)
+            audit_row = row
+            if enforce:
+                audit_row = {**row, "purpose": purpose, "purpose_flag": flag}
+            self._audit(actor, "interaction", interaction_id, "create", None, audit_row, request_id)
             self._apply_interaction_effects(actor, party_id, row, request_id)
             self._reindex(party_id)
+            if enforce:
+                row = followups.enrichment(self, row)
             return row, True
 
     def timeline(self, actor: Actor, party_id: str) -> list[dict[str, Any]]:
@@ -609,6 +646,10 @@ class CrmDB:
         if not title:
             raise CrmError(400, "task title required")
         with self._tx():
+            from workflows.crm import followups
+
+            if followups.enabled():
+                followups.require_contactable(self, party_id or "")
             task_id = ulid()
             now = utc_now()
             self.conn.execute(
@@ -643,6 +684,16 @@ class CrmDB:
                 raise CrmError(404, "not found")
             before = self._task_doc(task_id)
             status = str(patch.get("status") or row["status"])
+            from workflows.crm import followups
+
+            if followups.enabled() and status != "done":
+                reassigned = (
+                    "assignee_seat" in patch
+                    and str(patch["assignee_seat"]) != row["assignee_seat"]
+                )
+                reopened = row["status"] == "done"
+                if reassigned or reopened:
+                    followups.require_contactable(self, row["party_id"] or "")
             completed_by = row["completed_by"]
             completed_at = row["completed_at"]
             if status == "done" and row["status"] != "done":
@@ -1281,6 +1332,7 @@ class CrmDB:
             if self._interaction_by_msg(request_id) is not None:
                 continue
             channel, direction, outcome = mapped
+            event_interaction_id = ulid()
             self.conn.execute(
                 """
                 INSERT INTO interaction(
@@ -1290,7 +1342,7 @@ class CrmDB:
                 ) VALUES (?, ?, ?, ?, 'bland', ?, '', '', ?, ?, '', ?, '', ?, ?, ?, 'roadside-event')
                 """,
                 (
-                    ulid(),
+                    event_interaction_id,
                     party_id,
                     channel,
                     direction,
@@ -1303,6 +1355,17 @@ class CrmDB:
                     str(event.get("at") or utc_now()),
                 ),
             )
+            if direction == "out":
+                from workflows.crm import followups
+
+                if followups.enabled():
+                    purpose, _ = followups.resolve_purpose(
+                        {"direction": "out", "purpose": event.get("purpose")}, automatic=True
+                    )
+                    self.conn.execute(
+                        "UPDATE interaction SET purpose=? WHERE id=?",
+                        (purpose, event_interaction_id),
+                    )
 
     def _interaction_by_msg(self, msg_id: str) -> Optional[dict[str, Any]]:
         row = self.conn.execute(

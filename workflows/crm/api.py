@@ -53,6 +53,14 @@ def dispatch(
     except CrmError as exc:
         return exc.status, {"error": exc.message}
     try:
+        from workflows.crm import followups
+
+        if followups.is_route(route):
+            # Serialize reads and writes with the rest of the CRM service.
+            if method == "DELETE" and actor is not None and followups.enabled():
+                return 405, {"error": "method not allowed"}
+            with db._lock:
+                return followups.route(db, actor, method, route, query, payload)
         return _route(db, actor, method, route, query, payload)
     except CrmError as exc:
         return exc.status, {"error": exc.message}

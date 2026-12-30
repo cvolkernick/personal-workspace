@@ -338,6 +338,10 @@ def store(db: Any, actor: Optional[Actor], item: dict, environ=None) -> str:
                 at.strftime("%Y-%m-%dT%H:%M:%SZ"), subject, thread,
             ),
         )
+        from workflows.crm import followups
+
+        if direction == "out" and followups.enabled(env):
+            conn.execute("UPDATE interaction SET purpose='not recorded' WHERE id=?", (iid,))
         db._audit(actor, "interaction", iid, "create", None, {"source": "gmail-poller"}, "")
         return "created"
 
