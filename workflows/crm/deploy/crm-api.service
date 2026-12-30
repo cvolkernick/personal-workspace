@@ -6,6 +6,9 @@
 [Unit]
 Description=Panamerica CRM API
 After=network.target
+# Start limits (#1115): at most 5 starts in 5 minutes, then the unit stays failed.
+StartLimitIntervalSec=300
+StartLimitBurst=5
 
 [Service]
 Type=simple
@@ -13,6 +16,9 @@ WorkingDirectory=%h/personal-workspace
 ExecStart=/usr/bin/python3 -m workflows.crm.api --host 127.0.0.1 --port 8791 --db %h/.local/share/panamerica-crm/crm.db --export %h/.local/share/panamerica-roadside-crm/store.json
 Restart=always
 RestartSec=2
+# CRM P2 privacy modes (#1097). off | dry_run | enforce. PR 1 ships no deletion
+# path; these stay off. Tokens are never set in this file.
+Environment=CRM_RETENTION_MODE=off CRM_FORGET_MODE=off
 
 [Install]
 WantedBy=default.target

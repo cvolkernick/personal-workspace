@@ -2,11 +2,14 @@
 # and rollback are in deploy/bland-relay/README.md (Deploy).
 #   bland-relay.py  bland_relay.py  relay_config.py  relay_audit.py
 #   relay_sms.py  relay_fc.py  relay_send.py  relay_rcs.py  relay_turo.py
-#   relay_helm_sms.py  relay_autoreply.py  relay_media.py  relay_http.py  caller_context.py  turo_email.py  meeting_check.py  post_call.py
+#   relay_helm_sms.py  relay_autoreply.py  relay_media.py  relay_http.py  relay_access.py  caller_context.py  turo_email.py  meeting_check.py  post_call.py
 [Unit]
 Description=Bland post-call webhook relay -> Alexandra alert endpoint
 After=network-online.target
-StartLimitIntervalSec=0
+# Start limits (#1115): at most 5 starts in 5 minutes, then the unit stays
+# failed instead of crash-looping and flooding the journal.
+StartLimitIntervalSec=300
+StartLimitBurst=5
 
 [Service]
 Type=simple

@@ -66,6 +66,7 @@ _PARTS = (
     "relay_autoreply.py",
     "relay_media.py",
     "relay_http.py",
+    "relay_access.py",
 )
 
 

@@ -232,6 +232,100 @@ WHERE p.type = 'lead'
 """
 
 
+# CRM P2 (#1097) PR 1: additive only. New nullable columns, new tables, new
+# indexes. Nothing here drops, renames, or rewrites existing rows. Later P2
+# slices (ingest, retention, forget-me) read these; PR 1 adds no writer and no
+# deletion path. Retention and forget-me stay off unless their mode env is set.
+P2_COLUMNS = (
+    # Follow-ups created from an interaction link back to it (#1097 scope 4).
+    ("task", "interaction_id", "TEXT"),
+    # Outbound purpose logging (#1097 scope 3). purpose "not recorded" is a
+    # value the poller writes later; placed_by is the seat that placed it.
+    ("interaction", "purpose", "TEXT NOT NULL DEFAULT ''"),
+    ("interaction", "placed_by", "TEXT NOT NULL DEFAULT ''"),
+    ("interaction", "duration_s", "INTEGER"),
+    # Gmail metadata only: subject line, thread id. Never a body.
+    ("interaction", "subject", "TEXT NOT NULL DEFAULT ''"),
+    ("interaction", "thread_id", "TEXT NOT NULL DEFAULT ''"),
+)
+
+P2_SQL = """
+-- HMAC tombstones. kind is one of: identity (a forgotten phone/email),
+-- message (a purged provider message id), opt_out, do_not_contact.
+-- hmac is HMAC-SHA256 under a key kept outside the repo and outside this DB.
+-- No plaintext phone, email, or message id is stored. Kept forever; they
+-- block re-import and re-contact.
+CREATE TABLE IF NOT EXISTS tombstone (
+  kind TEXT NOT NULL CHECK (kind IN ('identity','message','opt_out','do_not_contact')),
+  hmac TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  reason TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (kind, hmac)
+);
+
+-- Append-only privacy log for retention, forget-me, backup, and restore runs,
+-- including denied and failed attempts. Counts and opaque internal ids only:
+-- no names, phones, emails, or content.
+CREATE TABLE IF NOT EXISTS privacy_audit (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  at TEXT NOT NULL,
+  run_id TEXT NOT NULL,
+  seat TEXT NOT NULL DEFAULT '',
+  credential_id TEXT NOT NULL DEFAULT '',
+  operation TEXT NOT NULL,
+  mode TEXT NOT NULL DEFAULT 'off' CHECK (mode IN ('off','dry_run','enforce')),
+  cutoff TEXT NOT NULL DEFAULT '',
+  counts_json TEXT NOT NULL DEFAULT '{}',
+  opaque_ids_json TEXT NOT NULL DEFAULT '[]',
+  backup_id TEXT NOT NULL DEFAULT '',
+  outcome TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_task_interaction ON task(interaction_id);
+CREATE INDEX IF NOT EXISTS idx_privacy_audit_run ON privacy_audit(run_id);
+
+CREATE TRIGGER IF NOT EXISTS privacy_audit_no_update
+BEFORE UPDATE ON privacy_audit
+BEGIN
+  SELECT RAISE(ABORT, 'privacy_audit is append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS privacy_audit_no_delete
+BEFORE DELETE ON privacy_audit
+BEGIN
+  SELECT RAISE(ABORT, 'privacy_audit is append-only');
+END;
+"""
+
+PRIVACY_MODES = ("off", "dry_run", "enforce")
+
+
+def _version_int(value) -> int:
+    try:
+        return int(str(value))
+    except ValueError:
+        return 0
+
+
+def privacy_mode(name: str, environ=None) -> str:
+    """CRM_RETENTION_MODE / CRM_FORGET_MODE. Unset or unknown means off."""
+    source = os.environ if environ is None else environ
+    raw = (source.get(name) or "").strip().lower()
+    return raw if raw in PRIVACY_MODES else "off"
+
+
+def _columns(conn: sqlite3.Connection, table: str) -> set[str]:
+    return {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+
+
+def migrate_p2(conn: sqlite3.Connection) -> None:
+    """Add the P2 columns, tables, indexes, and triggers if missing. Idempotent."""
+    for table, column, decl in P2_COLUMNS:
+        if column not in _columns(conn, table):
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+    conn.executescript(P2_SQL)
+
+
 def utc_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -274,6 +368,7 @@ def migrate(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA_SQL)
     conn.executescript(FTS_SQL)
     conn.executescript(OUTREACH_VIEW_SQL)
+    migrate_p2(conn)
     row = conn.execute("SELECT value FROM schema_meta WHERE key = 'version'").fetchone()
     if row is None:
         now = utc_now()
@@ -293,6 +388,12 @@ def migrate(conn: sqlite3.Connection) -> None:
         except Exception:
             conn.execute("ROLLBACK")
             raise
+    elif _version_int(row["value"]) < SCHEMA_VERSION:
+        # Additive upgrade marker only. No row is rewritten.
+        conn.execute(
+            "UPDATE schema_meta SET value = ? WHERE key = 'version'",
+            (str(SCHEMA_VERSION),),
+        )
     harden_from_conn(conn)
 
 

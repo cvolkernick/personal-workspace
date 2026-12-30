@@ -14,12 +14,14 @@ Stdlib only. Never log the read token, the forget token, or the CRM token.
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import json
 import logging
 import os
 import re
 import sqlite3
+import stat
 import threading
 import time
 import urllib.error
@@ -242,6 +244,123 @@ def _clip(text):
     return cut if len(cut) > CONTEXT_MAX // 2 else text[:CONTEXT_MAX]
 
 
+BACKUP_KEEP_DAYS = 30
+BACKUP_PREFIX = "caller_index."
+
+
+class BackupError(Exception):
+    """The pre-delete backup could not be written or verified. Delete nothing."""
+
+
+class ForgetBackupError(BackupError):
+    """Forget refused because its backup failed."""
+
+
+def backup_dir():
+    override = env("CALLER_INDEX_BACKUP_DIR")
+    if override:
+        return Path(override)
+    return default_index_path().parent / "backups"
+
+
+def purge_dry_run_default():
+    """CALLER_INDEX_PURGE_DRY_RUN=1 makes the on-read 180-day purge report only."""
+    return env("CALLER_INDEX_PURGE_DRY_RUN") == "1"
+
+
+def forget_dry_run_default():
+    """CALLER_FORGET_DRY_RUN=1 makes DELETE /bland/caller-context report only."""
+    return env("CALLER_FORGET_DRY_RUN") == "1"
+
+
+def _sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(65536), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _discard(path):
+    for candidate in (path, Path(str(path) + "-journal"), Path(str(path) + "-wal"),
+                      Path(str(path) + "-shm"), Path(str(path) + ".sha256")):
+        try:
+            candidate.unlink()
+        except OSError:
+            pass
+
+
+def backup_index(conn, label, now=None):
+    """SQLite online backup of the caller index into a mode-700 directory.
+
+    The copy is mode 600, passes PRAGMA integrity_check, and gets a SHA-256
+    sidecar that is read back and compared. Returns (path, sha256). Raises
+    BackupError on any failure, after removing the partial copy.
+    """
+    now = now or datetime.now(timezone.utc)
+    directory = backup_dir()
+    stamp = now.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    dest = directory / ("%s%s.%s.%d.sqlite" % (BACKUP_PREFIX, label, stamp, os.getpid()))
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        os.chmod(directory, 0o700)
+        if stat.S_IMODE(directory.stat().st_mode) & 0o077:
+            raise BackupError("backup directory is not private")
+        fd = os.open(str(dest), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        os.close(fd)
+        dst = sqlite3.connect(str(dest))
+        try:
+            conn.backup(dst)
+            dst.execute("PRAGMA journal_mode = DELETE")
+        finally:
+            dst.close()
+        os.chmod(dest, 0o600)
+        check = sqlite3.connect(dest.resolve().as_uri() + "?mode=ro", uri=True)
+        try:
+            result = check.execute("PRAGMA integrity_check").fetchone()[0]
+        finally:
+            check.close()
+        if result != "ok":
+            raise BackupError("backup integrity check failed")
+        digest = _sha256_file(dest)
+        sidecar = Path(str(dest) + ".sha256")
+        fd = os.open(str(sidecar), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        with os.fdopen(fd, "w") as handle:
+            handle.write("%s  %s\n" % (digest, dest.name))
+        if sidecar.read_text().split()[0] != _sha256_file(dest):
+            raise BackupError("backup checksum mismatch")
+    except BackupError:
+        _discard(dest)
+        raise
+    except Exception as exc:  # noqa: BLE001
+        _discard(dest)
+        raise BackupError(type(exc).__name__) from exc
+    expire_backups(directory, now)
+    return dest, digest
+
+
+def expire_backups(directory, now=None):
+    """Drop this module's own index backups older than 30 days. Never raises."""
+    now = now or datetime.now(timezone.utc)
+    cutoff = now.timestamp() - BACKUP_KEEP_DAYS * 86400
+    removed = 0
+    try:
+        entries = list(Path(directory).iterdir())
+    except OSError:
+        return 0
+    for entry in entries:
+        name = entry.name
+        if not (name.startswith(BACKUP_PREFIX) and (name.endswith(".sqlite") or name.endswith(".sqlite.sha256"))):
+            continue
+        try:
+            if entry.is_file() and entry.stat().st_mtime < cutoff:
+                entry.unlink()
+                removed += 1
+        except OSError:
+            pass
+    return removed
+
+
 class CallerIndex:
     """Fallback store. Idempotent on (provider, provider_msg_id). Mode 0600."""
 
@@ -319,17 +438,62 @@ class CallerIndex:
             )
             self.conn.commit()
 
-    def purge(self, now):
-        cutoff = _iso(now - timedelta(days=RETENTION_DAYS))
-        with self.lock:
-            self.conn.execute("DELETE FROM interaction WHERE occurred_at < ?", (cutoff,))
-            self.conn.commit()
+    def purge(self, now, dry_run=None):
+        """Delete index rows older than 180 days, but only after a verified backup.
 
-    def forget(self, phone):
+        Returns a report dict: cutoff, candidates, deleted, dry_run, backup
+        (file name only), skipped ("" | "dry_run" | "backup_failed").
+        Dry run and a failed backup delete nothing. Lookup still hides rows
+        older than the cutoff, so a skipped purge does not change answers.
+        """
+        if dry_run is None:
+            dry_run = purge_dry_run_default()
+        cutoff = _iso(now - timedelta(days=RETENTION_DAYS))
+        report = {"cutoff": cutoff, "candidates": 0, "deleted": 0,
+                  "dry_run": bool(dry_run), "backup": "", "skipped": ""}
+        with self.lock:
+            report["candidates"] = self.conn.execute(
+                "SELECT COUNT(*) FROM interaction WHERE occurred_at < ?", (cutoff,)
+            ).fetchone()[0]
+            if report["candidates"] == 0:
+                return report
+            if dry_run:
+                report["skipped"] = "dry_run"
+                return report
+            try:
+                dest, _digest = backup_index(self.conn, "purge", now)
+            except BackupError as exc:
+                log.error("caller-index backup failed (%s): 180-day purge skipped", exc)
+                report["skipped"] = "backup_failed"
+                return report
+            report["backup"] = dest.name
+            cur = self.conn.execute("DELETE FROM interaction WHERE occurred_at < ?", (cutoff,))
+            self.conn.commit()
+            report["deleted"] = cur.rowcount
+        return report
+
+    def forget(self, phone, dry_run=None):
+        """Delete one number from the index, but only after a verified backup.
+
+        Returns the deleted row count (the would-delete count on a dry run).
+        Raises ForgetBackupError, and deletes nothing, when the backup fails.
+        """
+        if dry_run is None:
+            dry_run = forget_dry_run_default()
         number = normalize_e164(phone)
         if not number:
             return 0
         with self.lock:
+            n = self.conn.execute(
+                "SELECT COUNT(*) FROM interaction WHERE phone = ?", (number,)
+            ).fetchone()[0]
+            if n == 0 or dry_run:
+                return n if dry_run else 0
+            try:
+                backup_index(self.conn, "forget")
+            except BackupError as exc:
+                log.error("caller-index backup failed (%s): forget skipped", exc)
+                raise ForgetBackupError(str(exc)) from exc
             cur = self.conn.execute("DELETE FROM interaction WHERE phone = ?", (number,))
             self.conn.commit()
             return cur.rowcount
@@ -918,3 +1082,44 @@ def lookup_caller(phone, now=None, index=None, opener=None):
         return render(view, now, "index")
     except Exception:  # noqa: BLE001
         return empty_context("empty")
+
+
+
+def _main(argv=None):
+    """Ops dry run for the fallback index. Never prints a phone number.
+
+    python3 caller_context.py --purge-dry-run
+    python3 caller_context.py --backup-only
+    """
+    import argparse
+
+    parser = argparse.ArgumentParser(description="caller index maintenance (read-only modes)")
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--purge-dry-run", action="store_true",
+                       help="count rows older than 180 days; delete nothing")
+    group.add_argument("--backup-only", action="store_true",
+                       help="write and verify one online backup; delete nothing")
+    args = parser.parse_args(argv)
+    path = default_index_path()
+    if not path.is_file():
+        print(json.dumps({"ok": False, "error": "index not found"}))
+        return 1
+    store = CallerIndex(path)
+    try:
+        if args.purge_dry_run:
+            report = store.purge(datetime.now(timezone.utc), dry_run=True)
+            print(json.dumps({"ok": True, **report}, sort_keys=True))
+            return 0
+        try:
+            dest, digest = backup_index(store.conn, "manual")
+        except BackupError as exc:
+            print(json.dumps({"ok": False, "error": "backup failed", "detail": str(exc)}))
+            return 1
+        print(json.dumps({"ok": True, "backup": dest.name, "sha256": digest}, sort_keys=True))
+        return 0
+    finally:
+        store.close()
+
+
+if __name__ == "__main__":
+    raise SystemExit(_main())
