@@ -4328,7 +4328,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                     )
                     headers = {k: v for k, v in self.headers.items()}
                     day, sessions, today_workout = quest_log_context(
-                        str(uid), body, headers=headers
+                        str(uid), body, headers=headers, completed=bool(completed)
                     )
                     result = attach_lift_quest_log(
                         result,
@@ -4338,6 +4338,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                         sessions=sessions,
                         today=day,
                         today_workout=today_workout,
+                        headers=headers,
+                        use_server_clock=True,
                     )
                     result = attach_shopping_quest_stock(
                         result,

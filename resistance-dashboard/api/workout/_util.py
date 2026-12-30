@@ -848,7 +848,7 @@ def daily_tasks_complete_body(headers, payload=None, method="POST"):
 
     uid = str(user.get("id") or "default")
     day, sessions, today_workout = quest_log_context(
-        uid, payload, headers=headers
+        uid, payload, headers=headers, completed=bool(completed)
     )
     result = attach_lift_quest_log(
         result,
@@ -858,6 +858,8 @@ def daily_tasks_complete_body(headers, payload=None, method="POST"):
         sessions=sessions,
         today=day,
         today_workout=today_workout,
+        headers=headers,
+        use_server_clock=True,
     )
     result = attach_shopping_quest_stock(
         result,
