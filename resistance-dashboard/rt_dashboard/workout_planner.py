@@ -257,6 +257,7 @@ NAME_ALIASES = {
     "tricep pushdowns": "tricep-pushdowns",
     "tricep pushdown": "tricep-pushdowns",
     "smith barbell row": "smith-row",
+    "smith-barbell-row": "smith-row",
     "smith barbell rows": "smith-row",
     "barbell flat bench press": "barbell-flat-bench",
     "barbell flat bench": "barbell-flat-bench",
@@ -1653,6 +1654,8 @@ def lift_key(item: Any, catalog_by_id: Optional[Dict[str, dict]] = None) -> str:
     """Stable id for a plan row, log row or name (id, else alias, else slug)."""
     if isinstance(item, dict):
         eid = str(item.get("id") or "").strip()
+        if eid == "smith-barbell-row" and (not catalog_by_id or "smith-row" in catalog_by_id):
+            return "smith-row"
         if eid:
             return eid
         item = item.get("name") or ""
@@ -1727,6 +1730,10 @@ def _canonical_exercise_id(
     key = _norm_name(exercise_name)
     if not key:
         return None
+    # #1444: the stored custom row must not shadow the catalog's Smith Row.
+    if key in ("smith-barbell-row", "smith barbell row", "smith barbell rows"):
+        if not catalog_by_id or "smith-row" in catalog_by_id:
+            return "smith-row"
     if catalog_by_id:
         for eid, ex in catalog_by_id.items():
             if _norm_name(ex.get("name") or "") == key:

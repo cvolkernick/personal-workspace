@@ -650,6 +650,7 @@
     "tricep pushdowns": "tricep-pushdowns",
     "tricep pushdown": "tricep-pushdowns",
     "smith barbell row": "smith-row",
+    "smith-barbell-row": "smith-row",
     "smith barbell rows": "smith-row",
     "barbell flat bench press": "barbell-flat-bench",
     "barbell flat bench": "barbell-flat-bench",
@@ -790,6 +791,10 @@
     const key = normExerciseName(exerciseName);
     if (!key) return null;
     const byId = catalog ? catalogById(catalog) : null;
+    // #1444: the stored custom row must not shadow the catalog's Smith Row.
+    if (key === "smith-barbell-row" || key === "smith barbell row" || key === "smith barbell rows") {
+      if (!byId || byId["smith-row"]) return "smith-row";
+    }
     // Exact name and the row's own aliases win over LOG_NAME_ALIASES so a
     // retired lift (Cable Crunch) still resolves after its selection alias
     // points at the replacement.
@@ -1178,6 +1183,13 @@
     for (const ex of catalog.exercises || []) {
       // Retired rows stay out of the picker even if a library overlay flips available.
       if (!ex || !ex.available || ex.retired === true || ex.selectable === false) continue;
+      if (ex.id === "smith-barbell-row") {
+        const canonical = (catalog.exercises || []).find((row) => row && row.id === "smith-row");
+        if (canonical) {
+          if (canonical.retired !== true && canonical.selectable !== false) addRow(canonical);
+          continue;
+        }
+      }
       addRow(ex);
     }
     for (const lift of historyLogLifts(state)) {

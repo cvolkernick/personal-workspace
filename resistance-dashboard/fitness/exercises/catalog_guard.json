@@ -3,7 +3,8 @@
   "updated_at": "2026-10-27",
   "notes": "Planner guard data (Frankenfit spec 2026-10-27). App-bundled so it applies whatever catalog source loads (GitHub, local fallback, bundle). Aliases, legacy ids, load fields and related-lift starting weights live here as data, not code.",
   "legacy_ids": {
-    "smith-bench": "smith-flat-bench"
+    "smith-bench": "smith-flat-bench",
+    "smith-barbell-row": "smith-row"
   },
   "exercises": [
     {
