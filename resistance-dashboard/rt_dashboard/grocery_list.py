@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 import re
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 # Same variety window the recipe planner uses. This module does not plan meals.
 RECIPE_REPEAT_DAYS = 2
@@ -156,6 +156,41 @@ def _in_stock(ing: Optional[dict]) -> bool:
     return str(ing.get("stock") or "").strip().lower() == "in"
 
 
+_GRAM_UNITS = {
+    "g": 1.0,
+    "gram": 1.0,
+    "grams": 1.0,
+    "kg": 1000.0,
+    "oz": 28.3495,
+    "ounce": 28.3495,
+    "ounces": 28.3495,
+    "lb": 453.592,
+    "lbs": 453.592,
+    "pound": 453.592,
+    "pounds": 453.592,
+}
+_SERVING_UNITS = {"serving", "servings", "svg"}
+PICKUP_SPLIT_USD = 50.0
+PERISHABLE_NEEDLES = (
+    "chicken",
+    "tilapia",
+    "salmon",
+    "fish",
+    "yogurt",
+    "egg",
+    "broccoli",
+    "kale",
+    "banana",
+    "berr",
+    "tempeh",
+    "brussels",
+    "edamame",
+    "pico",
+    "rotel",
+    "spinach",
+)
+
+
 def _qty(ing: Optional[dict]) -> Optional[float]:
     """On-hand amount. Missing, blank, and non-finite stay unknown."""
     if not isinstance(ing, dict):
@@ -172,6 +207,39 @@ def _qty(ing: Optional[dict]) -> Optional[float]:
         if number < 0:
             return None
         return number
+    return None
+
+
+def _pantry_unit(ing: Optional[dict]) -> str:
+    if not isinstance(ing, dict):
+        return ""
+    unit = ing.get("unit")
+    if unit in (None, ""):
+        return ""
+    return str(unit).strip()
+
+
+def pantry_grams(ing: Optional[dict]) -> Optional[float]:
+    """Convert pantry qty to grams only when the unit is known.
+
+    A unitless quantity is never treated as grams.
+    """
+    qty = _qty(ing)
+    if qty is None or not isinstance(ing, dict):
+        return None
+    unit = _pantry_unit(ing).lower()
+    if not unit:
+        for key in ("grams_on_hand", "quantity_g", "qty_g"):
+            grams = _num(ing.get(key))
+            if grams is not None and grams >= 0:
+                return grams
+        return None
+    if unit in _GRAM_UNITS:
+        return qty * _GRAM_UNITS[unit]
+    if unit in _SERVING_UNITS:
+        serving_g = _num(ing.get("serving_g"))
+        if serving_g and serving_g > 0:
+            return qty * serving_g
     return None
 
 
@@ -359,7 +427,9 @@ def classify_demand(demand: Dict[str, dict], inventory: Optional[dict]) -> List[
                     **base,
                     "section": "staples",
                     "action": "check_staples",
+                    "status": "staples",
                     "grams": _round(recipe_grams),
+                    "grams_needed": _round(recipe_grams),
                     "reason": CHECK_STAPLES,
                     "line": CHECK_STAPLES,
                 }
@@ -367,33 +437,54 @@ def classify_demand(demand: Dict[str, dict], inventory: Optional[dict]) -> List[
             continue
         in_stock = _in_stock(ing)
         qty = _qty(ing) if in_stock else None
-        if ing and in_stock and qty is None:
+        unit = _pantry_unit(ing) if in_stock else ""
+        on_hand_g = pantry_grams(ing) if in_stock else None
+        pantry_fields = {
+            "qty": qty,
+            "pantry_on_hand": qty,
+            "pantry_unit": unit or None,
+            "pantry_deducted_g": None,
+            "grams_needed": _round(recipe_grams),
+            "net_grams": _round(recipe_grams),
+        }
+        unitless = bool(ing and in_stock and qty is not None and not unit)
+        unknown_unit = bool(ing and in_stock and qty is not None and unit and on_hand_g is None)
+        if ing and in_stock and (qty is None or unitless or unknown_unit):
+            reason = CHECK_UNKNOWN
+            if unitless:
+                reason = "have (qty unknown unit), check"
             lines.append(
                 {
                     **base,
+                    **pantry_fields,
                     "section": "check",
                     "action": "check",
+                    "status": "check",
                     "grams": _round(recipe_grams),
-                    "qty": None,
-                    "reason": CHECK_UNKNOWN,
-                    "line": CHECK_UNKNOWN,
+                    "reason": reason,
+                    "line": reason,
                 }
             )
             continue
-        if in_stock and qty is not None:
-            remainder = max(0.0, recipe_grams - qty)
+        deducted = 0.0
+        if in_stock and on_hand_g is not None:
+            deducted = min(float(recipe_grams), float(on_hand_g))
+            remainder = max(0.0, recipe_grams - deducted)
         else:
             remainder = recipe_grams
+        pantry_fields["pantry_deducted_g"] = _round(deducted) if deducted else 0.0
+        pantry_fields["net_grams"] = _round(remainder)
         if remainder <= 0:
             continue
         purchase = purchase_from_grams(iid, name, remainder)
         lines.append(
             {
                 **base,
+                **pantry_fields,
                 "section": "buy",
                 "action": "buy",
+                "status": "buy",
                 "grams": purchase["purchase_g"],
-                "qty": qty,
                 "reason": purchase["purchase_label"],
                 "line": purchase["purchase_label"],
                 **purchase,
@@ -623,3 +714,307 @@ def grocery_http(user_id: str, body: Optional[dict] = None) -> dict:
         result["tasks_saved"] = True
         result["hold_count"] = len((saved or {}).get("items") or [])
     return result
+
+
+def _is_perishable(ingredient_id: str, name: str) -> bool:
+    text = _blob(ingredient_id, name)
+    return any(needle in text for needle in PERISHABLE_NEEDLES)
+
+
+def _dietary_constraints(ingredient_id: str, name: str) -> List[str]:
+    text = _blob(ingredient_id, name)
+    if "greek yogurt" in text or ingredient_id in {"greek-yogurt", "nonfat-greek-yogurt"}:
+        return ["nonfat Greek yogurt"]
+    return []
+
+
+def _line_price(line: dict) -> Optional[float]:
+    price = _num(line.get("unit_price"))
+    if price is None:
+        return None
+    if str(line.get("purchase_unit") or "") == "egg" or line.get("purchase_kind") == "count":
+        count = _num(line.get("purchase_count"))
+        if count is None:
+            return None
+        return round(price * count, 2)
+    grams = _num(line.get("purchase_g"))
+    if grams is None:
+        grams = _num(line.get("grams"))
+    if grams is None:
+        return None
+    return round(price * grams, 2)
+
+
+def _recipe_ids_for(ingredient_id: str, frozen: Optional[dict], days: Optional[Sequence[dict]]) -> List[str]:
+    found: List[str] = []
+    source = frozen if isinstance(frozen, dict) else {}
+    for rid, snap in source.items():
+        if not isinstance(snap, dict):
+            continue
+        for line in snap.get("ingredients") or []:
+            if not isinstance(line, dict):
+                continue
+            iid = str(line.get("ingredient_id") or line.get("id") or "").strip()
+            if iid == ingredient_id and rid not in found:
+                found.append(str(rid))
+    if found:
+        return found
+    for day in days or []:
+        if not isinstance(day, dict):
+            continue
+        for meal in day.get("meals") or []:
+            if not isinstance(meal, dict):
+                continue
+            rid = str(meal.get("recipe_id") or "")
+            if rid and rid not in found:
+                found.append(rid)
+    return found
+
+
+def plans_from_saved_week(week: dict) -> Tuple[List[dict], List[dict]]:
+    """Rebuild grocery plans from frozen recipe quantities, not live recipes."""
+    frozen = week.get("frozen_recipe_quantities") if isinstance(week.get("frozen_recipe_quantities"), dict) else {}
+    recipes = []
+    for rid, snap in frozen.items():
+        if isinstance(snap, dict):
+            rec = dict(snap)
+            rec["id"] = rec.get("id") or rid
+            recipes.append(rec)
+    plans = []
+    for day in week.get("days") or []:
+        if not isinstance(day, dict):
+            continue
+        meals = []
+        for meal in day.get("meals") or []:
+            if not isinstance(meal, dict):
+                continue
+            rid = str(meal.get("recipe_id") or "")
+            rec = frozen.get(rid) if isinstance(frozen.get(rid), dict) else None
+            meals.append(
+                {
+                    "recipe_id": rid,
+                    "servings": meal.get("servings") or 1,
+                    "recipe": rec,
+                }
+            )
+        plans.append({"day_index": day.get("day_index"), "meals": meals})
+    return plans, recipes
+
+
+def _merge_restock(lines: List[dict], restock_items: Optional[Sequence[dict]]) -> List[dict]:
+    """Take the larger requirement per ingredient. Extra restock stays optional."""
+    by_id = {str(row.get("ingredient_id") or row.get("id") or ""): row for row in lines}
+    optional = []
+    for raw in restock_items or []:
+        if not isinstance(raw, dict):
+            continue
+        iid = str(raw.get("ingredient_id") or raw.get("id") or "").strip()
+        if not iid:
+            continue
+        grams = _num(raw.get("grams_needed") or raw.get("grams") or raw.get("recipe_grams"))
+        current = by_id.get(iid)
+        if current is None:
+            optional.append(
+                {
+                    "item": str(raw.get("name") or iid),
+                    "ingredient_id": iid,
+                    "grams_needed": grams,
+                    "optional": True,
+                    "source": "today.restock",
+                }
+            )
+            continue
+        have = _num(current.get("grams_needed") or current.get("recipe_grams"))
+        if grams is not None and (have is None or grams > have):
+            current["grams_needed"] = _round(grams)
+            current["recipe_grams"] = _round(grams)
+            if current.get("section") == "buy" and current.get("status") != "check":
+                deducted = _num(current.get("pantry_deducted_g")) or 0.0
+                net = max(0.0, grams - deducted)
+                purchase = purchase_from_grams(iid, str(current.get("name") or iid), net)
+                current.update(purchase)
+                current["net_grams"] = _round(net)
+                current["grams"] = purchase["purchase_g"]
+    return optional
+
+
+def _agent_line(line: dict, frozen: Optional[dict], days: Optional[Sequence[dict]]) -> dict:
+    from .restock_venues import venue_for_item
+
+    iid = str(line.get("ingredient_id") or line.get("id") or "")
+    name = str(line.get("name") or iid)
+    venue = venue_for_item({"id": iid, "name": name})
+    status = str(line.get("status") or line.get("section") or "buy")
+    qty = line.get("purchase_count")
+    unit = line.get("purchase_unit") or "g"
+    if qty is None:
+        qty = line.get("purchase_g") if line.get("purchase_g") is not None else line.get("grams")
+        unit = "g" if unit in (None, "") else unit
+    price = _line_price(line) if status == "buy" else None
+    flags = []
+    if status == "buy" and price is None:
+        flags.append("price_missing")
+    walmart_alt = None
+    if venue == "costco":
+        walmart_alt = {
+            "venue": "walmart",
+            "item": name,
+            "note": "Walmart alternative if Costco is skipped",
+        }
+    return {
+        "item": name,
+        "ingredient_id": iid,
+        "qty": qty,
+        "unit": unit,
+        "quantity": qty,
+        "grams_needed": line.get("grams_needed") if line.get("grams_needed") is not None else line.get("recipe_grams"),
+        "purchase_g": line.get("purchase_g"),
+        "purchase_kind": line.get("purchase_kind"),
+        "pantry_on_hand": line.get("pantry_on_hand") if "pantry_on_hand" in line else line.get("qty"),
+        "pantry_unit": line.get("pantry_unit"),
+        "pantry_deducted_g": line.get("pantry_deducted_g"),
+        "net_grams": line.get("net_grams") if line.get("net_grams") is not None else line.get("grams"),
+        "venue": venue,
+        "status": status,
+        "recipe_ids": _recipe_ids_for(iid, frozen, days),
+        "dietary_constraints": _dietary_constraints(iid, name),
+        "estimated_price": price,
+        "flags": flags,
+        "walmart_alternative": walmart_alt,
+        "reason": line.get("reason"),
+    }
+
+
+def pickup_split_hint(lines: Sequence[dict], estimated_total: Optional[float]) -> dict:
+    """If the week is over $50, split into 2 pickups and never drop food."""
+    buy = [row for row in lines if isinstance(row, dict) and row.get("status") == "buy"]
+    if estimated_total is None:
+        return {
+            "needed": False,
+            "pickups": 1,
+            "threshold_usd": PICKUP_SPLIT_USD,
+            "reason": "estimated total incomplete because a price is missing",
+            "pickup_1": [row.get("ingredient_id") for row in buy],
+            "pickup_2": [],
+            "dropped": [],
+        }
+    if estimated_total <= PICKUP_SPLIT_USD:
+        return {
+            "needed": False,
+            "pickups": 1,
+            "threshold_usd": PICKUP_SPLIT_USD,
+            "estimated_total": estimated_total,
+            "pickup_1": [row.get("ingredient_id") for row in buy],
+            "pickup_2": [],
+            "dropped": [],
+        }
+    first = []
+    second = []
+    for row in buy:
+        iid = row.get("ingredient_id")
+        if _is_perishable(str(iid or ""), str(row.get("item") or "")):
+            second.append(iid)
+        else:
+            first.append(iid)
+    if not first and second:
+        first = list(second)
+        second = []
+    if not second and first:
+        mid = max(1, len(first) // 2)
+        second = first[mid:]
+        first = first[:mid]
+    assigned = set(first) | set(second)
+    dropped = [row.get("ingredient_id") for row in buy if row.get("ingredient_id") not in assigned]
+    return {
+        "needed": True,
+        "pickups": 2,
+        "threshold_usd": PICKUP_SPLIT_USD,
+        "estimated_total": estimated_total,
+        "reason": "full week is over $50; split pickups and keep every food line",
+        "pickup_1": first,
+        "pickup_2": second,
+        "dropped": dropped,
+    }
+
+
+def saved_week_grocery_payload(
+    week: dict,
+    inventory: Optional[dict],
+    *,
+    venue: Optional[str] = None,
+    pantry_as_of: Optional[str] = None,
+    restock_items: Optional[Sequence[dict]] = None,
+    offers: Optional[dict] = None,
+    generated_at: Optional[str] = None,
+) -> dict:
+    """Read-only grocery JSON for a saved week. Writes nothing."""
+    from datetime import datetime, timezone
+
+    plans, recipes = plans_from_saved_week(week)
+    demand = sum_recipe_grams(plans, recipes)
+    classified = classify_demand(demand, inventory)
+    priced = []
+    for line in classified:
+        if line.get("section") == "staples":
+            priced.append(line)
+            continue
+        priced.append(price_line(dict(line), offers))
+    optional_restock = _merge_restock(priced, restock_items)
+    frozen = week.get("frozen_recipe_quantities") if isinstance(week.get("frozen_recipe_quantities"), dict) else {}
+    days = week.get("days") if isinstance(week.get("days"), list) else []
+    lines = [_agent_line(row, frozen, days) for row in priced]
+    want = str(venue or "").strip().lower()
+    visible = lines
+    if want in ("walmart", "costco", "other"):
+        visible = [row for row in lines if row.get("venue") == want or row.get("status") != "buy"]
+    buy = [row for row in visible if row.get("status") == "buy"]
+    check = [row for row in visible if row.get("status") == "check"]
+    staples = [row for row in visible if row.get("status") == "staples"]
+    costco = [row for row in lines if row.get("venue") == "costco" and row.get("status") == "buy"]
+    walmart = [row for row in lines if row.get("venue") == "walmart" and row.get("status") == "buy"]
+    missing_prices = [row["ingredient_id"] for row in buy if "price_missing" in (row.get("flags") or [])]
+    estimated = None
+    if not missing_prices:
+        estimated = 0.0
+        incomplete = False
+        for row in buy:
+            price = row.get("estimated_price")
+            if price is None:
+                incomplete = True
+                break
+            estimated += float(price)
+        estimated = None if incomplete else round(estimated, 2)
+    split = pickup_split_hint(buy, estimated)
+    stamp = generated_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    revision = week.get("plan_revision") or week.get("revision")
+    return {
+        "ok": True,
+        "week_start": week.get("week_start"),
+        "plan_revision": revision,
+        "generated_at": stamp,
+        "pantry_as_of": pantry_as_of,
+        "store": {
+            "name": "Walmart",
+            "fulfillment": "pickup",
+            "city": "Lehigh Acres",
+        },
+        "shopping_preferences": {
+            "greek_yogurt": "nonfat or low-fat, largest size with cheapest unit price",
+            "pickup_minimum_usd": PICKUP_SPLIT_USD,
+        },
+        "venue": want or None,
+        "lines": visible,
+        "buy": buy,
+        "check": check,
+        "staples": staples,
+        "costco": costco,
+        "walmart": walmart,
+        "optional_restock": optional_restock,
+        "estimated_total": estimated,
+        "price_missing": missing_prices,
+        "pickup_split": split,
+        "writes_stock": False,
+        "writes_cart": False,
+        "writes_hold": False,
+        "wrote_food_log": False,
+    }

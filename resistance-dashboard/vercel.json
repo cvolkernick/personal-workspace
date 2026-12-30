@@ -33,6 +33,10 @@
       "destination": "/api/dashboard?_r=agent_today"
     },
     {
+      "source": "/api/agent/grocery",
+      "destination": "/api/dashboard?_r=agent_grocery"
+    },
+    {
       "source": "/api/trends/export",
       "destination": "/api/dashboard?_r=trends_export"
     },
@@ -207,6 +211,14 @@
     {
       "source": "/api/recipes/import",
       "destination": "/api/dashboard?_r=recipes_import"
+    },
+    {
+      "source": "/api/recipes/weeks",
+      "destination": "/api/dashboard?_r=recipes_weeks"
+    },
+    {
+      "source": "/api/recipes/week",
+      "destination": "/api/dashboard?_r=recipes_week"
     },
     {
       "source": "/api/recipes",

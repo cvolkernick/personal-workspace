@@ -38,7 +38,7 @@ class StockRules(unittest.TestCase):
         rec, plan = _meal("brown-rice", 250, "Brown rice")
         inventory = {
             "ingredients": [
-                {"id": "brown-rice", "name": "Brown rice", "in_stock": True, "qty": 100}
+                {"id": "brown-rice", "name": "Brown rice", "in_stock": True, "qty": 100, "unit": "g"}
             ]
         }
         row = _line(lines_from_plans([plan], inventory, [rec]), "brown-rice")
@@ -52,7 +52,7 @@ class StockRules(unittest.TestCase):
         rec, plan = _meal("brown-rice", 250, "Brown rice")
         inventory = {
             "ingredients": [
-                {"id": "brown-rice", "name": "Brown rice", "in_stock": True, "qty": None}
+                {"id": "brown-rice", "name": "Brown rice", "in_stock": True, "qty": None, "unit": "g"}
             ]
         }
         lines = lines_from_plans([plan], inventory, [rec])
@@ -151,7 +151,7 @@ class GroceryEndpoint(unittest.TestCase):
         rec, plan = _meal("brown-rice", 250, "Brown rice")
         inventory = {
             "ingredients": [
-                {"id": "brown-rice", "name": "Brown rice", "in_stock": True, "qty": 100}
+                {"id": "brown-rice", "name": "Brown rice", "in_stock": True, "qty": 100, "unit": "g"}
             ]
         }
         body = {"meals": plan["meals"], "recipes": [rec]}

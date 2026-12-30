@@ -2806,6 +2806,17 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             except Exception as e:  # noqa: BLE001
                 self._send_json({"ok": False, "error": str(e)}, status=500)
             return
+        if parsed.path == "/api/agent/grocery":
+            # Same FITDASH_AGENT_TOKEN as the read API. Read-only: no stock,
+            # cart, hold, or food-log writes.
+            from rt_dashboard.recipe_week import respond_agent_grocery
+
+            try:
+                status, body = respond_agent_grocery(self.headers, parsed.query or "")
+            except Exception:
+                status, body = 500, {"ok": False, "error": "grocery_failed"}
+            self._send_json(body, status=status)
+            return
         if parsed.path == "/api/agent/coaching_targets":
             # Same FITDASH_AGENT_TOKEN as the read API. No session or loopback bypass.
             from rt_dashboard.coaching_targets import respond_get
@@ -3149,6 +3160,32 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 self._send_json(data.get("nutrition_store") or {})
             except Exception as e:
                 self._send_json({"error": str(e)}, status=500)
+            return
+        if parsed.path == "/api/recipes/weeks":
+            user = self._require_user()
+            if user is None and _auth_required():
+                return
+            try:
+                from rt_dashboard.recipe_week import respond_week_list
+
+                uid = (user or {}).get("user_id") or ""
+                status, body = respond_week_list(str(uid))
+                self._send_json(body, status=status)
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)}, status=500)
+            return
+        if parsed.path == "/api/recipes/week":
+            user = self._require_user()
+            if user is None and _auth_required():
+                return
+            try:
+                from rt_dashboard.recipe_week import respond_week
+
+                uid = (user or {}).get("user_id") or ""
+                status, body = respond_week(str(uid), method="GET", query=parsed.query or "")
+                self._send_json(body, status=status)
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)}, status=500)
             return
         if parsed.path == "/api/recipes/import":
             user = self._require_user()
@@ -3927,6 +3964,21 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                     )
                 else:
                     self._send_json({"ok": False, "error": msg}, status=400)
+            except json.JSONDecodeError as e:
+                self._send_json({"ok": False, "error": str(e)}, status=400)
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)}, status=500)
+            return
+        if parsed.path == "/api/recipes/week":
+            try:
+                uid = (getattr(self, "_request_user", None) or {}).get("user_id") or ""
+                from rt_dashboard.inventory_store import load_inventory_readonly
+                from rt_dashboard.recipe_week import respond_week
+
+                body = self._read_json()
+                inventory, _src = load_inventory_readonly(str(uid))
+                status, out = respond_week(str(uid), body, method="POST", inventory=inventory)
+                self._send_json(out, status=status)
             except json.JSONDecodeError as e:
                 self._send_json({"ok": False, "error": str(e)}, status=400)
             except Exception as e:

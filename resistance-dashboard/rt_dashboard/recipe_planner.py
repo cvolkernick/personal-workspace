@@ -1144,3 +1144,530 @@ def swap_recipe_slot(
         previous_meals=None,
         **kwargs,
     )
+
+
+# ---------------------------------------------------------------- weekly shopping
+WEEK_DAYS = 7
+COOK_SESSIONS = 2
+WEEK_MEALS_PER_DAY = 3
+WEEK_MACRO_KEYS = ("calories", "protein_g", "carbs_g", "fat_g", "fiber_g", "sugar_g")
+WEEK_SCALE_MIN = 0.75
+WEEK_SCALE_MAX = 1.5
+TARGETS_UNAVAILABLE = "targets_unavailable"
+
+
+class WeekPlanError(ValueError):
+    """Weekly plan cannot be built."""
+
+    def __init__(self, message: str, *, error: str = "week_plan_failed", status: int = 400):
+        super().__init__(message)
+        self.message = message
+        self.error = error
+        self.status = status
+
+
+def load_week_targets(user_id: str = "", targets_record: Optional[dict] = None) -> dict:
+    """Applied Turso targets only. File seed and default tables are unavailable."""
+    from .recipe_import import RecipeImportError, applied_targets_from_record, load_applied_targets
+
+    try:
+        if targets_record is None:
+            return load_applied_targets(user_id)
+        source = str((targets_record or {}).get("source") or "")
+        if source != "turso":
+            raise WeekPlanError(
+                "Applied nutrition targets are unavailable.",
+                error=TARGETS_UNAVAILABLE,
+                status=409,
+            )
+        return applied_targets_from_record(targets_record)
+    except RecipeImportError as exc:
+        raise WeekPlanError(exc.message, error=exc.error, status=exc.status) from exc
+
+
+def _honest_week_recipe(recipe: dict, inventory: Optional[dict]) -> Optional[dict]:
+    from .recipe_store import compute_recipe_macros, normalize_recipe
+
+    if not isinstance(recipe, dict) or not recipe.get("id"):
+        return None
+    try:
+        rec = normalize_recipe(recipe)
+    except ValueError:
+        return None
+    marked = dict(rec)
+    added_marker = False
+    if not marked.get("import_id") and not marked.get("source_url"):
+        marked["import_id"] = "week-honest"
+        added_marker = True
+    computed = compute_recipe_macros(marked, inventory)
+    if added_marker:
+        computed.pop("import_id", None)
+    return computed
+
+
+def _macro_or_none(macros: Optional[dict], key: str) -> Optional[float]:
+    if not isinstance(macros, dict) or key not in macros:
+        return None
+    raw = macros.get(key)
+    if raw is None or raw == "":
+        return None
+    try:
+        number = float(raw)
+    except (TypeError, ValueError):
+        return None
+    if number != number:
+        return None
+    return number
+
+
+def _recipe_complete(recipe: dict) -> bool:
+    macros = recipe.get("macros_per_serving") if isinstance(recipe.get("macros_per_serving"), dict) else {}
+    return all(_macro_or_none(macros, key) is not None for key in ("calories", "protein_g", "carbs_g", "fat_g"))
+
+
+def _ingredient_ids(recipe: dict) -> List[str]:
+    ids = []
+    for line in recipe.get("ingredients") or []:
+        if not isinstance(line, dict):
+            continue
+        iid = str(line.get("ingredient_id") or line.get("id") or "").strip()
+        if iid:
+            ids.append(iid)
+    return ids
+
+
+def _week_scales(recipe: dict) -> List[float]:
+    scales = _scales(recipe)
+    out = [scale for scale in scales if WEEK_SCALE_MIN - 1e-9 <= scale <= WEEK_SCALE_MAX + 1e-9]
+    return out or [1.0]
+
+
+def _scaled_macros(recipe: dict, servings: float) -> Dict[str, Optional[float]]:
+    macros = recipe.get("macros_per_serving") if isinstance(recipe.get("macros_per_serving"), dict) else {}
+    out: Dict[str, Optional[float]] = {}
+    for key in WEEK_MACRO_KEYS:
+        value = _macro_or_none(macros, key)
+        out[key] = None if value is None else round(value * float(servings), 1)
+    return out
+
+
+def _add_macros(total: Dict[str, Optional[float]], part: Dict[str, Optional[float]]) -> None:
+    for key in WEEK_MACRO_KEYS:
+        if total.get(key) is None or part.get(key) is None:
+            total[key] = None
+        else:
+            total[key] = round(float(total[key]) + float(part[key]), 1)
+
+
+def _empty_macros() -> Dict[str, Optional[float]]:
+    return {key: 0.0 for key in WEEK_MACRO_KEYS}
+
+
+def _day_score(totals: Dict[str, Optional[float]], targets: dict) -> float:
+    score = 0.0
+    weights = {"calories": 1.0, "protein_g": 4.0, "carbs_g": 0.5, "fat_g": 0.5}
+    for key, weight in weights.items():
+        got = totals.get(key)
+        want = _macro_or_none(targets, key)
+        if got is None or want is None:
+            score += 1_000_000.0
+            continue
+        score += weight * (float(got) - float(want)) ** 2
+    return score
+
+
+def _pick_day_meals(
+    recipes: Sequence[dict],
+    *,
+    day_index: int,
+    last_used: Dict[str, int],
+    week_ingredients: set,
+    targets: dict,
+) -> List[dict]:
+    usable = [rec for rec in recipes if _recipe_complete(rec)]
+    if not usable:
+        return []
+    chosen: List[dict] = []
+    used_today: set = set()
+    proteins: Dict[str, int] = {}
+    prev_cuisine = ""
+    for slot in range(WEEK_MEALS_PER_DAY):
+        best = None
+        best_rank = None
+        for rec in usable:
+            rid = str(rec.get("id") or "")
+            if not rid or rid in used_today:
+                continue
+            if rid in last_used and day_index - last_used[rid] <= RECIPE_REPEAT_DAYS:
+                continue
+            protein = str(rec.get("primary_protein") or _protein_source(rec) or "")
+            if protein and proteins.get(protein, 0) >= MAX_MEALS_PER_PROTEIN:
+                continue
+            cuisine = str(rec.get("cuisine") or "")
+            if cuisine and prev_cuisine and cuisine.casefold() == prev_cuisine.casefold() and slot > 0:
+                continue
+            overlap = len(set(_ingredient_ids(rec)) & week_ingredients)
+            for scale in _week_scales(rec):
+                trial = chosen + [
+                    {
+                        "recipe": rec,
+                        "recipe_id": rid,
+                        "recipe_name": str(rec.get("name") or rid),
+                        "servings": scale,
+                        "macros": _scaled_macros(rec, scale),
+                    }
+                ]
+                totals = _empty_macros()
+                incomplete = False
+                for meal in trial:
+                    if any(meal["macros"].get(key) is None for key in ("calories", "protein_g", "carbs_g", "fat_g")):
+                        incomplete = True
+                        break
+                    _add_macros(totals, meal["macros"])
+                if incomplete:
+                    continue
+                # Score the partial day against a proportional share of targets.
+                share = (slot + 1) / float(WEEK_MEALS_PER_DAY)
+                partial_targets = {
+                    key: (None if _macro_or_none(targets, key) is None else float(targets[key]) * share)
+                    for key in ("calories", "protein_g", "carbs_g", "fat_g")
+                }
+                rank = (
+                    _day_score(totals, partial_targets),
+                    -overlap,
+                    rid,
+                    scale,
+                )
+                if best_rank is None or rank < best_rank:
+                    best_rank = rank
+                    best = trial[-1]
+        if best is None:
+            # Relax repeat / cuisine so a 7-day plan can still fill.
+            for rec in usable:
+                rid = str(rec.get("id") or "")
+                if not rid or rid in used_today:
+                    continue
+                scale = 1.0
+                best = {
+                    "recipe": rec,
+                    "recipe_id": rid,
+                    "recipe_name": str(rec.get("name") or rid),
+                    "servings": scale,
+                    "macros": _scaled_macros(rec, scale),
+                }
+                break
+        if best is None:
+            break
+        chosen.append(best)
+        used_today.add(best["recipe_id"])
+        last_used[best["recipe_id"]] = day_index
+        protein = str(best["recipe"].get("primary_protein") or _protein_source(best["recipe"]) or "")
+        if protein:
+            proteins[protein] = proteins.get(protein, 0) + 1
+        cuisine = str(best["recipe"].get("cuisine") or "")
+        if cuisine:
+            prev_cuisine = cuisine
+        week_ingredients.update(_ingredient_ids(best["recipe"]))
+    return chosen
+
+
+def _cook_days(recipes: Sequence[dict]) -> List[int]:
+    fridge = []
+    for rec in recipes:
+        raw = rec.get("fridge_days")
+        try:
+            days = int(raw)
+        except (TypeError, ValueError):
+            continue
+        if days > 0:
+            fridge.append(days)
+    span = min(fridge) if fridge else 3
+    second = min(max(span, 3), 4)
+    if second >= WEEK_DAYS:
+        second = 3
+    return [0, second]
+
+
+def _freeze_recipe(recipe: dict) -> dict:
+    lines = []
+    for line in recipe.get("ingredients") or []:
+        if not isinstance(line, dict):
+            continue
+        grams = line.get("grams_batch")
+        if grams in (None, "", 0):
+            grams = line.get("grams")
+        lines.append(
+            {
+                "ingredient_id": str(line.get("ingredient_id") or line.get("id") or ""),
+                "name": str(line.get("name") or line.get("ingredient_id") or ""),
+                "grams_batch": grams,
+                "role": line.get("role"),
+            }
+        )
+    return {
+        "id": str(recipe.get("id") or ""),
+        "name": str(recipe.get("name") or ""),
+        "yield_servings": recipe.get("yield_servings") or 1,
+        "fridge_days": recipe.get("fridge_days"),
+        "ingredients": lines,
+        "macros_per_serving": dict(recipe.get("macros_per_serving") or {}),
+        "missing_macros": list(recipe.get("missing_macros") or []),
+        "macros_incomplete": bool(recipe.get("macros_incomplete")),
+    }
+
+
+def _meal_payload(choice: dict, *, day_index: int, date: str, cook_day: int) -> dict:
+    rec = choice["recipe"]
+    macros = choice["macros"]
+    flags = []
+    missing = [key for key in ("calories", "protein_g", "carbs_g", "fat_g") if macros.get(key) is None]
+    if missing:
+        flags.append("missing_macros")
+    return {
+        "day_index": day_index,
+        "date": date,
+        "recipe_id": choice["recipe_id"],
+        "recipe_name": choice["recipe_name"],
+        "servings": choice["servings"],
+        "cook_day": cook_day,
+        "cuisine": str(rec.get("cuisine") or ""),
+        "primary_protein": str(rec.get("primary_protein") or ""),
+        "fridge_days": rec.get("fridge_days"),
+        "totals": macros,
+        "missing_macros": missing,
+        "flags": flags,
+    }
+
+
+def _date_for(week_start: str, day_index: int) -> str:
+    start = datetime.strptime(str(week_start)[:10], "%Y-%m-%d")
+    return (start + timedelta(days=day_index)).strftime("%Y-%m-%d")
+
+
+def _targets_compare(totals: Dict[str, Optional[float]], targets: dict) -> dict:
+    out = {}
+    for key in WEEK_MACRO_KEYS:
+        got = totals.get(key)
+        want = _macro_or_none(targets, key)
+        delta = None if got is None or want is None else round(float(got) - float(want), 1)
+        status = "ok"
+        if got is None:
+            status = "missing"
+        elif want is None:
+            status = "target_missing"
+        elif key == "protein_g" and got + 0.05 < 0.9 * want:
+            status = "under"
+        elif key in ("calories", "carbs_g", "fat_g") and abs(got - want) > 0.15 * max(want, 1.0):
+            status = "off"
+        elif key == "fiber_g" and want is not None and got > want:
+            status = "over_daily"
+        elif key == "sugar_g" and want is not None and got > want:
+            status = "over_daily"
+        out[key] = {"planned": got, "target": want, "delta": delta, "status": status}
+    return out
+
+
+def cooking_batches_from_days(days: Sequence[dict], frozen: Dict[str, dict], cook_days: Sequence[int]) -> List[dict]:
+    batches = []
+    ordered = sorted(int(day) for day in cook_days)
+    for index, cook_day in enumerate(ordered):
+        end = ordered[index + 1] if index + 1 < len(ordered) else WEEK_DAYS
+        servings: Dict[str, float] = {}
+        for day in days:
+            if not isinstance(day, dict):
+                continue
+            day_index = int(day.get("day_index") or 0)
+            if day_index < cook_day or day_index >= end:
+                continue
+            for meal in day.get("meals") or []:
+                if not isinstance(meal, dict):
+                    continue
+                rid = str(meal.get("recipe_id") or "")
+                if not rid:
+                    continue
+                try:
+                    n = float(meal.get("servings") or 1)
+                except (TypeError, ValueError):
+                    n = 1.0
+                servings[rid] = round(servings.get(rid, 0.0) + n, 2)
+        recipes = []
+        for rid, n in servings.items():
+            snap = frozen.get(rid) or {}
+            recipes.append(
+                {
+                    "recipe_id": rid,
+                    "recipe_name": snap.get("name") or rid,
+                    "servings": n,
+                    "fridge_days": snap.get("fridge_days"),
+                }
+            )
+        batches.append(
+            {
+                "cook_day": cook_day,
+                "covers_days": list(range(cook_day, end)),
+                "recipes": recipes,
+            }
+        )
+    return batches
+
+
+def rebuild_week_days(
+    days: Sequence[dict],
+    recipes_by_id: Dict[str, dict],
+    targets: dict,
+    *,
+    week_start: str,
+    cook_days: Sequence[int],
+) -> List[dict]:
+    out = []
+    cook_for = {}
+    ordered = sorted(int(day) for day in cook_days)
+    for index, cook_day in enumerate(ordered):
+        end = ordered[index + 1] if index + 1 < len(ordered) else WEEK_DAYS
+        for day_index in range(cook_day, end):
+            cook_for[day_index] = cook_day
+    for raw in days:
+        if not isinstance(raw, dict):
+            continue
+        day_index = int(raw.get("day_index") or 0)
+        date = str(raw.get("date") or _date_for(week_start, day_index))
+        meals = []
+        totals = _empty_macros()
+        flags: List[str] = []
+        for meal in raw.get("meals") or []:
+            if not isinstance(meal, dict):
+                continue
+            rid = str(meal.get("recipe_id") or "")
+            rec = recipes_by_id.get(rid)
+            if rec is None:
+                flags.append("unknown_recipe")
+                meals.append(dict(meal))
+                for key in WEEK_MACRO_KEYS:
+                    totals[key] = None
+                continue
+            try:
+                servings = float(meal.get("servings") or 1)
+            except (TypeError, ValueError):
+                servings = 1.0
+            macros = _scaled_macros(rec, servings)
+            choice = {
+                "recipe": rec,
+                "recipe_id": rid,
+                "recipe_name": str(rec.get("name") or rid),
+                "servings": servings,
+                "macros": macros,
+            }
+            payload = _meal_payload(
+                choice,
+                day_index=day_index,
+                date=date,
+                cook_day=cook_for.get(day_index, 0),
+            )
+            meals.append(payload)
+            _add_macros(totals, macros)
+            if payload["missing_macros"] and "missing_macros" not in flags:
+                flags.append("missing_macros")
+        out.append(
+            {
+                "day_index": day_index,
+                "date": date,
+                "cook_day": cook_for.get(day_index, 0),
+                "meals": meals,
+                "totals": totals,
+                "vs_targets": _targets_compare(totals, targets),
+                "flags": flags,
+            }
+        )
+    return out
+
+
+def generate_week_shopping_plan(
+    inventory: Optional[dict],
+    targets: dict,
+    recipes: Sequence[dict],
+    *,
+    week_start: str,
+    recipe_ids: Optional[Sequence[str]] = None,
+) -> dict:
+    """Seven-day shopping plan from saved recipes. Pantry stock is not required."""
+    if not isinstance(targets, dict) or any(
+        _macro_or_none(targets, key) is None for key in ("calories", "protein_g", "carbs_g", "fat_g")
+    ):
+        raise WeekPlanError(
+            "Applied nutrition targets are unavailable.",
+            error=TARGETS_UNAVAILABLE,
+            status=409,
+        )
+    wanted = {str(rid).strip() for rid in (recipe_ids or []) if str(rid).strip()}
+    prepared: List[dict] = []
+    incomplete: List[dict] = []
+    for raw in recipes or []:
+        rec = _honest_week_recipe(raw, inventory)
+        if rec is None:
+            continue
+        rid = str(rec.get("id") or "")
+        if wanted and rid not in wanted:
+            continue
+        if not _recipe_complete(rec):
+            incomplete.append(
+                {
+                    "recipe_id": rid,
+                    "recipe_name": rec.get("name"),
+                    "missing_macros": list(rec.get("missing_macros") or []),
+                    "macros_incomplete": True,
+                }
+            )
+            continue
+        prepared.append(rec)
+    if not prepared:
+        raise WeekPlanError(
+            "No saved recipes with complete macros are available to plan.",
+            error="no_recipes",
+            status=409,
+        )
+    last_used: Dict[str, int] = {}
+    week_ingredients: set = set()
+    cook_days = _cook_days(prepared)
+    raw_days = []
+    for day_index in range(WEEK_DAYS):
+        meals = _pick_day_meals(
+            prepared,
+            day_index=day_index,
+            last_used=last_used,
+            week_ingredients=week_ingredients,
+            targets=targets,
+        )
+        raw_days.append(
+            {
+                "day_index": day_index,
+                "date": _date_for(week_start, day_index),
+                "meals": [
+                    {"recipe_id": meal["recipe_id"], "servings": meal["servings"]}
+                    for meal in meals
+                ],
+            }
+        )
+    by_id = {str(rec.get("id") or ""): rec for rec in prepared}
+    days = rebuild_week_days(raw_days, by_id, targets, week_start=week_start, cook_days=cook_days)
+    frozen = {str(rec.get("id") or ""): _freeze_recipe(rec) for rec in prepared}
+    batches = cooking_batches_from_days(days, frozen, cook_days)
+    flags = []
+    if incomplete:
+        flags.append("incomplete_recipes_skipped")
+    if any("missing_macros" in (day.get("flags") or []) for day in days):
+        flags.append("missing_macros")
+    return {
+        "week_start": str(week_start)[:10],
+        "status": "draft",
+        "mode": "weekly_shopping",
+        "targets": dict(targets),
+        "target_snapshot": dict(targets),
+        "days": days,
+        "cook_days": cook_days,
+        "cooking_batches": batches,
+        "frozen_recipe_quantities": frozen,
+        "incomplete_recipes": incomplete,
+        "flags": flags,
+        "writes_stock": False,
+        "wrote_food_log": False,
+    }

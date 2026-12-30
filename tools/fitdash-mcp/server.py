@@ -233,6 +233,22 @@ def get_steps_history(weeks: int = 8, end_date: Optional[str] = None) -> dict:
 
 
 @mcp.tool()
+def fitdash_grocery(week: Optional[str] = None, venue: Optional[str] = None) -> dict:
+    """Saved week's grocery list for GVG. week: optional YYYY-MM-DD (latest saved week if omitted).
+    venue: optional walmart, costco, or other. Read-only GET /api/agent/grocery. Writes nothing."""
+    params = {}
+    w = _check_date("week", week)
+    if w:
+        params["week"] = w
+    if venue:
+        venue_norm = str(venue).strip().lower()
+        if venue_norm not in ("walmart", "costco", "other"):
+            raise FitDashError("venue must be walmart, costco, or other")
+        params["venue"] = venue_norm
+    return _get("/api/agent/grocery", params or None)
+
+
+@mcp.tool()
 def fitdash_weight(from_date: Optional[str] = None, to_date: Optional[str] = None) -> dict:
     """Daily weigh-ins between from_date and to_date (YYYY-MM-DD; default last 7 days, max 92 days):
     date, weight_lb, and source when the sample has one. One row per day; the first sample listed that

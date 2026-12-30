@@ -167,6 +167,19 @@ def test_coaching_target_bounds_do_not_call_the_api():
     assert fm.validate_coaching_target("steps", None) is None
 
 
+def test_grocery_calls_the_agent_route_with_the_bearer():
+    seen = []
+    body = {"ok": True, "week_start": "2026-12-28", "writes_stock": False, "lines": []}
+    got = fm.fetch_grocery("2026-12-28", "walmart", transport=_transport(body=body, seen=seen))
+    assert got == body
+    assert seen[0].method == "GET"
+    assert str(seen[0].url).startswith("https://fitdash.test:10001/api/agent/grocery")
+    assert seen[0].url.params["week"] == "2026-12-28"
+    assert seen[0].url.params["venue"] == "walmart"
+    assert seen[0].headers["authorization"] == f"Bearer {TOKEN}"
+    assert "fitdash_grocery" in [tool["name"] for tool in fm.TOOL_CATALOG]
+
+
 def test_phase_and_coach_card_use_the_agent_token():
     seen = []
     body = {
