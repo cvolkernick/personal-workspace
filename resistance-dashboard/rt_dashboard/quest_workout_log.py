@@ -358,17 +358,6 @@ def find_exercise(session: Session, name: str) -> Tuple[Optional[int], Optional[
     return None, None
 
 
-def _previous_day(day: str) -> Optional[str]:
-    raw = str(day or "").strip()[:10]
-    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw):
-        return None
-    try:
-        parsed = datetime.strptime(raw, "%Y-%m-%d").date()
-    except ValueError:
-        return None
-    return (parsed - timedelta(days=1)).isoformat()
-
-
 _UNCHECKED_KEY = "quest_unchecked"
 
 
@@ -376,7 +365,12 @@ def _session_on_training_day(session: Session, day: str) -> bool:
     from .training_day import session_training_day
 
     target = str(day or "").strip()[:10]
-    return bool(target) and str(session_training_day(session) or "")[:10] == target
+    # Persistence is keyed by session.date, so both dates must match.
+    return (
+        bool(target)
+        and str(getattr(session, "date", "") or "") == target
+        and str(session_training_day(session) or "")[:10] == target
+    )
 
 
 def _stored_unchecked(session: Session) -> List[str]:
@@ -489,8 +483,7 @@ def apply_quest_to_session(
         info["exercise"] = seeded.to_dict()
         return session, info
 
-    # Uncheck: look first on the resolved day; fall back to the immediately
-    # preceding training day only when the resolved day has no matching lift.
+    # Uncheck only the current training day's session, across its session types.
     match_keys = {k for k in (_norm(raw_name), _norm(name)) if k}
     existing = find_today_session(sessions, today, st) if st in SESSION_TYPES else None
     idx, found = find_exercise(existing, name) if existing else (None, None)
@@ -543,45 +536,7 @@ def apply_quest_to_session(
         info["reason"] = "ambiguous"
         return None, info
 
-    # Removing this training day's seed makes a repeated uncheck a no-op.
-    # Keep the original rollover fallback when the seed only existed yesterday.
-    earlier_uncheck = False
-    for item in sessions or []:
-        if _session_on_training_day(item, today):
-            if match_keys.intersection(_stored_unchecked(item)):
-                earlier_uncheck = True
-                break
-    if earlier_uncheck:
-        info["action"] = "uncheck_noop"
-        info["reason"] = "already_unchecked"
-        info["name"] = name
-        return None, info
-
-    prev_day = _previous_day(today)
-    prev_matches = (
-        _matching_entries_on_day(sessions, prev_day, match_keys) if prev_day else []
-    )
-    if len(prev_matches) == 1:
-        p_session, p_idx, p_entry = prev_matches[0]
-        if is_unedited_seed(p_entry):
-            session = deepcopy(p_session)
-            session.exercises = [
-                ex for i, ex in enumerate(session.exercises or []) if i != p_idx
-            ]
-            info["action"] = "uncheck_remove"
-            info["wrote"] = True
-            info["name"] = p_entry.name
-            info["session_type"] = str(p_session.session_type or "").lower()
-            info["date"] = str(session.date)[:10]
-            return session, info
-        info["action"] = "uncheck_noop"
-        info["reason"] = "not_unedited_seed"
-        return None, info
-    if len(prev_matches) > 1:
-        info["action"] = "uncheck_noop"
-        info["reason"] = "ambiguous"
-        return None, info
-
+    # Never fall back to another training day, including on the first uncheck.
     info["action"] = "uncheck_noop"
     info["reason"] = "not_logged"
     return None, info
@@ -638,6 +593,7 @@ def quest_log_day(
     *,
     headers: Optional[dict] = None,
     now: Optional[datetime] = None,
+    completed: Optional[bool] = None,
 ) -> str:
     """Session date a Quest lift check-off writes to. Never civil payload.date."""
     from .training_day import default_log_date, last_wake_from, resolve_log_date
@@ -656,16 +612,17 @@ def quest_log_day(
         isinstance(completed_value, str)
         and completed_value.lower() not in ("1", "true", "yes")
     )
+    if completed is not None:
+        is_uncheck = not bool(completed)
     if is_uncheck:
         from .training_day import current_plan_day
 
-        server_day = current_plan_day(
+        # The server's current training day alone determines an uncheck.
+        return current_plan_day(
             now=now,
             last_wake_at=last_wake_at,
             tz_name=tz_name,
         )
-        if not payload.get("training_day"):
-            return server_day
     day = default_log_date(
         payload.get("training_day"),
         now=now,
@@ -684,6 +641,7 @@ def quest_log_context(
     headers: Optional[dict] = None,
     load_sessions: Optional[Callable[[str], Sequence[Session]]] = None,
     now: Optional[datetime] = None,
+    completed: Optional[bool] = None,
 ) -> Tuple[str, List[Session], Dict[str, Any]]:
     """Training-day + sessions + PPL slot for a quest log write.
 
@@ -697,7 +655,7 @@ def quest_log_context(
     next_session_type — never ``rest``.
     """
     payload = payload if isinstance(payload, dict) else {}
-    day = quest_log_day(payload, headers=headers, now=now)
+    day = quest_log_day(payload, headers=headers, now=now, completed=completed)
     loader = load_sessions or _default_load_sessions
     try:
         sessions = list(loader(user_id) or [])
@@ -737,6 +695,9 @@ def attach_lift_quest_log(
     today_workout: Optional[dict] = None,
     persist: Optional[Callable[[str, Session], Dict[str, Any]]] = None,
     load_sessions: Optional[Callable[[str], Sequence[Session]]] = None,
+    now: Optional[datetime] = None,
+    headers: Optional[dict] = None,
+    use_server_clock: bool = False,
 ) -> dict:
     """After a successful GT complete: maybe upsert/remove today's lift row.
 
@@ -773,12 +734,13 @@ def attach_lift_quest_log(
         name_for_uncheck = _norm(str(parse_quest_title(title).get("name") or ""))
         if not completed:
             day = str(today)[:10] if today else ""
-            if not day:
+            if not day or now is not None or use_server_clock:
                 from .training_day import current_plan_day, last_wake_from
 
                 day = current_plan_day(
+                    now=now,
                     last_wake_at=last_wake_from(payload=payload),
-                    tz_name=_quest_tz_name(payload),
+                    tz_name=_quest_tz_name(payload, headers),
                 )
         session, info = apply_quest_to_session(
             completed=bool(completed),
@@ -790,6 +752,19 @@ def attach_lift_quest_log(
             sessions=list(sessions or []),
             today=day,
         )
+        def refuse_other_day(candidate):
+            result["workout_log"] = {
+                "ok": True,
+                "wrote": False,
+                "action": "uncheck_noop",
+                "reason": "different_training_day",
+                "date": day,
+            }
+            return result
+
+        if not completed and session is not None and not _session_on_training_day(session, day):
+            return refuse_other_day(session)
+
         if session is not None:
             from .workout_log import finalize_logged_session, find_same_day_session
 
@@ -832,7 +807,36 @@ def attach_lift_quest_log(
                         removed.append(key)
                 plan[_UNCHECKED_KEY] = removed
                 session.plan_objective = plan
+            if not completed:
+                from .training_day import current_plan_day, last_wake_from
+
+                if (
+                    not _session_on_training_day(session, day)
+                    or (
+                        prior is not None
+                        and not _session_on_training_day(prior, day)
+                    )
+                    or (
+                        now is not None
+                        and current_plan_day(
+                            now=now,
+                            last_wake_at=last_wake_from(payload=payload),
+                            tz_name=_quest_tz_name(payload, headers),
+                        ) != day
+                    )
+                ):
+                    return refuse_other_day(session)
             writer = persist or persist_quest_session
+            if not completed and use_server_clock:
+                from .training_day import current_plan_day, last_wake_from
+
+                latest = current_plan_day(
+                    now=now,
+                    last_wake_at=last_wake_from(payload=payload),
+                    tz_name=_quest_tz_name(payload, headers),
+                )
+                if not _session_on_training_day(session, latest):
+                    return refuse_other_day(session)
             write = writer(user_id, session)
             info["write"] = write
             if isinstance(write, dict) and write.get("ok") is False:

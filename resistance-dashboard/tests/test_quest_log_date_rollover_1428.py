@@ -77,7 +77,7 @@ def _quest_payload(**extra):
 
 def _run_quest(store: MemoryStore, payload: dict, *, completed: bool, now: datetime, today_workout=None):
     day, sessions, tw = quest_log_context(
-        "u1", payload, load_sessions=store.load, now=now
+        "u1", payload, load_sessions=store.load, now=now, completed=completed
     )
     if today_workout is not None:
         tw = today_workout
@@ -90,6 +90,8 @@ def _run_quest(store: MemoryStore, payload: dict, *, completed: bool, now: datet
         today=day,
         today_workout=tw,
         persist=store.persist,
+        now=now,
+        use_server_clock=True,
     )["workout_log"]
 
 
@@ -213,20 +215,19 @@ class UncheckRolloverTests(unittest.TestCase):
             completed=False,
             now=_et(4, 15),
         )
-        self.assertTrue(uncheck_log["wrote"])
-        self.assertEqual(uncheck_log["action"], "uncheck_remove")
-        self.assertEqual(uncheck_log["date"], "2026-11-24")
-        self.assertEqual(uncheck_log["session_type"], "legs")
+        self.assertFalse(uncheck_log["wrote"])
+        self.assertEqual(uncheck_log["action"], "uncheck_noop")
+        self.assertEqual(store.writes, 1)  # only the original check-off
         self.assertEqual(
             [e.name for e in store.get("2026-11-24", "legs").exercises],
-            ["Hack Squat"],
+            ["Hack Squat", "Back Extension Machine"],
         )
         self.assertEqual(
             [e.name for e in store.get("2026-11-25", "push").exercises],
             ["DB Flat Press"],
         )
 
-    def test_uncheck_after_cutoff_from_stale_page_removes_previous_day_seed(self):
+    def test_uncheck_after_cutoff_from_stale_page_preserves_previous_day_seed(self):
         store = MemoryStore()
         _run_quest(
             store,
@@ -246,10 +247,13 @@ class UncheckRolloverTests(unittest.TestCase):
             completed=False,
             now=_et(4, 10),
         )
-        self.assertTrue(uncheck_log["wrote"])
-        self.assertEqual(uncheck_log["action"], "uncheck_remove")
-        self.assertEqual(uncheck_log["date"], "2026-11-24")
-        self.assertEqual(store.get("2026-11-24", "legs").exercises, [])
+        self.assertFalse(uncheck_log["wrote"])
+        self.assertEqual(uncheck_log["action"], "uncheck_noop")
+        self.assertEqual(store.writes, 1)
+        self.assertEqual(
+            [e.name for e in store.get("2026-11-24", "legs").exercises],
+            ["Back Extension Machine"],
+        )
 
     def test_uncheck_matches_normalized_name_and_planned_name(self):
         prev_seed = seed_exercise(
@@ -257,7 +261,7 @@ class UncheckRolloverTests(unittest.TestCase):
             title_rx={"weight_lbs": 160, "sets": 2, "reps": 14},
         )
         prev_session = Session(
-            date="2026-11-24", session_type="legs", exercises=[prev_seed]
+            date="2026-11-25", session_type="legs", exercises=[prev_seed]
         )
         session, info = apply_quest_to_session(
             completed=False,
@@ -274,8 +278,8 @@ class UncheckRolloverTests(unittest.TestCase):
         )
         self.assertIsNotNone(session)
         self.assertEqual(info["action"], "uncheck_remove")
-        self.assertEqual(info["date"], "2026-11-24")
-        self.assertEqual(session.date, "2026-11-24")
+        self.assertEqual(info["date"], "2026-11-25")
+        self.assertEqual(session.date, "2026-11-25")
         self.assertEqual(session.exercises, [])
 
     def test_second_uncheck_leaves_yesterday_row_alone(self):
@@ -318,8 +322,8 @@ class UncheckRolloverTests(unittest.TestCase):
                     [e.name for e in current.exercises], [e.name for e in other]
                 )
 
-                # Reload the persisted metadata as a later request would.
-                current.plan_objective = json.loads(json.dumps(current.plan_objective))
+                # Repeated unchecks are safe even without a stored removal marker.
+                current.plan_objective = None
                 second = _run_quest(store, payload, completed=False, now=_et(12, 1))
                 self.assertEqual(second["action"], "uncheck_noop", second)
                 self.assertFalse(second["wrote"])
@@ -524,7 +528,7 @@ class UncheckRolloverTests(unittest.TestCase):
         self.assertEqual(log["action"], "uncheck_noop")
         self.assertEqual(store.writes, 0)
 
-    def test_fallback_works_without_resolved_session_type_and_does_not_freeze_todays_plan(self):
+    def test_uncheck_without_resolved_session_type_preserves_previous_day(self):
         prev_seed = seed_exercise(
             "Back Extension Machine",
             title_rx={"weight_lbs": 160, "sets": 2, "reps": 14},
@@ -546,11 +550,11 @@ class UncheckRolloverTests(unittest.TestCase):
             now=_et(5, 0),
             today_workout={"session_type": "rest", "exercises": []},
         )
-        self.assertTrue(log["wrote"])
-        self.assertEqual(log["action"], "uncheck_remove")
-        self.assertEqual(log["date"], "2026-11-24")
+        self.assertFalse(log["wrote"])
+        self.assertEqual(log["action"], "uncheck_noop")
+        self.assertEqual(store.writes, 0)
         updated = store.get("2026-11-24", "legs")
-        self.assertEqual(updated.exercises, [])
+        self.assertEqual([e.name for e in updated.exercises], ["Back Extension Machine"])
         self.assertFalse(updated.plan_objective)
 
     def test_fallback_never_looks_back_more_than_one_day(self):
@@ -587,6 +591,103 @@ class UncheckRolloverTests(unittest.TestCase):
         self.assertFalse(log["wrote"])
         self.assertEqual(log["action"], "uncheck_noop")
         self.assertEqual(store.writes, 0)
+
+
+class StrictUncheckTrainingDayTests(unittest.TestCase):
+    def test_first_uncheck_after_0400_preserves_previous_training_day(self):
+        for client_day in ("2026-11-24", "2026-11-25", "2026-11-26", None):
+            for session_type in ("legs", "push"):
+                with self.subTest(client_day=client_day, session_type=session_type):
+                    store = MemoryStore()
+                    checked = _run_quest(
+                        store,
+                        _quest_payload(training_day="2026-11-24"),
+                        completed=True,
+                        now=_et(3, 30),
+                    )
+                    self.assertEqual(checked["date"], "2026-11-24")
+                    before = deepcopy([row.to_dict() for row in store.rows])
+                    payload = _quest_payload(
+                        session_type=session_type,
+                        next_session_type=session_type,
+                    )
+                    if client_day is not None:
+                        payload["training_day"] = client_day
+                    # The actual action argument is authoritative even if the
+                    # payload itself does not include "completed".
+                    log = _run_quest(store, payload, completed=False, now=_et(4, 0))
+                    self.assertEqual(log["action"], "uncheck_noop", log)
+                    self.assertFalse(log["wrote"])
+                    self.assertEqual(store.writes, 1)
+                    self.assertEqual([row.to_dict() for row in store.rows], before)
+
+    def test_repeated_uncheck_only_removes_current_training_day_seed(self):
+        store = MemoryStore([
+            Session(
+                date="2026-11-24",
+                session_type="legs",
+                exercises=[seed_exercise("Back Extension Machine")],
+                closed_at="2026-11-25T03:30:00-05:00",
+            ),
+            Session(
+                date="2026-11-26",
+                session_type="legs",
+                exercises=[seed_exercise("Back Extension Machine")],
+            ),
+        ])
+        payload = _quest_payload(training_day="2026-11-24", completed=True)
+        checked = _run_quest(store, payload, completed=True, now=_et(4, 1))
+        self.assertEqual(checked["date"], "2026-11-25")
+        others = {
+            row.date: deepcopy(row.to_dict())
+            for row in store.rows if row.date != "2026-11-25"
+        }
+        payload["completed"] = False
+        first = _run_quest(store, payload, completed=False, now=_et(4, 2))
+        self.assertEqual(first["action"], "uncheck_remove", first)
+        self.assertEqual(first["date"], "2026-11-25")
+        self.assertEqual(store.get("2026-11-25", "legs").exercises, [])
+        writes = store.writes
+        after_first = deepcopy([row.to_dict() for row in store.rows])
+
+        for minute in (3, 4):
+            again = _run_quest(store, payload, completed=False, now=_et(4, minute))
+            self.assertEqual(again["action"], "uncheck_noop", again)
+            self.assertFalse(again["wrote"])
+            self.assertEqual(store.writes, writes)
+            self.assertEqual([row.to_dict() for row in store.rows], after_first)
+        for row in store.rows:
+            if row.date in others:
+                self.assertEqual(row.to_dict(), others[row.date])
+
+    def test_uncheck_before_0400_removes_seed_from_same_late_training_day(self):
+        store = MemoryStore()
+        payload = _quest_payload(training_day="2026-11-24")
+        _run_quest(store, payload, completed=True, now=_et(3, 30))
+        log = _run_quest(store, payload, completed=False, now=_et(3, 59))
+        self.assertEqual(log["action"], "uncheck_remove", log)
+        self.assertEqual(log["date"], "2026-11-24")
+        self.assertEqual(store.rows[0].exercises, [])
+
+    def test_uncheck_preserves_legacy_session_from_different_training_day(self):
+        for recorded, expected_now in (
+            ("2026-11-25", _et(4, 5)),
+            ("2026-11-25", _et(3, 45)),
+        ):
+            with self.subTest(now=expected_now):
+                # This legacy row is stored under the civil date, but its
+                # close time puts it in the previous training day.
+                store = MemoryStore([Session(
+                    date=recorded,
+                    session_type="legs",
+                    exercises=[seed_exercise("Back Extension Machine")],
+                    closed_at="2026-11-25T03:30:00-05:00",
+                )])
+                before = deepcopy(store.rows[0].to_dict())
+                log = _run_quest(store, _quest_payload(), completed=False, now=expected_now)
+                self.assertEqual(log["action"], "uncheck_noop", log)
+                self.assertEqual(store.writes, 0)
+                self.assertEqual(store.rows[0].to_dict(), before)
 
 
 if __name__ == "__main__":
