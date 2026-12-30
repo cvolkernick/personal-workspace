@@ -124,6 +124,18 @@ _PREFIX_RE = re.compile(
     r"|\d+[\).\:]|\(\d+\))\s*"
 )
 _OR_SPLIT_RE = re.compile(r"\s+or\s+", re.I)
+# A line is optional only when it carries one of these cues. Amount-less
+# lines without a cue stay missing rather than being dropped from totals.
+_OPTIONAL_CUES = (
+    "optional",
+    "to taste",
+    "for frying",
+    "for greasing",
+    "for garnish",
+    "for serving",
+    "as needed",
+    "(optional)",
+)
 _LINE_RE = re.compile(
     r"^\s*(?P<qty>\d+\s+\d+/\d+|\d+/\d+|\d+(?:\.\d+)?|\d*\.\d+)?"
     r"\s*(?P<unit>kg|g|grams?|oz|ounces?|lbs?|pounds?|ml|milliliters?|"
@@ -591,6 +603,11 @@ def _looks_like_ingredient_line(line: str) -> bool:
     return bool(match.group("qty") or match.group("unit"))
 
 
+def line_is_optional(text: str) -> bool:
+    blob = str(text or "").lower()
+    return any(cue in blob for cue in _OPTIONAL_CUES)
+
+
 def parse_ingredient_line(line: str) -> dict:
     raw = str(line or "").strip()
     text = first_alternative(strip_ingredient_prefix(raw))
@@ -599,7 +616,7 @@ def parse_ingredient_line(line: str) -> dict:
     unit = (match.group("unit") if match else "") or ""
     name = (match.group("name") if match else text).strip(" ,.-")
     grams, estimated = grams_from_amount(qty, unit, name)
-    optional = grams is None and qty is None
+    optional = grams is None and line_is_optional(raw)
     return {
         "raw": raw,
         "name": name or text,

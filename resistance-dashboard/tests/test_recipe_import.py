@@ -426,6 +426,51 @@ class CaptionIngredientGrams(unittest.TestCase):
         self.assertIsNone(parsed["grams"])
         self.assertFalse(parsed["optional"])
 
+    def test_some_chicken_is_missing_not_optional(self):
+        parsed = parse_ingredient_line("some chicken")
+        self.assertFalse(parsed["optional"])
+        self.assertIsNone(parsed["grams"])
+        line = resolve_ingredient_line(
+            parsed,
+            _inv(CHICKEN),
+            nourish_foods=[],
+            usda_search=lambda name: None,
+        )
+        preview = compute_preview_macros([line], 1)
+        self.assertFalse(preview["ingredients"][0]["optional"])
+        self.assertEqual(preview["missing_lines"][0]["name"], line["name"])
+        self.assertTrue(preview["incomplete"])
+
+    def test_explicit_optional_cues(self):
+        oil = parse_ingredient_line("Oil for frying")
+        salt = parse_ingredient_line("salt to taste")
+        self.assertTrue(oil["optional"])
+        self.assertTrue(salt["optional"])
+        self.assertIsNone(oil["grams"])
+        self.assertIsNone(salt["grams"])
+
+    def test_all_unknown_lines_listed_and_totals_null(self):
+        lines = []
+        for raw in ("some chicken", "a pile of rice", "Oil for frying", "salt to taste"):
+            parsed = parse_ingredient_line(raw)
+            lines.append(
+                resolve_ingredient_line(
+                    parsed,
+                    _inv(CHICKEN, RICE, OIL),
+                    nourish_foods=[],
+                    usda_search=lambda name: None,
+                )
+            )
+        preview = compute_preview_macros(lines, 1)
+        missing_names = {row["name"] for row in preview["missing_lines"]}
+        self.assertIn("some chicken", missing_names)
+        self.assertIn("a pile of rice", missing_names)
+        self.assertNotIn("Oil for frying", missing_names)
+        self.assertNotIn("salt to taste", missing_names)
+        self.assertIsNone(preview["macros_per_serving"]["calories"])
+        self.assertIsNone(preview["macros_batch"]["protein_g"])
+        self.assertTrue(preview["incomplete"])
+
 
 class MatchUsdaAndPantry(unittest.TestCase):
     def test_usda_hit(self):
