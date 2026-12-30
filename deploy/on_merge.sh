@@ -240,6 +240,79 @@ deploy_remote() {
   bash "$ROOT/deploy/install_remote.sh" "$REMOTE_TARGET" --only "$ONLY"
 }
 
+
+# Copy the checked-out resistance-dashboard/ into the live FitDash app dir.
+# resistance-dashboard.service runs from ~/apps/fitdash, which workspace-sync
+# never updated: on_merge only restarted the unit, so merges to master stopped
+# reaching FitDash after the last manual copy (Dec 21, 2026).
+# Copies over existing files and never deletes, so Pi-only files stay. Never copies env, secrets, databases,
+# caches, or the .served-sha stamp. FITDASH_APP_SYNC=0 disables the copy.
+FITDASH_APP_COPIED=0
+sync_fitdash_app() {
+  if [[ "${FITDASH_APP_SYNC:-1}" == "0" ]]; then
+    log "fitdash app sync disabled (FITDASH_APP_SYNC=0)"
+    return 0
+  fi
+  local app="${FITDASH_APP_DIR:-$HOME/apps/fitdash}"
+  local src="$ROOT/resistance-dashboard"
+  if [[ ! -d "$app" ]]; then
+    log "fitdash app dir $app absent — skip copy"
+    return 0
+  fi
+  if [[ ! -f "$src/server.py" ]]; then
+    log "ERROR: $src/server.py missing — skip fitdash copy"
+    return 1
+  fi
+  local head served=""
+  head="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || true)"
+  if [[ -z "$head" ]]; then
+    log "ERROR: cannot resolve HEAD for fitdash copy"
+    return 1
+  fi
+  if [[ -f "$app/.served-sha" ]]; then
+    served="$(tr -d '[:space:]' < "$app/.served-sha")"
+  fi
+  if [[ "$served" == "$head" ]]; then
+    log "fitdash app already at ${head:0:8}"
+    return 0
+  fi
+  log "fitdash app ${served:0:8} -> ${head:0:8}: copy resistance-dashboard/ to $app"
+  local copied=1
+  if command -v rsync >/dev/null 2>&1; then
+    rsync -a \
+      --exclude '.env' --exclude '.env.*' --exclude '*.env' \
+      --exclude '*secret*' --exclude '*credentials*' \
+      --exclude '*.db' --exclude '*.sqlite' --exclude '*.sqlite3' --exclude '*.sqlite-*' \
+      --exclude '__pycache__/' --exclude '*.pyc' \
+      --exclude '.cache/' --exclude '.pytest_cache/' --exclude '.ruff_cache/' \
+      --exclude '.served-sha' \
+      "$src/" "$app/" && copied=0
+  else
+    # Same copy without rsync. tar never deletes files in the destination.
+    tar -C "$src" \
+      --exclude='./.env' --exclude='./.env.*' --exclude='*.env' \
+      --exclude='*secret*' --exclude='*credentials*' \
+      --exclude='*.db' --exclude='*.sqlite' --exclude='*.sqlite3' --exclude='*.sqlite-*' \
+      --exclude='__pycache__' --exclude='*.pyc' \
+      --exclude='.cache' --exclude='.pytest_cache' --exclude='.ruff_cache' \
+      --exclude='./.served-sha' \
+      -cf - . | tar -C "$app" -xf - && copied=0
+  fi
+  if [[ "$copied" -ne 0 ]]; then
+    log "ERROR: fitdash app copy failed"
+    return 1
+  fi
+  printf '%s\n' "$head" > "$app/.served-sha.tmp" && mv "$app/.served-sha.tmp" "$app/.served-sha"
+  FITDASH_APP_COPIED=1
+  log "fitdash app served-sha ${head:0:8}"
+  return 0
+}
+
+FITDASH_SYNC_FAILED=0
+if [[ "$MODE" == "local" && "$DRY" -ne 1 && "$DO_DEPLOY" -eq 1 ]]; then
+  sync_fitdash_app || FITDASH_SYNC_FAILED=1
+fi
+
 STATUS="ok"
 DETAIL=""
 B8="${BEFORE:0:8}"
@@ -290,6 +363,22 @@ case "$ACTION" in
     STATUS="error"
     ;;
 esac
+
+# The copy can land on a merge whose paths map to noop/manual/unmapped, or to
+# another unit. Restart FitDash unless the restart branch already did.
+if [[ "$FITDASH_APP_COPIED" -eq 1 && "$MODE" == "local" ]]; then
+  if [[ "$ACTION" == "restart" && ",$UNITS_CSV," == *",resistance-dashboard.service,"* ]]; then
+    :
+  else
+    log "fitdash app updated — restarting resistance-dashboard.service"
+    systemctl --user try-restart resistance-dashboard.service 2>/dev/null || log "warn: try-restart resistance-dashboard.service failed"
+  fi
+fi
+
+if [[ "$FITDASH_SYNC_FAILED" -eq 1 ]]; then
+  log "ERROR: fitdash app copy failed"
+  STATUS="deploy_fail"
+fi
 
 case "$STATUS" in
   health_fail|deploy_fail|restart_fail|error) exit 1 ;;
