@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator, Optional
 
-from workflows.crm.auth import SEAT_SCOPES, Actor, CrmError, require
+from workflows.crm.auth import INTERNAL_SEATS, SEAT_SCOPES, Actor, CrmError, require, validate_scopes
 from workflows.crm.ids import ulid
 from workflows.crm.normalize import (
     email_norm,
@@ -59,6 +59,14 @@ def _holds(actor: Actor | None, scope: str) -> bool:
     return True
 
 
+def _valid_token(token: str) -> bool:
+    if not isinstance(token, str) or not token.startswith("crm_"):
+        return False
+    rest = token[4:]
+    allowed = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
+    return 32 <= len(rest) <= 128 and set(rest) <= allowed
+
+
 def token_hash(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
@@ -85,13 +93,49 @@ class CrmDB:
             raise CrmError(400, "unknown seat")
         return Actor(seat=seat, cred_id="in-process", scopes=frozenset(scopes))
 
-    def issue_token(self, seat: str, scopes: Optional[list[str]] = None) -> dict[str, Any]:
+    def issue_token(
+        self,
+        seat: str,
+        scopes: Optional[list[str]] = None,
+        *,
+        supplied_token: Optional[str] = None,
+        replaces: Optional[str] = None,
+    ) -> dict[str, Any]:
         chosen = tuple(scopes) if scopes is not None else SEAT_SCOPES.get(seat)
         if not chosen:
             raise CrmError(400, "unknown seat")
-        token = "crm_" + secrets.token_urlsafe(32)
+        if seat in INTERNAL_SEATS:
+            raise CrmError(403, "this seat is in-process only")
+        if not all(isinstance(s, str) and s for s in chosen):
+            raise CrmError(400, "invalid scopes")
+        validate_scopes(seat, chosen)
+        token = supplied_token if supplied_token is not None else "crm_" + secrets.token_urlsafe(32)
+        if not _valid_token(token):
+            raise CrmError(400, "invalid token format")
         cred_id = ulid()
-        with self._tx():
+        with self._tx(export=False):
+            if replaces is not None:
+                old = self._credential(replaces)
+                if old is None:
+                    raise CrmError(404, "credential not found")
+                if old["revoked"]:
+                    raise CrmError(409, "credential is revoked")
+                if old["seat"] != seat:
+                    raise CrmError(409, "credential seat mismatch")
+            if seat == "grok":
+                active = [
+                    r["id"] for r in self.conn.execute(
+                        "SELECT id FROM credential WHERE seat = 'grok' AND revoked = 0"
+                    )
+                ]
+                # The grok seat is not shared. A second active credential is
+                # allowed only while rotating the existing one.
+                if active and (replaces is None or len(active) >= 2):
+                    raise CrmError(409, "grok already has an active credential; rotate or revoke it")
+            if self.conn.execute(
+                "SELECT 1 FROM credential WHERE token_hash = ?", (token_hash(token),)
+            ).fetchone():
+                raise CrmError(409, "token already registered")
             self.conn.execute(
                 """
                 INSERT INTO credential(id, seat, token_hash, scopes, created_at, revoked)
@@ -99,7 +143,59 @@ class CrmDB:
                 """,
                 (cred_id, seat, token_hash(token), json.dumps(list(chosen)), utc_now()),
             )
+            self._credential_audit(cred_id, "create", {"seat": seat, "replaces": replaces or ""})
         return {"token": token, "cred_id": cred_id, "seat": seat, "scopes": list(chosen)}
+
+    def _credential_audit(self, cred_id: str, op: str, detail: dict[str, Any]) -> None:
+        self._audit(
+            Actor(seat="local-admin", cred_id="in-process", scopes=frozenset()),
+            "credential", cred_id, op, None, detail, "",
+        )
+
+    def _credential(self, cred_id: str):
+        return self.conn.execute(
+            "SELECT id, seat, scopes, created_at, revoked FROM credential WHERE id = ?",
+            (cred_id,),
+        ).fetchone()
+
+    def list_credentials(self, seat: str = "") -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            "SELECT id, seat, scopes, created_at, revoked FROM credential ORDER BY created_at, id"
+        ).fetchall()
+        return [
+            {
+                "cred_id": r["id"],
+                "seat": r["seat"],
+                "scopes": _loads(r["scopes"], []),
+                "created_at": r["created_at"],
+                "revoked": bool(r["revoked"]),
+            }
+            for r in rows
+            if not seat or r["seat"] == seat
+        ]
+
+    def revoke_token(self, cred_id: str) -> dict[str, Any]:
+        with self._tx(export=False):
+            row = self._credential(cred_id)
+            if row is None:
+                raise CrmError(404, "credential not found")
+            changed = not bool(row["revoked"])
+            if changed:
+                self.conn.execute("UPDATE credential SET revoked = 1 WHERE id = ?", (cred_id,))
+                self._credential_audit(cred_id, "update", {"seat": row["seat"], "revoked": True})
+        return {"cred_id": cred_id, "seat": row["seat"], "revoked": True, "changed": changed}
+
+    def finish_rotation(self, old_id: str, new_id: str) -> dict[str, Any]:
+        with self._tx(export=False):
+            old = self._credential(old_id)
+            new = self._credential(new_id)
+            if old is None or new is None:
+                raise CrmError(404, "credential not found")
+            if old_id == new_id or old["seat"] != new["seat"]:
+                raise CrmError(409, "rotation requires two credentials for the same seat")
+            if new["revoked"]:
+                raise CrmError(409, "new credential is revoked")
+            return self.revoke_token(old_id)
 
     def authenticate(self, token: str) -> Optional[Actor]:
         if not token:
@@ -115,7 +211,20 @@ class CrmDB:
         scopes = _loads(row["scopes"], [])
         if not isinstance(scopes, list):
             return None
-        return Actor(seat=row["seat"], cred_id=row["id"], scopes=frozenset(str(s) for s in scopes))
+        seat = row["seat"]
+        if seat in INTERNAL_SEATS or seat not in SEAT_SCOPES:
+            return None
+        return Actor(seat=seat, cred_id=row["id"], scopes=frozenset(str(s) for s in scopes))
+
+    def record_privacy_denial(self, actor: Actor, operation: str) -> None:
+        with self._tx(export=False):
+            self.conn.execute(
+                """
+                INSERT INTO privacy_audit(at, run_id, seat, credential_id, operation, mode, outcome)
+                VALUES (?, ?, ?, ?, ?, 'off', 'denied')
+                """,
+                (utc_now(), ulid(), actor.seat, actor.cred_id, operation),
+            )
 
     def set_export_path(self, path: Path | None) -> None:
         with self._tx(export=False):
@@ -249,13 +358,8 @@ class CrmDB:
 
     def delete_party(self, actor: Actor, party_id: str, request_id: str = "") -> None:
         require(actor, "delete")
-        with self._tx():
-            if self._party_row(party_id) is None:
-                raise CrmError(404, "not found")
-            before = self._party_doc(party_id)
-            self.conn.execute("DELETE FROM party_fts WHERE party_id = ?", (party_id,))
-            self.conn.execute("DELETE FROM party WHERE id = ?", (party_id,))
-            self._audit(actor, "party", party_id, "delete", before, None, request_id)
+        # Legacy deletion is disabled. Forget-me will use its own confirmed path.
+        raise CrmError(410, "legacy delete is disabled")
 
     def merge_parties(
         self, actor: Actor, survivor_id: str, loser_id: str, request_id: str = ""
@@ -313,6 +417,24 @@ class CrmDB:
         self, actor: Actor, payload: dict[str, Any], request_id: str = ""
     ) -> tuple[dict[str, Any], bool]:
         require(actor, "write:interaction")
+        if actor.seat in ("relay", "gmail-poller"):
+            payload = dict(payload)
+            payload["logged_by"] = actor.seat
+            if actor.seat == "gmail-poller":
+                if payload.get("channel") != "email" or payload.get("provider") != "gmail":
+                    raise CrmError(403, "gmail-poller can ingest only gmail email metadata")
+                if payload.get("body"):
+                    raise CrmError(400, "gmail-poller cannot store email bodies")
+                if not str(payload.get("provider_msg_id") or "").startswith("gmail:"):
+                    raise CrmError(400, "gmail provider_msg_id must start with gmail:")
+            msg = str(payload.get("provider_msg_id") or "").strip()
+            if msg:
+                prior = self._interaction_by_msg(msg)
+                if prior is not None and (
+                    prior["party_id"] != str(payload.get("party_id") or "").strip()
+                    or prior["provider"] != str(payload.get("provider") or "")
+                ):
+                    raise CrmError(409, "provider message id belongs to another interaction")
         party_id = str(payload.get("party_id") or "").strip()
         if not party_id or self._party_row(party_id) is None:
             raise CrmError(404, "not found")
@@ -434,10 +556,25 @@ class CrmDB:
     def add_task(
         self, actor: Actor, payload: dict[str, Any], request_id: str = ""
     ) -> dict[str, Any]:
-        require(actor, "write:task")
+        interaction_id = str(payload.get("interaction_id") or "").strip() or None
+        if actor is not None and actor.seat == "relay":
+            require(actor, "write:linked-task")
+            if not interaction_id:
+                raise CrmError(403, "relay can create only tasks linked to an interaction")
+        else:
+            require(actor, "write:task")
         party_id = str(payload.get("party_id") or "").strip() or None
         if party_id and self._party_row(party_id) is None:
             raise CrmError(404, "not found")
+        if interaction_id:
+            linked = self.conn.execute(
+                "SELECT party_id FROM interaction WHERE id = ?", (interaction_id,)
+            ).fetchone()
+            if linked is None:
+                raise CrmError(404, "interaction not found")
+            if party_id and party_id != linked["party_id"]:
+                raise CrmError(400, "interaction belongs to another party")
+            party_id = linked["party_id"]
         title = str(payload.get("title") or "").strip()
         if not title:
             raise CrmError(400, "task title required")
@@ -448,8 +585,8 @@ class CrmDB:
                 """
                 INSERT INTO task(
                   id, party_id, title, due_at, status, assignee_seat, created_by,
-                  completed_by, completed_at, created_at
-                ) VALUES (?, ?, ?, ?, 'open', ?, ?, '', '', ?)
+                  completed_by, completed_at, created_at, interaction_id
+                ) VALUES (?, ?, ?, ?, 'open', ?, ?, '', '', ?, ?)
                 """,
                 (
                     task_id,
@@ -459,6 +596,7 @@ class CrmDB:
                     str(payload.get("assignee_seat") or actor.seat),
                     actor.seat,
                     now,
+                    interaction_id,
                 ),
             )
             doc = self._task_doc(task_id)
@@ -560,7 +698,12 @@ class CrmDB:
         return [self._party_doc(row["id"]) for row in self.conn.execute(sql, params)]
 
     def by_identity(self, actor: Actor, *, kind: str, value: str) -> Optional[dict[str, Any]]:
+        if kind == "phone" and _holds(actor, "read:phone"):
+            return self._by_identity(kind, value)
         require(actor, "read:party")
+        return self._by_identity(kind, value)
+
+    def _by_identity(self, kind: str, value: str) -> Optional[dict[str, Any]]:
         spec = self._one_identity(kind, value)
         if spec is None:
             return None

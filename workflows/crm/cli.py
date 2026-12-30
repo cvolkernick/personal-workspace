@@ -21,6 +21,68 @@ def badge_line(party: dict[str, Any]) -> str:
     return f"[{kind}] {name}"
 
 
+TOKEN_COMMANDS = frozenset({
+    "token", "token-rotate", "token-finish-rotation", "token-revoke", "token-list", "token-verify",
+})
+
+
+def _destination(parser: argparse.ArgumentParser) -> None:
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--out", default=None, help="New private file for the generated token (mode 600)")
+    group.add_argument("--from-stdin", action="store_true", help="Register a token read from stdin")
+
+
+def _token_command(args: argparse.Namespace) -> int:
+    from workflows.crm import tokens
+    from workflows.crm.auth import CrmError
+
+    db = None
+    try:
+        if args.cmd in ("token", "token-rotate") and not args.out and not args.from_stdin:
+            raise CrmError(400, "use --out FILE or --from-stdin; tokens are never printed")
+        db_path = Path(args.db).expanduser()
+        if not db_path.is_file():
+            raise CrmError(404, "CRM database not found")
+        db = CrmDB(db_path)
+        if args.cmd in ("token", "token-rotate"):
+            supplied = tokens.read_secret(sys.stdin) if args.from_stdin else None
+            result = tokens.issue(
+                db,
+                getattr(args, "seat", ""),
+                out=Path(args.out) if args.out else None,
+                supplied_token=supplied,
+                replaces=args.cred_id if args.cmd == "token-rotate" else None,
+                refresh_scopes=getattr(args, "refresh_scopes", False),
+            )
+        elif args.cmd == "token-revoke":
+            result = db.revoke_token(args.cred_id)
+        elif args.cmd == "token-finish-rotation":
+            result = db.finish_rotation(args.cred_id, args.new_id)
+        elif args.cmd == "token-list":
+            result = db.list_credentials(args.seat)
+        else:
+            secret = (
+                tokens.read_secret(sys.stdin)
+                if args.from_stdin
+                else tokens.read_token_file(Path(args.file))
+            )
+            actor = db.authenticate(secret)
+            if actor is None:
+                raise CrmError(401, "unauthorized")
+            result = {"seat": actor.seat, "cred_id": actor.cred_id, "scopes": sorted(actor.scopes)}
+        print(tokens.encode(result))
+        return 0
+    except CrmError as exc:
+        print(exc.message, file=sys.stderr)
+        return 1
+    except (OSError, UnicodeError) as exc:
+        print("token operation failed: " + type(exc).__name__, file=sys.stderr)
+        return 1
+    finally:
+        if db is not None:
+            db.close()
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="crm", description="Panamerica CRM client")
     parser.add_argument("--db", default=os.environ.get("PANAMERICA_CRM_DB") or str(default_db_path()))
@@ -36,15 +98,35 @@ def main(argv: list[str] | None = None) -> int:
     search.add_argument("--type", default="")
     search.add_argument("--tag", default="")
     search.add_argument("--status", default="")
-    token = sub.add_parser("token", help="Issue a seat token (prints the secret once)")
+    token = sub.add_parser("token", help="Issue a seat token to a private file or from stdin")
     token.add_argument("seat")
+    _destination(token)
+
+    rotate = sub.add_parser("token-rotate", help="Issue an overlapping replacement credential")
+    rotate.add_argument("cred_id")
+    rotate.add_argument("--refresh-scopes", action="store_true",
+                        help="Use the current default scopes for this seat")
+    _destination(rotate)
+
+    finish = sub.add_parser("token-finish-rotation",
+                            help="After verifying the new token, revoke the old credential")
+    finish.add_argument("cred_id")
+    finish.add_argument("--new", required=True, dest="new_id")
+
+    revoke = sub.add_parser("token-revoke", help="Revoke one credential by its id")
+    revoke.add_argument("cred_id")
+
+    listing = sub.add_parser("token-list", help="List credential metadata, never secrets")
+    listing.add_argument("--seat", default="")
+
+    verify = sub.add_parser("token-verify", help="Check a token locally without printing it")
+    source = verify.add_mutually_exclusive_group(required=True)
+    source.add_argument("--file", default=None)
+    source.add_argument("--from-stdin", action="store_true")
 
     args = parser.parse_args(argv)
-    if args.cmd == "token":
-        db = CrmDB(Path(args.db))
-        issued = db.issue_token(args.seat)
-        print(issued["token"])
-        return 0
+    if args.cmd in TOKEN_COMMANDS:
+        return _token_command(args)
     if args.api:
         return _http(args)
     db = CrmDB(Path(args.db))

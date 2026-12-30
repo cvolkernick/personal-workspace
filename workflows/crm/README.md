@@ -34,3 +34,5 @@ python3 -m unittest discover -s workflows/panamerica-roadside-crm/tests -v
 No live SMS. `PANAMERICA_ROADSIDE_COPY_APPROVED` stays unset.
 Importer `--dry-run` uses a throwaway database. `--backup` copies the roadside
 JSON to `store.json.bak-p1` once and never writes that file again.
+
+Per-seat tokens, revocation, and rotation: see [OPS_HANDOFF_P2_PR2.md](OPS_HANDOFF_P2_PR2.md).

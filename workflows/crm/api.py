@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from workflows.crm.auth import CrmError
+from workflows.crm.auth import FORGET_SCOPE, RESTRICTED_SEATS, CrmError, require
 from workflows.crm.core import CrmDB
 from workflows.crm.schema import default_db_path
 
@@ -39,7 +39,11 @@ def dispatch(
     query = {key: values[-1] for key, values in parse_qs(parsed.query).items()}
     if route == "/v1/audit" and method in _AUDIT_METHODS:
         return 405, {"error": "method not allowed"}
+    # Only the stored credential determines the seat and scopes.
+    # X-CRM-Scope and other caller-supplied scope headers are ignored.
     actor = db.authenticate(_bearer(headers))
+    if actor is None and not (route == "/health" and method == "GET"):
+        return 401, {"error": "unauthorized"}
     try:
         payload = _json_body(body) if body else {}
     except json.JSONDecodeError:
@@ -81,6 +85,43 @@ def _route(
     query: dict[str, str],
     payload: dict[str, Any],
 ) -> tuple[int, dict[str, Any]]:
+    if route == "/v1/whoami" and method == "GET":
+        return 200, {
+            "seat": actor.seat,
+            "cred_id": actor.cred_id,
+            "scopes": sorted(actor.scopes),
+        }
+
+    if route == "/v1/contacts/by-phone" and method == "DELETE":
+        try:
+            require(actor, FORGET_SCOPE)
+        except CrmError:
+            db.record_privacy_denial(actor, "forget")
+            raise
+        # Authorization gate only. The confirmed forget-me flow ships later.
+        return 501, {"error": "forget-me is not available", "deleted": 0}
+
+    if actor is not None and actor.seat in RESTRICTED_SEATS:
+        allowed = {
+            "relay": {("POST", "/v1/interactions"), ("POST", "/v1/tasks")},
+            "gmail-poller": {("POST", "/v1/interactions")},
+            "caller-context": {("GET", "/v1/contacts/by-phone")},
+            "retention": set(),
+        }[actor.seat]
+        health = route == "/health" and method == "GET"
+        if not health and (method, route) not in allowed:
+            raise CrmError(403, "forbidden")
+
+    if route == "/v1/contacts/by-phone" and method == "GET":
+        if actor is not None and actor.seat == "caller-context":
+            require(actor, "read:caller-context")
+        elif actor is None or not (
+            _has(actor, "read:phone") or _has(actor, "read:party")
+        ):
+            require(actor, "read:phone")
+        # Full phone lookup with PII filtering is the next slice.
+        return 501, {"error": "phone lookup is not available yet"}
+
     if route == "/v1/parties" and method == "POST":
         doc, created = db.create_party(actor, payload)
         if created:
@@ -170,6 +211,14 @@ def _route(
     if route == "/health" and method == "GET":
         return 200, {"ok": True}
     return 404, {"error": "not found"}
+
+
+def _has(actor: Any, scope: str) -> bool:
+    try:
+        require(actor, scope)
+        return True
+    except CrmError:
+        return False
 
 
 def _tail(route: str, prefix: str) -> str:
