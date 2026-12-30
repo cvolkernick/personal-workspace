@@ -47,13 +47,19 @@ def ask_plan_body(headers, payload=None, *, user=None, dashboard=None, query: st
 
     pack = wo.get("training_pack") or {}
     brief = pack.get("sessions") or brief_sessions(sessions, limit=5)
-    from rt_dashboard.timeutil import local_today_iso
-
-    day = (
-        ((dashboard.get("coach") or {}).get("today") or {}).get("date")
-        or (dashboard.get("meta") or {}).get("local_today")
-        or local_today_iso()
+    from rt_dashboard.training_day import (
+        current_plan_day,
+        last_wake_from,
+        payload_plan_day,
     )
+
+    meta = dashboard.get("meta") if isinstance(dashboard.get("meta"), dict) else {}
+    day = current_plan_day(
+        last_wake_at=last_wake_from(payload=dashboard),
+        tz_name=meta.get("timezone") or None,
+    )
+    if str(meta.get("training_day") or "")[:10] == day:
+        day = payload_plan_day(dashboard)
     inputs = rec.get("inputs") if isinstance(rec.get("inputs"), dict) else {}
     recovery = {
         "label": rec.get("label"),

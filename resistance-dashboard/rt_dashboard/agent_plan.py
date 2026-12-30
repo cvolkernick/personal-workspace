@@ -879,13 +879,13 @@ def _load_generate_kwargs(user_id: str, headers=None, query: str = "") -> Dict[s
     from .daily_plan_tasks import cached_training_objective
 
     nxt = None
-    objective = cached_training_objective(today) or cached_training_objective(train_day)
+    objective = cached_training_objective(train_day) or cached_training_objective(today)
     stamped = stamp_today_session(
         {"session_type": None, "is_rest_day": False, "exercises": [], "empty": True},
         sessions,
         goals,
         recovery,
-        as_of=today,
+        as_of=train_day,
         fill_rest=True,
         last_wake_at=wake,
         now=now,
@@ -893,7 +893,7 @@ def _load_generate_kwargs(user_id: str, headers=None, query: str = "") -> Dict[s
     )
     nxt = stamped.get("next_session_type") or stamped.get("session_type")
     return {
-        "day": today,
+        "day": train_day,
         "training_day": train_day,
         "last_wake_at": wake,
         "sessions": sessions,
@@ -935,9 +935,9 @@ def ensure_today_grok_plan(
 
     if force_requested(query):
         force = True
-    from rt_dashboard.timeutil import local_today_iso
+    from .training_day import current_plan_day, last_wake_from
 
-    probe_day = str(day or "")[:10] or local_today_iso()
+    probe_day = str(day or "")[:10] or current_plan_day()
     ctx = context if isinstance(context, dict) else None
     if ctx is None or not ctx.get("catalog"):
         loaded = _load_generate_kwargs(uid, headers=headers, query=query)
@@ -949,9 +949,9 @@ def ensure_today_grok_plan(
     from .test_noise import coerce_sessions
 
     ctx = {**ctx, "sessions": coerce_sessions(ctx.get("sessions"))}
-    # The plan row is keyed by the plan day the feed reads (``day``), not
-    # the training day. Before the 04:00 cutoff those differ, and keying by
-    # ``training_day`` wrote yesterday's row while Today read today's (#1304).
+    # Plans are keyed by the same training day the dashboard reads.
+    if not day and not ctx.get("day") and not ctx.get("training_day"):
+        probe_day = current_plan_day(last_wake_at=last_wake_from(payload=ctx))
     local_today = str(
         day or ctx.get("day") or ctx.get("training_day") or probe_day or ""
     )[:10]
