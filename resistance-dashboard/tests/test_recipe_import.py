@@ -28,6 +28,7 @@ from rt_dashboard.recipe_import import (
     fetch_public_url,
     fit_lines_to_targets,
     lookup_usda,
+    parse_ingredient_line,
     parse_plain_recipe_text,
     pantry_check_line,
     resolve_ingredient_line,
@@ -211,6 +212,129 @@ class ExtractFixtures(unittest.TestCase):
         self.assertEqual(ctx.exception.error, "blocked_link")
         with self.assertRaises(RecipeImportError):
             assert_public_http_url("http://localhost/recipe")
+
+
+CAPTION_LINES = (
+    "▢ 2 large bananas…",
+    "▢ 2 large eggs or 1/3 cup egg whites",
+    "▢ 1 teaspoon pure vanilla extract",
+    "▢ Oil for frying",
+)
+BANANA = {
+    "id": "banana",
+    "name": "Banana",
+    "serving_g": 100,
+    "calories": 89,
+    "protein_g": 1.1,
+    "carbs_g": 22.8,
+    "fat_g": 0.3,
+    "fiber_g": 2.6,
+    "sugar_g": 12.2,
+}
+EGG = {
+    "id": "egg",
+    "name": "egg",
+    "serving_g": 100,
+    "calories": 143,
+    "protein_g": 12.6,
+    "carbs_g": 0.7,
+    "fat_g": 9.5,
+    "fiber_g": 0,
+    "sugar_g": 0.4,
+}
+VANILLA = {
+    "id": "vanilla-extract",
+    "name": "pure vanilla extract",
+    "serving_g": 100,
+    "calories": 288,
+    "protein_g": 0.1,
+    "carbs_g": 12.7,
+    "fat_g": 0.1,
+    "fiber_g": 0,
+    "sugar_g": 12.7,
+}
+
+
+class CaptionIngredientGrams(unittest.TestCase):
+    def test_checkbox_caption_lines_get_grams(self):
+        banana = parse_ingredient_line(CAPTION_LINES[0])
+        eggs = parse_ingredient_line(CAPTION_LINES[1])
+        vanilla = parse_ingredient_line(CAPTION_LINES[2])
+        oil = parse_ingredient_line(CAPTION_LINES[3])
+        self.assertEqual(banana["grams"], 272.0)
+        self.assertTrue(banana["grams_estimated"])
+        self.assertIn("banana", banana["name"].lower())
+        self.assertEqual(eggs["grams"], 100.0)
+        self.assertIn("egg", eggs["name"].lower())
+        self.assertNotIn("white", eggs["name"].lower())
+        self.assertEqual(vanilla["grams"], 5.0)
+        self.assertTrue(vanilla["grams_estimated"])
+        self.assertIsNone(oil["grams"])
+        self.assertTrue(oil["optional"])
+        self.assertNotEqual(oil["grams"], 0)
+
+    def test_caption_preview_totals_skip_optional_oil(self):
+        text = "Banana pancakes\nServes 2\nIngredients\n" + "\n".join(CAPTION_LINES)
+        store = MemoryImportStore()
+        out = build_preview(
+            "chris",
+            {"text": text, "slot": "breakfast"},
+            inventory=_inv(BANANA, EGG, VANILLA, OIL),
+            targets_record=TARGETS,
+            store=store,
+            usda_search=lambda name: None,
+            nourish_foods=[],
+        )
+        preview = out["preview"]
+        by_raw = {ln["raw"]: ln for ln in preview["ingredients"]}
+        self.assertIsNotNone(by_raw[CAPTION_LINES[0]]["grams_batch"])
+        self.assertIsNotNone(by_raw[CAPTION_LINES[1]]["grams_batch"])
+        self.assertIsNotNone(by_raw[CAPTION_LINES[2]]["grams_batch"])
+        self.assertGreater(by_raw[CAPTION_LINES[0]]["grams_batch"], 0)
+        self.assertGreater(by_raw[CAPTION_LINES[1]]["grams_batch"], 0)
+        self.assertGreater(by_raw[CAPTION_LINES[2]]["grams_batch"], 0)
+        self.assertIsNone(by_raw[CAPTION_LINES[3]]["grams_batch"])
+        self.assertTrue(by_raw[CAPTION_LINES[3]]["optional"])
+        self.assertIsNotNone(preview["macros_per_serving"]["calories"])
+        self.assertIsNotNone(preview["macros_per_serving"]["protein_g"])
+        self.assertIsNotNone(preview["macros_batch"]["calories"])
+        self.assertGreater(preview["macros_batch"]["calories"], 0)
+        self.assertFalse(preview["wrote_recipe"])
+
+    def test_llm_fallback_when_most_lines_lack_grams(self):
+        calls = []
+
+        def chat(messages, **kwargs):
+            calls.append(kwargs.get("timeout"))
+            return {
+                "answer": json.dumps(
+                    {
+                        "name": "Mystery bowl",
+                        "yield_servings": 1,
+                        "ingredients": ["200 g chicken breast", "1 cup brown rice"],
+                        "instructions": ["Cook."],
+                    }
+                )
+            }
+
+        store = MemoryImportStore()
+        out = build_preview(
+            "chris",
+            {
+                "text": (
+                    "Mystery bowl\nIngredients\n"
+                    "▢ some chicken\n▢ a pile of rice\n▢ spices to taste\n"
+                )
+            },
+            inventory=_inv(CHICKEN, RICE),
+            targets_record=TARGETS,
+            store=store,
+            usda_search=lambda name: None,
+            nourish_foods=[],
+            chat=chat,
+        )
+        self.assertTrue(calls)
+        self.assertTrue(any(ln.get("grams_batch") for ln in out["preview"]["ingredients"]))
 
 
 class MatchUsdaAndPantry(unittest.TestCase):

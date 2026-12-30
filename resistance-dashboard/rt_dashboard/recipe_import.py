@@ -112,6 +112,18 @@ _COUNT_GRAMS = (
     (("banana", "bananas"), 118.0),
     (("clove", "cloves"), 3.0),
 )
+# Piece sizes used when a caption line says "large banana" / "large egg".
+# Medium banana 118 g matches grocery_list PACKS["banana"]; large banana 136 g
+# and large egg 50 g are USDA household weights. Count conversions stay estimated.
+_PIECE_GRAMS = (
+    (("large banana", "large bananas"), 136.0),
+    (("large egg", "large eggs"), 50.0),
+)
+_PREFIX_RE = re.compile(
+    r"^\s*(?:[\u25A2\u2610\u25A1\u25FB\u25FC\u2022\u00B7\-\*\u2023\u2043▪▫●○]+"
+    r"|\d+[\).\:]|\(\d+\))\s*"
+)
+_OR_SPLIT_RE = re.compile(r"\s+or\s+", re.I)
 _LINE_RE = re.compile(
     r"^\s*(?P<qty>\d+\s+\d+/\d+|\d+/\d+|\d+(?:\.\d+)?|\d*\.\d+)?"
     r"\s*(?P<unit>kg|g|grams?|oz|ounces?|lbs?|pounds?|ml|milliliters?|"
@@ -517,6 +529,21 @@ def _parse_qty(raw: Optional[str]) -> Optional[float]:
     return _as_float(text)
 
 
+def strip_ingredient_prefix(line: str) -> str:
+    text = str(line or "").strip()
+    prev = None
+    while text and text != prev:
+        prev = text
+        text = _PREFIX_RE.sub("", text).strip()
+        text = text.lstrip("-*•·▢☐□").strip()
+    return text.rstrip(" .…")
+
+
+def first_alternative(text: str) -> str:
+    parts = _OR_SPLIT_RE.split(str(text or "").strip(), maxsplit=1)
+    return parts[0].strip() if parts else str(text or "").strip()
+
+
 def grams_from_amount(qty: Optional[float], unit: str, name: str) -> Tuple[Optional[float], bool]:
     """Return (grams, estimated). Count/volume conversions are estimated."""
     if qty is None or qty <= 0:
@@ -535,15 +562,29 @@ def grams_from_amount(qty: Optional[float], unit: str, name: str) -> Tuple[Optio
                     break
         return round(grams, 1), estimated
     if not token:
+        for keys, each_g in _PIECE_GRAMS:
+            if any(k in food for k in keys):
+                return round(qty * each_g, 1), True
         for keys, each_g in _COUNT_GRAMS:
             if any(k in food for k in keys):
                 return round(qty * each_g, 1), True
+        try:
+            from .grocery_list import PACKS
+
+            for iid, pack in PACKS.items():
+                if not isinstance(pack, tuple) or len(pack) < 2:
+                    continue
+                kind, each_g = pack[0], pack[1]
+                if kind == "each" and iid.replace("-", " ") in food:
+                    return round(qty * float(each_g), 1), True
+        except Exception:
+            pass
         return None, True
     return None, True
 
 
 def _looks_like_ingredient_line(line: str) -> bool:
-    text = str(line or "").strip().lstrip("-*•").strip()
+    text = strip_ingredient_prefix(line)
     match = _LINE_RE.match(text)
     if not match:
         return False
@@ -551,19 +592,22 @@ def _looks_like_ingredient_line(line: str) -> bool:
 
 
 def parse_ingredient_line(line: str) -> dict:
-    text = str(line or "").strip().lstrip("-*•").strip()
+    raw = str(line or "").strip()
+    text = first_alternative(strip_ingredient_prefix(raw))
     match = _LINE_RE.match(text)
     qty = _parse_qty(match.group("qty") if match else None)
     unit = (match.group("unit") if match else "") or ""
     name = (match.group("name") if match else text).strip(" ,.-")
     grams, estimated = grams_from_amount(qty, unit, name)
+    optional = grams is None and qty is None
     return {
-        "raw": text,
+        "raw": raw,
         "name": name or text,
         "qty": qty,
         "unit": unit or None,
         "grams": grams,
         "grams_estimated": estimated or grams is None,
+        "optional": optional,
     }
 
 
@@ -868,6 +912,7 @@ def resolve_ingredient_line(
         "raw": parsed_line.get("raw") or name,
         "grams_batch": grams,
         "grams_estimated": bool(parsed_line.get("grams_estimated") or grams is None),
+        "optional": bool(parsed_line.get("optional")),
         "match": source_flag,
         "new_ingredient": pantry_row is None,
         "nutrition": {
@@ -953,6 +998,7 @@ def compute_preview_macros(lines: Sequence[dict], yield_servings: float) -> dict
         nutrition = line.get("nutrition") if isinstance(line.get("nutrition"), dict) else {}
         serving_g = _as_float(nutrition.get("serving_g")) or 100.0
         grams_batch = _as_float(line.get("grams_batch"))
+        optional = bool(line.get("optional")) or grams_batch is None
         grams_serving = round(grams_batch / yld, 1) if grams_batch else None
         macros = {}
         line_missing = []
@@ -960,6 +1006,8 @@ def compute_preview_macros(lines: Sequence[dict], yield_servings: float) -> dict
             val = _macro_value(nutrition, key)
             scaled = _scale_nutrient(val, grams_serving, serving_g)
             macros[key] = None if scaled is None else round(scaled, 1)
+            if optional:
+                continue
             if scaled is None:
                 line_missing.append(key)
                 if key not in missing:
@@ -1332,6 +1380,7 @@ def build_preview(
             import_id = str(cached.get("id") or "")
             created_at = str(cached.get("created_at") or "")
             from_cache = True
+    clock = None
     if parsed is None:
         html = ""
         text = str(payload.get("text") or payload.get("pasted_text") or "")
@@ -1401,9 +1450,34 @@ def build_preview(
                 parsed, stage, raw = extract_recipe(html=html, text=text, user_id=uid, chat=chat)
         else:
             parsed, stage, raw = extract_recipe(html=html, text=text, user_id=uid, chat=chat)
+    parsed_lines = [parse_ingredient_line(raw_line) for raw_line in (parsed.get("ingredient_lines") or [])]
+    missing_grams = [row for row in parsed_lines if row.get("grams") is None]
+    if parsed_lines and len(missing_grams) > len(parsed_lines) / 2:
+        timeout = None
+        if clock is not None:
+            try:
+                timeout = clock.remaining()
+            except Exception as exc:
+                from .recipe_import_media import MediaJobError
+
+                if isinstance(exc, MediaJobError):
+                    raise RecipeImportError(exc.message, error=exc.error, status=exc.status) from exc
+                timeout = None
+        try:
+            llm = parse_recipe_with_llm(
+                "\n".join(str(x) for x in (parsed.get("ingredient_lines") or [])),
+                user_id=uid,
+                chat=chat,
+                timeout=timeout,
+            )
+            if llm.get("ingredient_lines"):
+                parsed = {**parsed, **llm, "name": parsed.get("name") or llm.get("name")}
+                stage = stage or "llm"
+                parsed_lines = [parse_ingredient_line(raw_line) for raw_line in parsed.get("ingredient_lines") or []]
+        except RecipeImportError:
+            pass
     lines = []
-    for raw_line in parsed.get("ingredient_lines") or []:
-        parsed_line = parse_ingredient_line(raw_line)
+    for parsed_line in parsed_lines:
         lines.append(
             resolve_ingredient_line(
                 parsed_line,
