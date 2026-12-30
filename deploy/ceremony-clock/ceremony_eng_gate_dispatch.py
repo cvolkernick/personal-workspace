@@ -76,6 +76,7 @@ import sys
 import tempfile
 import unicodedata
 import urllib.error
+import time
 import urllib.parse
 import urllib.request
 import uuid
@@ -216,9 +217,19 @@ def load_kv_env(path: Path) -> dict[str, str]:
 def github_token() -> str:
     env = load_kv_env(SCHEDULER_ENV)
     token = env.get("GITHUB_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
-    if not token:
-        raise SystemExit("GITHUB_TOKEN missing (workflow-scheduler.env)")
-    return token
+    return token  # "" = anonymous read-only mode (writes go to WRITE_QUEUE)
+
+
+# No token: read anonymously (public repo, 60 req/h/IP), queue writes locally, run at most hourly.
+WRITE_QUEUE = Path(os.environ.get("GITHUB_WRITE_QUEUE") or Path.home() / ".local" / "state" / "ceremony-clock" / "github-write-queue.jsonl")
+ANON_STAMP = Path.home() / ".local" / "state" / "ceremony-clock" / "anon-last-run"
+ANON_MIN_INTERVAL_S = 3600
+
+
+def queue_write(entry: dict) -> None:
+    WRITE_QUEUE.parent.mkdir(parents=True, exist_ok=True)
+    with WRITE_QUEUE.open("a") as f:
+        f.write(json.dumps({"queued_at": utc_now(), **entry}) + "\n")
 
 
 def label_names(issue: dict) -> set[str]:
@@ -539,17 +550,22 @@ def pr_targets_issue(pr: dict, number: int) -> bool:
 class GitHub:
     def __init__(self, token: str):
         self.token = token
+        self.calls = 0
 
     def _request(self, method: str, path: str, body: dict | None = None) -> tuple[object, dict]:
         """One HTTP call. Returns (parsed JSON, response headers with lower-case keys)."""
         url = path if path.startswith("https://") else f"{API}{path}"
+        if not self.token and method != "GET":
+            queue_write({"source": ALIAS, "method": method, "url": url, "body": body})
+            return {}, {}
+        self.calls += 1
         data = None if body is None else json.dumps(body).encode("utf-8")
         req = urllib.request.Request(
             url,
             data=data,
             method=method,
             headers={
-                "Authorization": f"Bearer {self.token}",
+                **({"Authorization": f"Bearer {self.token}"} if self.token else {}),
                 "Accept": "application/vnd.github+json",
                 "User-Agent": UA,
                 "X-GitHub-Api-Version": "2022-11-28",
@@ -1428,7 +1444,31 @@ def main() -> int:
             health_check=not args.no_health_check,
             only={int(x) for x in args.only.split(",") if x.strip()},
         )
-        result = run_dispatch(GitHub(github_token()), load_roster(), opts)
+        gh = GitHub(github_token())
+        if not gh.token:
+            # Anonymous: select only (no labels flipped, no kick, which needs the label claim);
+            # the intended actions go to WRITE_QUEUE. Hourly at most to respect 60 req/h.
+            try:
+                age = time.time() - ANON_STAMP.stat().st_mtime
+            except OSError:
+                age = None
+            if age is not None and age < ANON_MIN_INTERVAL_S and not opts.only:
+                print(json.dumps({"alias": alias, "skipped": True, "mode": "anonymous",
+                                  "reason": f"anonymous throttle: last read {int(age)}s ago (<{ANON_MIN_INTERVAL_S}s)"}))
+                return 0
+            opts.dry_run = True
+        result = run_dispatch(gh, load_roster(), opts)
+        if not gh.token:
+            ANON_STAMP.parent.mkdir(parents=True, exist_ok=True)
+            ANON_STAMP.touch()
+            result["mode"] = "anonymous"
+            result["github_calls"] = gh.calls
+            intended = {"released": result.get("released") or [], "claim_issue": result.get("issue"),
+                        "owner": result.get("owner")}
+            if intended["released"] or intended["claim_issue"]:
+                queue_write({"source": ALIAS, "kind": "intended-dispatch", **intended,
+                             "kick_preview": result.get("content_preview")})
+                result["queued_to"] = str(WRITE_QUEUE)
         if not result.get("skipped") and not args.dry_run and result.get("channel_accepted"):
             try:
                 write_state(result)
@@ -1439,7 +1479,9 @@ def main() -> int:
         print(json.dumps(result, indent=2 if args.dry_run else None, separators=None if args.dry_run else (",", ":")))
         if result.get("errors"):
             return 3
-        if result.get("skipped") or args.dry_run:
+        # Anonymous mode forces a read-only dispatch: no kick is expected.
+        # Errors above and failed authenticated kicks still fail normally.
+        if result.get("skipped") or opts.dry_run:
             return 0
         return 0 if result.get("channel_accepted") else 2
     except (StateFileError, RosterError, SenderUnavailable) as e:
