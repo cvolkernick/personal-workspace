@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import json
 import secrets
 import threading
@@ -452,6 +453,23 @@ class CrmDB:
         if not party_id or self._party_row(party_id) is None:
             raise CrmError(404, "not found")
         msg_id = str(payload.get("provider_msg_id") or "").strip() or None
+        if msg_id and actor.seat != "gmail-poller":
+            from workflows.crm.retention import message_aliases, message_tombstoned
+
+            aliases = message_aliases(
+                str(payload.get("provider") or ""),
+                str(payload.get("channel") or ""),
+                msg_id,
+            )
+            try:
+                blocked = message_tombstoned(self.conn, aliases, os.environ)
+            except Exception as exc:
+                from workflows.crm.privacy import PrivacyError
+                if isinstance(exc, PrivacyError):
+                    raise CrmError(503, "tombstone key is unavailable") from None
+                raise
+            if blocked:
+                raise CrmError(409, "interaction is blocked by a retention tombstone")
         with self._tx():
             if actor.seat == "gmail-poller":
                 from workflows.crm.gmail_ingest import MAILBOX, check_tombstones
@@ -1330,6 +1348,12 @@ class CrmDB:
                     self._audit(actor, "lead_event", party_id, "create", None, event, request_id)
                 continue
             if self._interaction_by_msg(request_id) is not None:
+                continue
+            from workflows.crm.retention import message_aliases, message_tombstoned
+
+            if message_tombstoned(
+                self.conn, message_aliases("bland", "sms", request_id) + [request_id]
+            ):
                 continue
             channel, direction, outcome = mapped
             event_interaction_id = ulid()

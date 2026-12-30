@@ -173,7 +173,9 @@ class P2SchemaCase(unittest.TestCase):
         source = "\n".join(p.read_text() for p in sorted(crm.glob("*.py")))
         self.assertNotIn("DELETE FROM tombstone", source)
         self.assertNotIn("DELETE FROM privacy_audit", source)
-        self.assertNotIn("DELETE FROM interaction", source)
+        # Nightly retention (PR 8) is the only CRM module allowed to delete interactions.
+        others = "\n".join(q.read_text() for q in sorted(crm.glob("*.py")) if q.name != "retention.py")
+        self.assertNotIn("DELETE FROM interaction", others)
 
 
 if __name__ == "__main__":

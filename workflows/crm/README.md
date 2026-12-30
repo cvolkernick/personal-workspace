@@ -66,3 +66,4 @@ Read-only Gmail metadata ingestion (default off): see [OPS_HANDOFF_P2_PR5.md](OP
 Outbound purposes and follow-ups (default off): see [OPS_HANDOFF_P2_PR6.md](OPS_HANDOFF_P2_PR6.md).
 
 Encrypted backups, privacy audit, and restore (default off): see [OPS_HANDOFF_P2_PR7.md](OPS_HANDOFF_P2_PR7.md).
+Nightly 180-day retention (default off): see [OPS_HANDOFF_P2_PR8.md](OPS_HANDOFF_P2_PR8.md).

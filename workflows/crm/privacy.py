@@ -20,7 +20,7 @@ TABLES = (
     "task", "note", "suppression", "audit", "intake_folder", "outbox", "alert",
     "sms_day", "tombstone", "credential", "privacy_audit", "schema_meta", "party_fts",
 )
-OPERATIONS = frozenset({"backup", "dry_run", "restore", "restore_full", "verify", "forget"})
+OPERATIONS = frozenset({"backup", "dry_run", "restore", "restore_full", "verify", "forget", "retention"})
 OUTCOMES = frozenset({"started", "success", "failed", "denied", "preview", "skipped"})
 
 
@@ -94,7 +94,7 @@ def write_audit(
         if type(count) is not int or count < 0:
             raise PrivacyError("invalid audit count")
         if name not in TABLES and name not in (
-            "files", "held_contacts", "skipped", "unparseable", "inserted", "tombstones"
+            "files", "held_contacts", "skipped", "unparseable", "inserted", "tombstones", "caller_index", "crm_outbox"
         ):
             raise PrivacyError("invalid audit count name")
         clean_counts[name] = count

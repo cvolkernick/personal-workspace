@@ -208,9 +208,9 @@ def test_retention_and_forget():
     })
     caller_context.ingest_polled_call(store, load("call_c5959d5f.json"))
     store.purge(AT_1021)
-    assert store.count() == 1
+    assert store.count() == 2
     assert caller_context.lookup_caller(CHRIS, AT_1021, index=store)["known"] is True
-    assert store.forget("(207) 555-0100") == 1
+    assert store.forget("(207) 555-0100") == 2
     assert caller_context.lookup_caller(CHRIS, AT_1021, index=store)["known"] is False
 
 

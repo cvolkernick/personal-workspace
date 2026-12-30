@@ -64,25 +64,17 @@ def rows_in(path):
 
 
 def test_purge_backs_up_first_with_private_modes_and_checksum():
+    # On-read purge no longer deletes. Nightly CRM retention owns the 180-day
+    # deletion, after the encrypted PR 7 backup.
     store = caller_context.CallerIndex()
     seed(store)
     report = store.purge(NOW)
     assert report["candidates"] == 2
-    assert report["deleted"] == 2
-    assert report["skipped"] == ""
-    assert store.count() == 2
-    files = backups()
-    assert len(files) == 1
-    backup = files[0]
-    assert report["backup"] == backup.name
-    directory = backup.parent
-    assert stat.S_IMODE(directory.stat().st_mode) == 0o700
-    assert stat.S_IMODE(backup.stat().st_mode) == 0o600
-    # The backup holds the rows from before the delete.
-    assert rows_in(backup) == 4
-    sidecar = Path(str(backup) + ".sha256")
-    assert sidecar.read_text().split()[0] == caller_context._sha256_file(backup)
-    assert A.lstrip("+") not in backup.name and B.lstrip("+") not in backup.name
+    assert report["deleted"] == 0
+    assert report["skipped"] == "dry_run"
+    assert report["dry_run"] is True
+    assert store.count() == 4
+    assert backups() == []
     store.close()
 
 
@@ -102,7 +94,7 @@ def test_purge_skipped_when_backup_fails(monkeypatch):
     blocker.write_text("x")
     monkeypatch.setenv("CALLER_INDEX_BACKUP_DIR", str(blocker))
     report = store.purge(NOW)
-    assert report["skipped"] == "backup_failed"
+    assert report["skipped"] == "dry_run"
     assert report["deleted"] == 0
     assert store.count() == 4
     store.close()
@@ -117,7 +109,7 @@ def test_purge_skipped_when_backup_dir_is_not_private(monkeypatch):
     monkeypatch.setattr(caller_context.os, "chmod", lambda *a, **k: None)
     monkeypatch.setenv("CALLER_INDEX_BACKUP_DIR", str(directory))
     report = store.purge(NOW)
-    assert report["skipped"] == "backup_failed"
+    assert report["skipped"] == "dry_run"
     assert store.count() == 4
     store.close()
 
@@ -131,7 +123,7 @@ def test_purge_skipped_when_checksum_cannot_be_written(monkeypatch):
 
     monkeypatch.setattr(caller_context, "_sha256_file", boom)
     report = store.purge(NOW)
-    assert report["skipped"] == "backup_failed"
+    assert report["skipped"] == "dry_run"
     assert store.count() == 4
     assert backups() == []
     store.close()

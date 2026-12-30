@@ -1,0 +1,17 @@
+# Nightly CRM retention (#1097 PR 8). Included in the repo only.
+# Do not install or enable this unit until a separate enable order.
+# CRM_RETENTION_MODE defaults to off. The first 7 completed nightly runs are
+# dry runs even when enforce is set. Deletion requires CRM_P2_BACKUP=on and a
+# completed encrypted backup. Tokens and key paths stay in the env file, never here.
+
+[Unit]
+Description=Nightly 180-day CRM retention
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/personal-workspace
+Environment=PYTHONUNBUFFERED=1
+Environment=CRM_RETENTION_MODE=off
+EnvironmentFile=-%h/.config/panamerica-crm.env
+ExecStart=/usr/bin/python3 -m workflows.crm.retention --db %h/.local/share/panamerica-crm/crm.db
