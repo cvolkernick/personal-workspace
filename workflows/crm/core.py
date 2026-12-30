@@ -427,6 +427,10 @@ class CrmDB:
                     raise CrmError(400, "gmail-poller cannot store email bodies")
                 if not str(payload.get("provider_msg_id") or "").startswith("gmail:"):
                     raise CrmError(400, "gmail provider_msg_id must start with gmail:")
+                from workflows.crm.gmail_ingest import enabled as gmail_enabled
+
+                if not gmail_enabled():
+                    raise CrmError(403, "gmail ingestion is disabled")
             msg = str(payload.get("provider_msg_id") or "").strip()
             if msg:
                 prior = self._interaction_by_msg(msg)
@@ -440,6 +444,32 @@ class CrmDB:
             raise CrmError(404, "not found")
         msg_id = str(payload.get("provider_msg_id") or "").strip() or None
         with self._tx():
+            if actor.seat == "gmail-poller":
+                from workflows.crm.gmail_ingest import MAILBOX, check_tombstones
+                from workflows.crm.ingest import IngestError, load_tombstone_key
+                from workflows.crm.pii import scrub
+
+                try:
+                    key = load_tombstone_key(self)
+                except IngestError:
+                    raise CrmError(503, "tombstone key is unavailable") from None
+                addresses = []
+                for field in ("from", "from_addr", "to", "to_addr"):
+                    value = str(payload.get(field) or "").strip().lower()
+                    if value and value != MAILBOX:
+                        addresses.append(value)
+                    if value:
+                        normalized = email_norm(value)
+                        if not normalized:
+                            raise CrmError(400, "invalid gmail address")
+                        if normalized != value:
+                            raise CrmError(400, "gmail addresses must be normalized")
+                if check_tombstones(self, key, msg_id or "", addresses, party_id):
+                    raise CrmError(409, "gmail interaction is blocked by a tombstone")
+                for field in ("summary", "outcome", "error_code", "transcript_ref", "copy_version", "variant_id"):
+                    if field in payload:
+                        payload[field] = scrub(payload.get(field) or "")
+                payload["transcript_ref"] = ""
             if msg_id:
                 existing = self._interaction_by_msg(msg_id)
                 if existing is not None:

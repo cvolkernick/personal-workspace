@@ -60,3 +60,5 @@ It adds no credentials and changes no feature flags or service settings.
 Rollback is a code revert.
 
 Call and SMS ingestion (default off): see [OPS_HANDOFF_P2_PR4.md](OPS_HANDOFF_P2_PR4.md).
+
+Read-only Gmail metadata ingestion (default off): see [OPS_HANDOFF_P2_PR5.md](OPS_HANDOFF_P2_PR5.md).

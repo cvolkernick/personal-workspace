@@ -241,6 +241,11 @@ class TokenCase(unittest.TestCase):
         )
 
     def test_gmail_poller_ingests_only_gmail_metadata(self):
+        from unittest import mock
+
+        flag = mock.patch.dict("os.environ", {"CRM_P2_GMAIL_INGEST": "on"})
+        flag.start()
+        self.addCleanup(flag.stop)
         _, secret, _ = self.issue("gmail-poller")
         self.assertEqual(self.interaction(secret)[0], 403)
         gmail = {
