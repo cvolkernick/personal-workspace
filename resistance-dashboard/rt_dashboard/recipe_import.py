@@ -992,29 +992,51 @@ def compute_preview_macros(lines: Sequence[dict], yield_servings: float) -> dict
     yld = yield_servings if yield_servings > 0 else 1.0
     per: Dict[str, Optional[float]] = {k: 0.0 for k in FIT_KEYS}
     missing: List[str] = []
+    missing_lines: List[dict] = []
     estimated = False
     resolved = []
+    contributed = 0
+    incomplete = False
     for line in lines:
         nutrition = line.get("nutrition") if isinstance(line.get("nutrition"), dict) else {}
         serving_g = _as_float(nutrition.get("serving_g")) or 100.0
         grams_batch = _as_float(line.get("grams_batch"))
-        optional = bool(line.get("optional")) or grams_batch is None
+        optional = bool(line.get("optional"))
         grams_serving = round(grams_batch / yld, 1) if grams_batch else None
         macros = {}
         line_missing = []
-        for key in FIT_KEYS:
-            val = _macro_value(nutrition, key)
-            scaled = _scale_nutrient(val, grams_serving, serving_g)
-            macros[key] = None if scaled is None else round(scaled, 1)
-            if optional:
-                continue
-            if scaled is None:
+        if optional:
+            for key in FIT_KEYS:
+                macros[key] = None
+        elif grams_batch is None:
+            incomplete = True
+            missing_lines.append(
+                {
+                    "ingredient_id": line.get("ingredient_id"),
+                    "name": line.get("name"),
+                    "raw": line.get("raw"),
+                    "reason": "grams_unknown",
+                }
+            )
+            for key in FIT_KEYS:
+                macros[key] = None
                 line_missing.append(key)
                 if key not in missing:
                     missing.append(key)
-                per[key] = None
-            elif per[key] is not None:
-                per[key] = round(float(per[key]) + scaled, 1)
+        else:
+            contributed += 1
+            for key in FIT_KEYS:
+                val = _macro_value(nutrition, key)
+                scaled = _scale_nutrient(val, grams_serving, serving_g)
+                macros[key] = None if scaled is None else round(scaled, 1)
+                if scaled is None:
+                    line_missing.append(key)
+                    if key not in missing:
+                        missing.append(key)
+                    per[key] = None
+                    incomplete = True
+                elif per[key] is not None:
+                    per[key] = round(float(per[key]) + scaled, 1)
         if line.get("match") == "estimated" or line.get("grams_estimated"):
             estimated = True
         row = dict(line)
@@ -1022,6 +1044,10 @@ def compute_preview_macros(lines: Sequence[dict], yield_servings: float) -> dict
         row["macros_per_serving"] = macros
         row["missing_macros"] = line_missing
         resolved.append(row)
+    if contributed == 0:
+        for key in FIT_KEYS:
+            per[key] = None
+        incomplete = True
     batch = {}
     for key in FIT_KEYS:
         batch[key] = None if per[key] is None else round(float(per[key]) * yld, 1)
@@ -1030,6 +1056,8 @@ def compute_preview_macros(lines: Sequence[dict], yield_servings: float) -> dict
         "macros_per_serving": per,
         "macros_batch": batch,
         "missing_macros": missing,
+        "missing_lines": missing_lines,
+        "incomplete": incomplete,
         "estimated": estimated,
         "yield_servings": yld,
     }
@@ -1503,6 +1531,8 @@ def build_preview(
         "macros_per_serving": macros["macros_per_serving"],
         "macros_batch": macros["macros_batch"],
         "missing_macros": macros["missing_macros"],
+        "missing_lines": macros.get("missing_lines") or [],
+        "incomplete": bool(macros.get("incomplete")),
         "estimated": macros["estimated"],
         "changes": changes,
         "targets": {
@@ -1598,6 +1628,8 @@ def _preview_from_edits(uid, payload, inv, targets, store, foods, usda_search) -
         "macros_per_serving": macros["macros_per_serving"],
         "macros_batch": macros["macros_batch"],
         "missing_macros": macros["missing_macros"],
+        "missing_lines": macros.get("missing_lines") or [],
+        "incomplete": bool(macros.get("incomplete")),
         "estimated": macros["estimated"],
         "changes": changes,
         "targets": {

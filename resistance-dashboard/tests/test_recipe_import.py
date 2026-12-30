@@ -295,6 +295,7 @@ class CaptionIngredientGrams(unittest.TestCase):
         self.assertGreater(by_raw[CAPTION_LINES[2]]["grams_batch"], 0)
         self.assertIsNone(by_raw[CAPTION_LINES[3]]["grams_batch"])
         self.assertTrue(by_raw[CAPTION_LINES[3]]["optional"])
+        self.assertEqual(preview["missing_lines"], [])
         self.assertIsNotNone(preview["macros_per_serving"]["calories"])
         self.assertIsNotNone(preview["macros_per_serving"]["protein_g"])
         self.assertIsNotNone(preview["macros_batch"]["calories"])
@@ -335,6 +336,95 @@ class CaptionIngredientGrams(unittest.TestCase):
         )
         self.assertTrue(calls)
         self.assertTrue(any(ln.get("grams_batch") for ln in out["preview"]["ingredients"]))
+
+    def test_all_null_grams_give_null_totals(self):
+        preview = compute_preview_macros(
+            [
+                {
+                    "ingredient_id": "chicken-breast",
+                    "name": "chicken breast",
+                    "grams_batch": None,
+                    "optional": False,
+                    "nutrition": CHICKEN,
+                },
+                {
+                    "ingredient_id": "brown-rice",
+                    "name": "brown rice",
+                    "grams_batch": None,
+                    "optional": False,
+                    "nutrition": RICE,
+                },
+            ],
+            1,
+        )
+        self.assertIsNone(preview["macros_per_serving"]["calories"])
+        self.assertIsNone(preview["macros_batch"]["protein_g"])
+        self.assertNotEqual(preview["macros_per_serving"]["calories"], 0)
+        self.assertTrue(preview["incomplete"])
+        self.assertEqual(len(preview["missing_lines"]), 2)
+
+    def test_mixed_lines_keep_partial_totals_and_list_missing(self):
+        preview = compute_preview_macros(
+            [
+                {
+                    "ingredient_id": "chicken-breast",
+                    "name": "chicken breast",
+                    "grams_batch": 100,
+                    "optional": False,
+                    "nutrition": CHICKEN,
+                },
+                {
+                    "ingredient_id": "mystery",
+                    "name": "mystery spice",
+                    "raw": "2 dashes mystery spice",
+                    "grams_batch": None,
+                    "optional": False,
+                    "nutrition": {},
+                },
+            ],
+            1,
+        )
+        self.assertEqual(preview["macros_per_serving"]["calories"], 165.0)
+        self.assertEqual(preview["macros_per_serving"]["protein_g"], 31.0)
+        self.assertTrue(preview["incomplete"])
+        self.assertEqual(preview["missing_lines"][0]["name"], "mystery spice")
+        self.assertIn("calories", preview["missing_macros"])
+
+    def test_optional_oil_excluded_without_missing_flag(self):
+        preview = compute_preview_macros(
+            [
+                {
+                    "ingredient_id": "banana",
+                    "name": "Banana",
+                    "grams_batch": 272,
+                    "optional": False,
+                    "nutrition": BANANA,
+                },
+                {
+                    "ingredient_id": "olive-oil",
+                    "name": "Oil for frying",
+                    "raw": "▢ Oil for frying",
+                    "grams_batch": None,
+                    "optional": True,
+                    "nutrition": OIL,
+                },
+            ],
+            1,
+        )
+        self.assertIsNotNone(preview["macros_per_serving"]["calories"])
+        self.assertGreater(preview["macros_per_serving"]["calories"], 0)
+        self.assertEqual(preview["missing_lines"], [])
+        self.assertFalse(preview["incomplete"])
+        oil = preview["ingredients"][1]
+        self.assertTrue(oil["optional"])
+        self.assertIsNone(oil["grams_batch"])
+        self.assertEqual(oil["missing_macros"], [])
+
+    def test_unconverted_quantity_is_missing_not_optional(self):
+        parsed = parse_ingredient_line("▢ 2 dashes mystery spice")
+        self.assertEqual(parsed["qty"], 2.0)
+        self.assertIsNone(parsed["grams"])
+        self.assertFalse(parsed["optional"])
 
 
 class MatchUsdaAndPantry(unittest.TestCase):
@@ -698,6 +788,44 @@ class ImportRoutes(unittest.TestCase):
             )
         self.assertEqual(status, 401)
         self.assertEqual(body["error"], "auth_required")
+
+    def test_preview_post_skips_memo_invalidation_and_rewarm(self):
+        import server as fitdash_server
+
+        calls = {"invalidate": 0, "rewarm": 0}
+
+        class Handler:
+            path = "/api/recipes/import/preview"
+
+            def _handle_post(self):
+                return None
+
+        with mock.patch.object(
+            fitdash_server,
+            "invalidate_dashboard_memo",
+            side_effect=lambda: calls.__setitem__("invalidate", calls["invalidate"] + 1),
+        ), mock.patch.object(
+            fitdash_server,
+            "_schedule_today_rewarm",
+            side_effect=lambda: calls.__setitem__("rewarm", calls["rewarm"] + 1),
+        ):
+            fitdash_server.DashboardHandler.do_POST(Handler())
+        self.assertEqual(calls["invalidate"], 0)
+        self.assertEqual(calls["rewarm"], 0)
+
+        class SaveHandler:
+            path = "/api/recipes/import"
+
+            def _handle_post(self):
+                return None
+
+        with mock.patch.object(
+            fitdash_server,
+            "invalidate_dashboard_memo",
+            side_effect=lambda: calls.__setitem__("invalidate", calls["invalidate"] + 1),
+        ):
+            fitdash_server.DashboardHandler.do_POST(SaveHandler())
+        self.assertEqual(calls["invalidate"], 2)
 
     def test_preview_route_uses_session_and_writes_no_recipe(self):
         env = {"GOOGLE_CLIENT_SECRET": "test-secret"}
