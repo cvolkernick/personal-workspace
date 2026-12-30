@@ -32,6 +32,8 @@ class RecipesSurface(unittest.TestCase):
         self.assertIn("/api/recipes", VERCEL)
         self.assertIn("/api/dashboard?_r=recipes", VERCEL)
         self.assertIn("/api/recipes/log", VERCEL)
+        self.assertIn("/api/recipes/import/preview", VERCEL)
+        self.assertIn("/api/recipes/import", VERCEL)
         self.assertFalse((ROOT / "api" / "recipes.py").exists())
 
     def test_recipe_is_a_dish_not_a_grouping(self):
@@ -54,6 +56,14 @@ class RecipesSurface(unittest.TestCase):
         self.assertIn("meal-recipe-item", JS)
         self.assertNotIn("Coach composes from pantry", HTML)
         self.assertNotIn("No steps yet.", JS)
+
+    def test_cookie_less_recipe_import_is_401(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            status, body = dispatch_client_route(
+                {}, "", "POST", payload={"text": "x"}, path="/api/recipes/import/preview"
+            )
+        self.assertEqual(status, 401)
+        self.assertEqual(body["error"], "auth_required")
 
     def test_cookie_less_recipes_is_401(self):
         with mock.patch.dict(os.environ, {}, clear=True):

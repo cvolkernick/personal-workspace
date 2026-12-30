@@ -2476,7 +2476,16 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         self.send_header("Set-Cookie", cookie)
 
     def _read_json(self) -> dict:
-        length = int(self.headers.get("Content-Length") or 0)
+        raw_len = self.headers.get("Content-Length")
+        if raw_len is None or raw_len == "":
+            length = 0
+        else:
+            try:
+                length = int(raw_len)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("invalid Content-Length") from exc
+            if length < 0:
+                raise ValueError("invalid Content-Length")
         raw = self.rfile.read(length) if length else b"{}"
         if not raw:
             return {}
@@ -3140,6 +3149,23 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 self._send_json(data.get("nutrition_store") or {})
             except Exception as e:
                 self._send_json({"error": str(e)}, status=500)
+            return
+        if parsed.path == "/api/recipes/import":
+            user = self._require_user()
+            if user is None and _auth_required():
+                return
+            try:
+                from rt_dashboard.recipe_import import respond_get
+
+                uid = (user or {}).get("user_id") or ""
+                import_id = (parse_qs(parsed.query).get("id") or [""])[0]
+                if not str(import_id).strip():
+                    self._send_json({"ok": False, "error": "id required"}, status=400)
+                    return
+                status, body = respond_get(str(uid), str(import_id))
+                self._send_json(body, status=status)
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)}, status=500)
             return
         if parsed.path == "/api/recipes":
             user = self._require_user()
@@ -3895,6 +3921,45 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                     )
                 else:
                     self._send_json({"ok": False, "error": msg}, status=400)
+            except json.JSONDecodeError as e:
+                self._send_json({"ok": False, "error": str(e)}, status=400)
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)}, status=500)
+            return
+        if parsed.path in ("/api/recipes/import/preview", "/api/recipes/import"):
+            raw_len = self.headers.get("Content-Length")
+            try:
+                length = 0 if raw_len in (None, "") else int(raw_len)
+            except (TypeError, ValueError):
+                self._send_json({"ok": False, "error": "invalid Content-Length"}, status=400)
+                return
+            if length < 0:
+                self._send_json({"ok": False, "error": "invalid Content-Length"}, status=400)
+                return
+            from rt_dashboard.recipe_import import MAX_IMPORT_BODY_BYTES
+
+            if length > MAX_IMPORT_BODY_BYTES:
+                self._send_json(
+                    {"ok": False, "error": "body_too_large", "message": "Request body too large."},
+                    status=413,
+                )
+                return
+            try:
+                body = self._read_json()
+                uid = (getattr(self, "_request_user", None) or {}).get("user_id") or ""
+                if parsed.path == "/api/recipes/import/preview":
+                    from rt_dashboard.inventory_store import load_inventory_readonly
+                    from rt_dashboard.recipe_import import respond_preview
+
+                    inventory, _src = load_inventory_readonly(str(uid))
+                    status, out = respond_preview(str(uid), body, inventory=inventory)
+                else:
+                    from rt_dashboard.inventory_store import load_inventory_readonly
+                    from rt_dashboard.recipe_import import respond_save
+
+                    inventory, _src = load_inventory_readonly(str(uid))
+                    status, out = respond_save(str(uid), body, inventory=inventory)
+                self._send_json(out, status=status)
             except json.JSONDecodeError as e:
                 self._send_json({"ok": False, "error": str(e)}, status=400)
             except Exception as e:

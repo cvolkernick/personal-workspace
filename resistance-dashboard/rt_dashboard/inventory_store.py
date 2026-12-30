@@ -339,6 +339,23 @@ def save_preview_inventory(inventory: dict, user_id: str = "") -> dict:
     return _as_inventory(existing)
 
 
+def load_inventory_readonly(user_id: str = "") -> Tuple[dict, str]:
+    """Read the pantry without seeding Turso or persisting nutrient corrections."""
+    from .turso_http import turso_enabled
+
+    file_inv, file_src = load_workspace_inventory()
+    file_src = canonicalize_inventory_source(file_src)
+    if not turso_enabled():
+        return file_inv, file_src
+    try:
+        existing = _turso_get_inventory(user_id)
+    except Exception:
+        return file_inv, file_src
+    if not _turso_row_empty(existing):
+        return _as_inventory(existing), SOT_TURSO
+    return file_inv, file_src
+
+
 def load_preview_inventory(user_id: str = "") -> Tuple[dict, str]:
     """Turso pantry if present; seed from bundled file when the row is missing.
 

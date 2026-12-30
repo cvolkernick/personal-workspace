@@ -1,0 +1,1654 @@
+"""Import a recipe page or pasted text into an editable, target-fitted preview.
+
+Cheapest extraction first: schema.org Recipe JSON-LD, then page text, then
+``grok_ask.chat_completions``. Preview writes an import draft only. Save
+stores the dish in ``nutrition_recipes`` and may add new pantry rows as
+out of stock. Neither path writes food logs, stock, cart, or holds.
+
+Macros and fitting read applied targets via ``read_targets_record`` /
+``build_targets``. Coaching targets and default target tables are not used.
+A missing macro stays missing; it is never counted as 0.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import ipaddress
+import json
+import os
+import re
+import socket
+import uuid
+from datetime import datetime, timezone
+from html.parser import HTMLParser
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from urllib.error import HTTPError, URLError
+from urllib.parse import urljoin, urlparse
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+ENSURE_RECIPE_IMPORTS_SQL = """
+CREATE TABLE IF NOT EXISTS nutrition_recipe_imports (
+  user_id TEXT NOT NULL,
+  id TEXT NOT NULL,
+  source_key TEXT NOT NULL,
+  source_hash TEXT NOT NULL,
+  extraction_stage TEXT NOT NULL,
+  status TEXT NOT NULL,
+  source TEXT,
+  raw_extract TEXT,
+  parsed_result TEXT,
+  error TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, id)
+)
+"""
+
+MAX_IMPORT_BODY_BYTES = 256 * 1024
+MAX_FETCH_BYTES = 512 * 1024
+MAX_REDIRECTS = 5
+FETCH_TIMEOUT_S = 12
+BLOCKED_MESSAGE = (
+    "This link is blocked or unreadable. Paste the recipe text or a screenshot."
+)
+TARGETS_UNAVAILABLE = "targets_unavailable"
+MACRO_KEYS = ("calories", "protein_g", "carbs_g", "fat_g")
+MICRO_KEYS = ("fiber_g", "sugar_g")
+FIT_KEYS = MACRO_KEYS + MICRO_KEYS
+USDA_ENV_KEYS = ("USDA_FDC_API_KEY", "FDC_API_KEY")
+USDA_SEARCH_URL = "https://api.nal.usda.gov/fdc/v1/foods/search"
+SLOT_SHARE = {
+    "breakfast": 0.25,
+    "first": 0.25,
+    "lunch": 0.30,
+    "dinner": 0.35,
+    "snack": 0.10,
+    "post-workout": 0.25,
+    "pre-workout": 0.15,
+}
+DEFAULT_MEAL_SHARE = 0.30
+SCALE_MIN = 0.5
+SCALE_MAX = 2.0
+COMPONENT_TRIM = 0.25
+
+# Volume / count → grams. Water-like density unless a food override matches.
+_UNIT_GRAMS = {
+    "g": 1.0,
+    "gram": 1.0,
+    "grams": 1.0,
+    "kg": 1000.0,
+    "oz": 28.3495,
+    "ounce": 28.3495,
+    "ounces": 28.3495,
+    "lb": 453.592,
+    "lbs": 453.592,
+    "pound": 453.592,
+    "pounds": 453.592,
+    "ml": 1.0,
+    "milliliter": 1.0,
+    "milliliters": 1.0,
+    "l": 1000.0,
+    "liter": 1000.0,
+    "liters": 1000.0,
+    "tsp": 5.0,
+    "teaspoon": 5.0,
+    "teaspoons": 5.0,
+    "tbsp": 15.0,
+    "tablespoon": 15.0,
+    "tablespoons": 15.0,
+    "cup": 240.0,
+    "cups": 240.0,
+}
+_CUP_OVERRIDES = (
+    (("oat", "oats"), 90.0),
+    (("rice",), 185.0),
+    (("flour",), 120.0),
+    (("berry", "berries", "blueberry", "blueberries"), 150.0),
+)
+_COUNT_GRAMS = (
+    (("egg white", "egg whites"), 33.0),
+    (("egg", "eggs"), 50.0),
+    (("banana", "bananas"), 118.0),
+    (("clove", "cloves"), 3.0),
+)
+_LINE_RE = re.compile(
+    r"^\s*(?P<qty>\d+\s+\d+/\d+|\d+/\d+|\d+(?:\.\d+)?|\d*\.\d+)?"
+    r"\s*(?P<unit>kg|g|grams?|oz|ounces?|lbs?|pounds?|ml|milliliters?|"
+    r"l|liters?|tsp|teaspoons?|tbsp|tablespoons?|cups?|cloves?)?\b"
+    r"\s*(?P<name>.+?)\s*$",
+    re.I,
+)
+_QTY_KEYS = ("qty", "quantity", "count", "servings", "grams_on_hand", "quantity_g", "qty_g")
+_USDA_NUTRIENT = {
+    1008: "calories",
+    1003: "protein_g",
+    1005: "carbs_g",
+    1004: "fat_g",
+    1079: "fiber_g",
+    2000: "sugar_g",
+}
+
+
+class RecipeImportError(ValueError):
+    def __init__(self, message: str, *, error: str = "import_failed", status: int = 400):
+        super().__init__(message)
+        self.error = error
+        self.status = status
+        self.message = message
+
+
+def _iso_now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _new_id() -> str:
+    return uuid.uuid4().hex[:12]
+
+
+def _as_float(value: Any) -> Optional[float]:
+    if value is None or value == "" or isinstance(value, bool):
+        return None
+    try:
+        n = float(value)
+    except (TypeError, ValueError):
+        return None
+    if n != n:
+        return None
+    return n
+
+
+def _slug(name: str) -> str:
+    s = re.sub(r"[^a-z0-9]+", "-", (name or "").lower()).strip("-")
+    return s or f"item-{uuid.uuid4().hex[:8]}"
+
+
+def source_hash(source_key: str) -> str:
+    return hashlib.sha256((source_key or "").encode("utf-8")).hexdigest()
+
+
+def usda_api_key() -> str:
+    for key in USDA_ENV_KEYS:
+        val = (os.environ.get(key) or "").strip()
+        if val:
+            return val
+    return ""
+
+
+# ---------------------------------------------------------------- targets
+def applied_targets_from_record(rec: Optional[dict]) -> dict:
+    """Applied kcal / macros / fiber / sugar. No defaults, no coaching targets."""
+    from .agent_read import build_targets
+
+    if not isinstance(rec, dict):
+        raise RecipeImportError(
+            "Applied nutrition targets are unavailable.",
+            error=TARGETS_UNAVAILABLE,
+            status=409,
+        )
+    built, _as_of = build_targets(rec)
+    payload = rec.get("payload") if isinstance(rec.get("payload"), dict) else {}
+    kcal = _as_float(payload.get("calories"))
+    if kcal is None:
+        kcal = _as_float(built.get("kcal"))
+    macros = built.get("macros") if isinstance(built.get("macros"), dict) else {}
+    protein = _as_float(payload.get("protein_g"))
+    if protein is None:
+        protein = _as_float(macros.get("protein_g"))
+    carbs = _as_float(payload.get("carbs_g"))
+    if carbs is None:
+        carbs = _as_float(macros.get("carbs_g"))
+    fat = _as_float(payload.get("fat_g"))
+    if fat is None:
+        fat = _as_float(macros.get("fat_g"))
+    if None in (kcal, protein, carbs, fat) or kcal <= 0:
+        raise RecipeImportError(
+            "Applied nutrition targets are unavailable.",
+            error=TARGETS_UNAVAILABLE,
+            status=409,
+        )
+    fiber = _as_float(payload.get("fiber_g"))
+    if fiber is None:
+        fiber = _as_float(macros.get("fiber_g"))
+    sugar = _as_float(payload.get("sugar_g"))
+    if sugar is None:
+        sugar = _as_float(macros.get("sugar_g"))
+    return {
+        "calories": kcal,
+        "protein_g": protein,
+        "carbs_g": carbs,
+        "fat_g": fat,
+        "fiber_g": fiber,
+        "sugar_g": sugar,
+        "source": rec.get("source"),
+        "updated_at": rec.get("updated_at") or built.get("updated_at"),
+    }
+
+
+def load_applied_targets(user_id: str = "") -> dict:
+    """Live Turso targets only. File seed and default tables are unavailable."""
+    from .agent_read import read_targets_record
+
+    rec = read_targets_record(user_id)
+    source = str((rec or {}).get("source") or "")
+    if source != "turso":
+        raise RecipeImportError(
+            "Applied nutrition targets are unavailable.",
+            error=TARGETS_UNAVAILABLE,
+            status=409,
+        )
+    return applied_targets_from_record(rec)
+
+
+# ---------------------------------------------------------------- fetch / SSRF
+def _host_ips(hostname: str) -> List[str]:
+    host = (hostname or "").strip().strip("[]")
+    if not host:
+        return []
+    try:
+        ipaddress.ip_address(host)
+        return [host]
+    except ValueError:
+        pass
+    found: List[str] = []
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except socket.gaierror as exc:
+        raise RecipeImportError(BLOCKED_MESSAGE, error="blocked_link") from exc
+    for info in infos:
+        addr = info[4][0]
+        if addr not in found:
+            found.append(addr)
+    return found
+
+
+def _ip_blocked(addr: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(addr)
+    except ValueError:
+        return True
+    return bool(
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or ip.is_reserved
+        or ip.is_unspecified
+    )
+
+
+def assert_public_http_url(url: str) -> str:
+    raw = str(url or "").strip()
+    parsed = urlparse(raw)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise RecipeImportError(BLOCKED_MESSAGE, error="blocked_link")
+    host = parsed.hostname.lower()
+    if host in {"localhost", "localhost.localdomain"} or host.endswith(".localhost"):
+        raise RecipeImportError(BLOCKED_MESSAGE, error="blocked_link")
+    for addr in _host_ips(host):
+        if _ip_blocked(addr):
+            raise RecipeImportError(BLOCKED_MESSAGE, error="blocked_link")
+    return raw
+
+
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
+        return None
+
+
+def fetch_public_url(
+    url: str,
+    *,
+    opener: Optional[Callable] = None,
+    timeout: float = FETCH_TIMEOUT_S,
+) -> str:
+    """GET a public http(s) page. Private hops and blocked statuses fail closed."""
+    current = assert_public_http_url(url)
+    open_url = opener or _default_open
+    for _ in range(MAX_REDIRECTS + 1):
+        try:
+            status, headers, body, location = open_url(current, timeout)
+        except RecipeImportError:
+            raise
+        except HTTPError as exc:
+            if exc.code in (301, 302, 303, 307, 308):
+                location = exc.headers.get("Location") if exc.headers else None
+                status, headers, body = exc.code, exc.headers, b""
+            elif exc.code in (401, 403, 404, 429, 451) or exc.code >= 500:
+                raise RecipeImportError(BLOCKED_MESSAGE, error="blocked_link") from exc
+            else:
+                raise RecipeImportError(BLOCKED_MESSAGE, error="blocked_link") from exc
+        except (URLError, TimeoutError, OSError, ValueError) as exc:
+            raise RecipeImportError(BLOCKED_MESSAGE, error="blocked_link") from exc
+        if status in (301, 302, 303, 307, 308):
+            nxt = urljoin(current, str(location or (headers or {}).get("Location") or ""))
+            current = assert_public_http_url(nxt)
+            continue
+        if status >= 400 or not body:
+            raise RecipeImportError(BLOCKED_MESSAGE, error="blocked_link")
+        if isinstance(body, bytes):
+            text = body[:MAX_FETCH_BYTES].decode("utf-8", errors="replace")
+        else:
+            text = str(body)[:MAX_FETCH_BYTES]
+        if not text.strip():
+            raise RecipeImportError(BLOCKED_MESSAGE, error="blocked_link")
+        return text
+    raise RecipeImportError(BLOCKED_MESSAGE, error="blocked_link")
+
+
+def _default_open(url: str, timeout: float) -> Tuple[int, dict, bytes, Optional[str]]:
+    req = Request(url, headers={"User-Agent": "FitDashRecipeImport/1.0"})
+    opener = build_opener(_NoRedirect)
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            status = int(getattr(resp, "status", 200) or 200)
+            headers = {k: v for k, v in (resp.headers.items() if resp.headers else [])}
+            body = resp.read(MAX_FETCH_BYTES + 1)
+            return status, headers, body, headers.get("Location")
+    except HTTPError as exc:
+        headers = {k: v for k, v in (exc.headers.items() if exc.headers else [])}
+        return int(exc.code), headers, b"", headers.get("Location")
+
+
+# ---------------------------------------------------------------- extract
+class _JSONLDParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self._capture = False
+        self._buf: List[str] = []
+        self.blocks: List[str] = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag.lower() != "script":
+            return
+        attr = {str(k).lower(): str(v or "") for k, v in attrs}
+        if "ld+json" in attr.get("type", "").lower():
+            self._capture = True
+            self._buf = []
+
+    def handle_endtag(self, tag):
+        if tag.lower() == "script" and self._capture:
+            self.blocks.append("".join(self._buf))
+            self._capture = False
+            self._buf = []
+
+    def handle_data(self, data):
+        if self._capture:
+            self._buf.append(data)
+
+
+class _TextParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self._skip = 0
+        self.parts: List[str] = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag.lower() in {"script", "style", "noscript"}:
+            self._skip += 1
+        if tag.lower() in {"p", "br", "li", "div", "h1", "h2", "h3", "tr"}:
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag):
+        if tag.lower() in {"script", "style", "noscript"} and self._skip:
+            self._skip -= 1
+        if tag.lower() in {"p", "li", "div", "h1", "h2", "h3"}:
+            self.parts.append("\n")
+
+    def handle_data(self, data):
+        if not self._skip:
+            self.parts.append(data)
+
+
+def _walk_jsonld(node: Any) -> List[dict]:
+    found: List[dict] = []
+    if isinstance(node, list):
+        for item in node:
+            found.extend(_walk_jsonld(item))
+        return found
+    if not isinstance(node, dict):
+        return found
+    types = node.get("@type") or node.get("type") or ""
+    labels = [types] if isinstance(types, str) else list(types or [])
+    if any(str(t).lower() == "recipe" for t in labels):
+        found.append(node)
+    for key in ("@graph", "graph", "itemListElement"):
+        if key in node:
+            found.extend(_walk_jsonld(node.get(key)))
+    return found
+
+
+def extract_jsonld_recipe(html: str) -> Optional[dict]:
+    parser = _JSONLDParser()
+    try:
+        parser.feed(html or "")
+    except Exception:
+        return None
+    for block in parser.blocks:
+        try:
+            data = json.loads(block)
+        except (TypeError, json.JSONDecodeError):
+            continue
+        recipes = _walk_jsonld(data)
+        if recipes:
+            return _recipe_from_jsonld(recipes[0])
+    return None
+
+
+def _text_list(raw: Any) -> List[str]:
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        return [raw.strip()] if raw.strip() else []
+    out: List[str] = []
+    if isinstance(raw, list):
+        for item in raw:
+            if isinstance(item, str) and item.strip():
+                out.append(item.strip())
+            elif isinstance(item, dict):
+                text = str(item.get("text") or item.get("name") or "").strip()
+                if text:
+                    out.append(text)
+                elif item.get("itemListElement"):
+                    out.extend(_text_list(item.get("itemListElement")))
+    return out
+
+
+def _yield_servings(raw: Any) -> float:
+    if isinstance(raw, list) and raw:
+        raw = raw[0]
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        n = float(raw)
+        return n if n > 0 else 1.0
+    text = str(raw or "")
+    match = re.search(r"(\d+(?:\.\d+)?)", text)
+    if match:
+        n = float(match.group(1))
+        return n if n > 0 else 1.0
+    return 1.0
+
+
+def _recipe_from_jsonld(node: dict) -> dict:
+    ingredients = _text_list(node.get("recipeIngredient") or node.get("ingredients"))
+    steps = _text_list(node.get("recipeInstructions") or node.get("instructions"))
+    return {
+        "name": str(node.get("name") or "").strip() or "Imported recipe",
+        "yield_servings": _yield_servings(node.get("recipeYield") or node.get("yield")),
+        "ingredient_lines": ingredients,
+        "instructions": steps,
+    }
+
+
+def html_to_text(html: str) -> str:
+    parser = _TextParser()
+    try:
+        parser.feed(html or "")
+    except Exception:
+        return re.sub(r"<[^>]+>", " ", html or "")
+    text = "".join(parser.parts)
+    text = re.sub(r"[ \t]+", " ", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
+
+
+def _parse_qty(raw: Optional[str]) -> Optional[float]:
+    if not raw:
+        return None
+    text = raw.strip()
+    mixed = re.match(r"^(\d+)\s+(\d+)/(\d+)$", text)
+    if mixed:
+        den = float(mixed.group(3))
+        if den == 0:
+            return None
+        return float(mixed.group(1)) + float(mixed.group(2)) / den
+    frac = re.match(r"^(\d+)/(\d+)$", text)
+    if frac:
+        den = float(frac.group(2))
+        if den == 0:
+            return None
+        return float(frac.group(1)) / den
+    return _as_float(text)
+
+
+def grams_from_amount(qty: Optional[float], unit: str, name: str) -> Tuple[Optional[float], bool]:
+    """Return (grams, estimated). Count/volume conversions are estimated."""
+    if qty is None or qty <= 0:
+        return None, True
+    token = (unit or "").strip().lower()
+    food = (name or "").lower()
+    if token in ("g", "gram", "grams"):
+        return qty, False
+    if token in _UNIT_GRAMS:
+        grams = qty * _UNIT_GRAMS[token]
+        estimated = token not in {"g", "gram", "grams", "kg"}
+        if token in {"cup", "cups"}:
+            for keys, cup_g in _CUP_OVERRIDES:
+                if any(k in food for k in keys):
+                    grams = qty * cup_g
+                    break
+        return round(grams, 1), estimated
+    if not token:
+        for keys, each_g in _COUNT_GRAMS:
+            if any(k in food for k in keys):
+                return round(qty * each_g, 1), True
+        return None, True
+    return None, True
+
+
+def _looks_like_ingredient_line(line: str) -> bool:
+    text = str(line or "").strip().lstrip("-*•").strip()
+    match = _LINE_RE.match(text)
+    if not match:
+        return False
+    return bool(match.group("qty") or match.group("unit"))
+
+
+def parse_ingredient_line(line: str) -> dict:
+    text = str(line or "").strip().lstrip("-*•").strip()
+    match = _LINE_RE.match(text)
+    qty = _parse_qty(match.group("qty") if match else None)
+    unit = (match.group("unit") if match else "") or ""
+    name = (match.group("name") if match else text).strip(" ,.-")
+    grams, estimated = grams_from_amount(qty, unit, name)
+    return {
+        "raw": text,
+        "name": name or text,
+        "qty": qty,
+        "unit": unit or None,
+        "grams": grams,
+        "grams_estimated": estimated or grams is None,
+    }
+
+
+def parse_plain_recipe_text(text: str) -> Optional[dict]:
+    blob = str(text or "").strip()
+    if not blob:
+        return None
+    lines = [ln.strip() for ln in blob.splitlines()]
+    name = ""
+    ingredients: List[str] = []
+    steps: List[str] = []
+    mode = ""
+    yield_servings = 1.0
+    for ln in lines:
+        if not ln:
+            continue
+        low = ln.lower().rstrip(":")
+        if low in {"ingredients", "ingredient"}:
+            mode = "ing"
+            continue
+        if low in {"instructions", "instruction", "method", "directions", "steps"}:
+            mode = "steps"
+            continue
+        yld = re.search(r"(?:serves|yield|makes)\s*:?\s*(\d+(?:\.\d+)?)", ln, re.I)
+        if yld:
+            yield_servings = float(yld.group(1)) or 1.0
+            continue
+        if not name and mode == "" and not _looks_like_ingredient_line(ln):
+            name = ln[:80]
+            continue
+        if mode == "steps" or (mode == "" and re.match(r"^\d+[\).]", ln)):
+            steps.append(re.sub(r"^\d+[\).]\s*", "", ln))
+            continue
+        if mode == "ing" or _looks_like_ingredient_line(ln):
+            ingredients.append(ln)
+            mode = mode or "ing"
+    if not ingredients:
+        return None
+    if not steps:
+        steps = ["Cook the listed ingredients together until they are one dish."]
+    return {
+        "name": name or "Imported recipe",
+        "yield_servings": yield_servings if yield_servings > 0 else 1.0,
+        "ingredient_lines": ingredients,
+        "instructions": steps,
+    }
+
+
+def parse_recipe_with_llm(
+    text: str,
+    *,
+    user_id: str = "",
+    chat: Optional[Callable] = None,
+) -> dict:
+    from .grok_ask import GrokAskError, chat_completions
+
+    caller = chat or chat_completions
+    prompt = (
+        "Extract a recipe as JSON only with keys name, yield_servings, "
+        "ingredients (array of strings with amounts), instructions (array of strings). "
+        "Do not invent ingredients.\n\n"
+        + (text or "")[:12000]
+    )
+    try:
+        result = caller(
+            [{"role": "user", "content": prompt}],
+            max_tokens=1200,
+            temperature=0.1,
+            user_id=user_id or None,
+        )
+    except GrokAskError as exc:
+        raise RecipeImportError(
+            str(exc) or "Recipe parse is unavailable.",
+            error=getattr(exc, "kind", "") or "llm_parse_failed",
+            status=int(getattr(exc, "status", 0) or 502),
+        ) from exc
+    answer = ""
+    if isinstance(result, dict):
+        answer = str(result.get("answer") or "")
+    else:
+        answer = str(result or "")
+    blob = answer.strip()
+    if blob.startswith("```"):
+        blob = re.sub(r"^```(?:json)?", "", blob).strip()
+        blob = re.sub(r"```$", "", blob).strip()
+    try:
+        data = json.loads(blob)
+    except json.JSONDecodeError as exc:
+        parsed = parse_plain_recipe_text(answer)
+        if parsed:
+            return parsed
+        raise RecipeImportError(
+            "Could not parse the recipe. Paste the recipe text or a screenshot.",
+            error="unreadable",
+        ) from exc
+    if not isinstance(data, dict):
+        raise RecipeImportError(
+            "Could not parse the recipe. Paste the recipe text or a screenshot.",
+            error="unreadable",
+        )
+    ingredients = _text_list(data.get("ingredients") or data.get("ingredient_lines"))
+    steps = _text_list(data.get("instructions") or data.get("steps"))
+    if not ingredients:
+        raise RecipeImportError(
+            "Could not parse the recipe. Paste the recipe text or a screenshot.",
+            error="unreadable",
+        )
+    return {
+        "name": str(data.get("name") or "").strip() or "Imported recipe",
+        "yield_servings": _yield_servings(data.get("yield_servings") or data.get("servings")),
+        "ingredient_lines": ingredients,
+        "instructions": steps
+        or ["Cook the listed ingredients together until they are one dish."],
+    }
+
+
+def extract_recipe(
+    *,
+    html: str = "",
+    text: str = "",
+    user_id: str = "",
+    chat: Optional[Callable] = None,
+) -> Tuple[dict, str, str]:
+    """Return (parsed, stage, raw_extract). JSON-LD, then text, then LLM."""
+    if html:
+        jsonld = extract_jsonld_recipe(html)
+        if jsonld and jsonld.get("ingredient_lines"):
+            return jsonld, "jsonld", html[:MAX_FETCH_BYTES]
+        page_text = html_to_text(html)
+        parsed = parse_plain_recipe_text(page_text)
+        if parsed:
+            return parsed, "page_text", page_text
+        llm = parse_recipe_with_llm(page_text or html, user_id=user_id, chat=chat)
+        return llm, "llm", page_text or html[:MAX_FETCH_BYTES]
+    parsed = parse_plain_recipe_text(text)
+    if parsed:
+        return parsed, "plain_text", text
+    llm = parse_recipe_with_llm(text, user_id=user_id, chat=chat)
+    return llm, "llm", text
+
+
+# ---------------------------------------------------------------- match / USDA
+def _norm_name(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", (name or "").lower()).strip()
+
+
+def _inventory_rows(inventory: Optional[dict]) -> List[dict]:
+    ings = (inventory or {}).get("ingredients") if isinstance(inventory, dict) else None
+    if not isinstance(ings, list):
+        return []
+    return [row for row in ings if isinstance(row, dict)]
+
+
+def match_pantry_or_nourish(
+    name: str,
+    inventory: Optional[dict],
+    nourish_foods: Optional[Sequence[dict]] = None,
+) -> Tuple[Optional[dict], str]:
+    want = _norm_name(name)
+    if not want:
+        return None, ""
+    best = None
+    best_score = 0
+    for row in _inventory_rows(inventory):
+        have = _norm_name(str(row.get("name") or ""))
+        iid = _norm_name(str(row.get("id") or "").replace("-", " "))
+        score = 0
+        if want == have or want == iid:
+            score = 100
+        elif have and (want in have or have in want):
+            score = 80
+        elif iid and (want in iid or iid in want):
+            score = 70
+        if score > best_score:
+            best = row
+            best_score = score
+    if best is not None and best_score >= 70:
+        return dict(best), "matched"
+    for food in nourish_foods or []:
+        if not isinstance(food, dict):
+            continue
+        have = _norm_name(str(food.get("name") or ""))
+        iid = _norm_name(str(food.get("id") or "").replace("-", " "))
+        if want == have or want == iid or (have and (want in have or have in want)):
+            return dict(food), "matched"
+    return None, ""
+
+
+def _nourish_foods() -> List[dict]:
+    from .recipe_store import load_nourish_doc
+
+    foods = load_nourish_doc().get("foods") or []
+    return [f for f in foods if isinstance(f, dict)]
+
+
+def _macro_value(row: Optional[dict], key: str) -> Optional[float]:
+    if not isinstance(row, dict) or key not in row:
+        return None
+    if row.get(key) is None or row.get(key) == "":
+        return None
+    return _as_float(row.get(key))
+
+
+def usda_food_to_ingredient(food: dict, name: str) -> dict:
+    """Map a FoodData Central food (nutrients per 100 g) onto a pantry-shaped row."""
+    nutrients = {}
+    for item in food.get("foodNutrients") or []:
+        if not isinstance(item, dict):
+            continue
+        nid = item.get("nutrientId") or item.get("nutrientNumber") or item.get("id")
+        try:
+            nid = int(nid)
+        except (TypeError, ValueError):
+            continue
+        key = _USDA_NUTRIENT.get(nid)
+        if not key:
+            continue
+        val = _as_float(item.get("value") if "value" in item else item.get("amount"))
+        if val is None:
+            continue
+        nutrients[key] = val
+    row = {
+        "id": _slug(name),
+        "name": name,
+        "serving_g": 100.0,
+        "serving_label": "100g",
+        "fdc_id": food.get("fdcId") or food.get("fdc_id"),
+        "category": "other",
+    }
+    for key in FIT_KEYS:
+        if key in nutrients:
+            row[key] = nutrients[key]
+    return row
+
+
+def lookup_usda(
+    name: str,
+    *,
+    api_key: str = "",
+    search: Optional[Callable] = None,
+) -> Optional[dict]:
+    key = (api_key or usda_api_key()).strip()
+    if search is None and not key:
+        return None
+    if search is not None:
+        food = search(name)
+        return food if isinstance(food, dict) else None
+    from urllib.parse import urlencode
+    from urllib.request import urlopen
+
+    qs = urlencode({"query": name, "pageSize": 1, "api_key": key})
+    try:
+        with urlopen(f"{USDA_SEARCH_URL}?{qs}", timeout=8) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        return None
+    foods = payload.get("foods") if isinstance(payload, dict) else None
+    if not isinstance(foods, list) or not foods or not isinstance(foods[0], dict):
+        return None
+    return foods[0]
+
+
+def resolve_ingredient_line(
+    parsed_line: dict,
+    inventory: Optional[dict],
+    *,
+    nourish_foods: Optional[Sequence[dict]] = None,
+    usda_search: Optional[Callable] = None,
+    api_key: str = "",
+) -> dict:
+    name = str(parsed_line.get("name") or parsed_line.get("raw") or "").strip()
+    grams = _as_float(parsed_line.get("grams"))
+    matched, flag = match_pantry_or_nourish(name, inventory, nourish_foods)
+    nutrition = matched
+    source_flag = flag
+    usda_food = None
+    if nutrition is None:
+        usda_food = lookup_usda(name, api_key=api_key, search=usda_search)
+        if usda_food:
+            nutrition = usda_food_to_ingredient(usda_food, name)
+            source_flag = "usda"
+        else:
+            nutrition = {"id": _slug(name), "name": name, "serving_g": 100.0}
+            source_flag = "estimated"
+    iid = str((nutrition or {}).get("id") or _slug(name)).strip()
+    pantry_row = None
+    for row in _inventory_rows(inventory):
+        if str(row.get("id") or "") == iid or _norm_name(str(row.get("name") or "")) == _norm_name(
+            str((nutrition or {}).get("name") or name)
+        ):
+            pantry_row = row
+            break
+    line = {
+        "ingredient_id": iid,
+        "name": str((nutrition or {}).get("name") or name),
+        "raw": parsed_line.get("raw") or name,
+        "grams_batch": grams,
+        "grams_estimated": bool(parsed_line.get("grams_estimated") or grams is None),
+        "match": source_flag,
+        "new_ingredient": pantry_row is None,
+        "nutrition": {
+            k: _macro_value(nutrition, k) for k in list(FIT_KEYS) + ["serving_g", "sodium_mg"]
+        },
+    }
+    if pantry_row is not None:
+        line["pantry"] = pantry_check_line(pantry_row, grams)
+    else:
+        line["pantry"] = {
+            "status": "new",
+            "qty": None,
+            "unit": None,
+            "pantry_deducted_g": None,
+        }
+    return line
+
+
+def _pantry_qty(ing: dict) -> Optional[float]:
+    for key in _QTY_KEYS:
+        if key not in ing:
+            continue
+        n = _as_float(ing.get(key))
+        if n is None:
+            if ing.get(key) not in (None, ""):
+                return None
+            continue
+        return n if n >= 0 else None
+    return None
+
+
+def pantry_check_line(ing: dict, grams_needed: Optional[float]) -> dict:
+    """Never subtract a unitless pantry qty from recipe grams."""
+    qty = _pantry_qty(ing)
+    unit = ing.get("unit")
+    unit_txt = str(unit).strip() if unit not in (None, "") else ""
+    if qty is not None and not unit_txt:
+        return {
+            "status": "check",
+            "qty": qty,
+            "unit": None,
+            "pantry_deducted_g": None,
+            "reason": "have (qty unknown unit), check",
+        }
+    deducted = None
+    status = "ok"
+    if qty is not None and unit_txt.lower() in {"g", "gram", "grams"} and grams_needed:
+        deducted = min(float(grams_needed), float(qty))
+        status = "ok"
+    elif qty is None:
+        status = "check"
+    return {
+        "status": status,
+        "qty": qty,
+        "unit": unit_txt or None,
+        "pantry_deducted_g": deducted,
+    }
+
+
+# ---------------------------------------------------------------- macros / fit
+def _scale_nutrient(per_serving_g: Optional[float], grams: Optional[float], serving_g: Optional[float]) -> Optional[float]:
+    if per_serving_g is None or grams is None or not serving_g:
+        return None
+    return per_serving_g * (grams / serving_g)
+
+
+def line_macros_honest(line: dict, nutrition: Optional[dict], yield_servings: float) -> dict:
+    """Per-serving macros. Missing nutrients stay None, never 0."""
+    from .recipe_store import _line_macros
+
+    yld = yield_servings if yield_servings > 0 else 1.0
+    honest = _line_macros(line, nutrition, yld, honest_missing=True)
+    return honest
+
+
+def compute_preview_macros(lines: Sequence[dict], yield_servings: float) -> dict:
+    yld = yield_servings if yield_servings > 0 else 1.0
+    per: Dict[str, Optional[float]] = {k: 0.0 for k in FIT_KEYS}
+    missing: List[str] = []
+    estimated = False
+    resolved = []
+    for line in lines:
+        nutrition = line.get("nutrition") if isinstance(line.get("nutrition"), dict) else {}
+        serving_g = _as_float(nutrition.get("serving_g")) or 100.0
+        grams_batch = _as_float(line.get("grams_batch"))
+        grams_serving = round(grams_batch / yld, 1) if grams_batch else None
+        macros = {}
+        line_missing = []
+        for key in FIT_KEYS:
+            val = _macro_value(nutrition, key)
+            scaled = _scale_nutrient(val, grams_serving, serving_g)
+            macros[key] = None if scaled is None else round(scaled, 1)
+            if scaled is None:
+                line_missing.append(key)
+                if key not in missing:
+                    missing.append(key)
+                per[key] = None
+            elif per[key] is not None:
+                per[key] = round(float(per[key]) + scaled, 1)
+        if line.get("match") == "estimated" or line.get("grams_estimated"):
+            estimated = True
+        row = dict(line)
+        row["grams_per_serving"] = grams_serving
+        row["macros_per_serving"] = macros
+        row["missing_macros"] = line_missing
+        resolved.append(row)
+    batch = {}
+    for key in FIT_KEYS:
+        batch[key] = None if per[key] is None else round(float(per[key]) * yld, 1)
+    return {
+        "ingredients": resolved,
+        "macros_per_serving": per,
+        "macros_batch": batch,
+        "missing_macros": missing,
+        "estimated": estimated,
+        "yield_servings": yld,
+    }
+
+
+def _meal_budget(targets: dict, slot: str = "") -> dict:
+    share = SLOT_SHARE.get(str(slot or "").strip().lower(), DEFAULT_MEAL_SHARE)
+    out = {}
+    for key in FIT_KEYS:
+        val = targets.get(key)
+        out[key] = None if val is None else float(val) * share
+    out["share"] = share
+    return out
+
+
+def fit_lines_to_targets(
+    lines: Sequence[dict],
+    targets: dict,
+    *,
+    yield_servings: float = 1.0,
+    slot: str = "",
+) -> Tuple[List[dict], List[dict]]:
+    """Scale portions toward the live meal budget. Records what changed."""
+    budget = _meal_budget(targets, slot)
+    preview = compute_preview_macros(lines, yield_servings)
+    protein = preview["macros_per_serving"].get("protein_g")
+    kcal = preview["macros_per_serving"].get("calories")
+    factor = 1.0
+    if protein and budget.get("protein_g"):
+        factor = float(budget["protein_g"]) / float(protein)
+    elif kcal and budget.get("calories"):
+        factor = float(budget["calories"]) / float(kcal)
+    factor = max(SCALE_MIN, min(SCALE_MAX, factor))
+    changes: List[dict] = []
+    fitted: List[dict] = []
+    for line in lines:
+        row = dict(line)
+        grams = _as_float(row.get("grams_batch"))
+        if grams and abs(factor - 1.0) > 0.02:
+            new_g = round(grams * factor, 1)
+            changes.append(
+                {
+                    "ingredient_id": row.get("ingredient_id"),
+                    "name": row.get("name"),
+                    "from_g": grams,
+                    "to_g": new_g,
+                    "reason": "scaled to live targets",
+                }
+            )
+            row["grams_batch"] = new_g
+        fitted.append(row)
+    preview = compute_preview_macros(fitted, yield_servings)
+    fat = preview["macros_per_serving"].get("fat_g")
+    if fat and budget.get("fat_g") and fat > float(budget["fat_g"]) * 1.05:
+        fitted, extra = _trim_component(fitted, "fat_g", yield_servings)
+        changes.extend(extra)
+        preview = compute_preview_macros(fitted, yield_servings)
+    carbs = preview["macros_per_serving"].get("carbs_g")
+    if carbs and budget.get("carbs_g") and carbs > float(budget["carbs_g"]) * 1.15:
+        fitted, extra = _trim_component(fitted, "carbs_g", yield_servings)
+        changes.extend(extra)
+    return fitted, changes
+
+
+def _trim_component(
+    lines: List[dict], nutrient: str, yield_servings: float
+) -> Tuple[List[dict], List[dict]]:
+    best_i = None
+    best_density = -1.0
+    for i, line in enumerate(lines):
+        nutrition = line.get("nutrition") if isinstance(line.get("nutrition"), dict) else {}
+        serving_g = _as_float(nutrition.get("serving_g")) or 100.0
+        val = _macro_value(nutrition, nutrient)
+        grams = _as_float(line.get("grams_batch"))
+        if val is None or not grams or serving_g <= 0:
+            continue
+        density = val / serving_g
+        if density > best_density:
+            best_density = density
+            best_i = i
+    if best_i is None:
+        return lines, []
+    row = dict(lines[best_i])
+    grams = float(row["grams_batch"])
+    new_g = round(grams * (1.0 - COMPONENT_TRIM), 1)
+    if new_g <= 0 or new_g == grams:
+        return lines, []
+    out = list(lines)
+    out[best_i] = {**row, "grams_batch": new_g}
+    change = {
+        "ingredient_id": row.get("ingredient_id"),
+        "name": row.get("name"),
+        "from_g": grams,
+        "to_g": new_g,
+        "reason": f"lower {nutrient} toward live targets",
+    }
+    return out, [change]
+
+
+def fiber_sugar_day_check(preview_macros: dict, targets: dict) -> dict:
+    notes = []
+    out = {}
+    for key, label in (("fiber_g", "fiber"), ("sugar_g", "sugar")):
+        got = (preview_macros or {}).get(key)
+        limit = targets.get(key)
+        if got is None:
+            out[key] = {"status": "missing", "value": None, "daily_target": limit}
+            notes.append(f"{label} missing on one or more lines")
+            continue
+        if limit is None:
+            out[key] = {"status": "target_missing", "value": got, "daily_target": None}
+            continue
+        status = "ok"
+        if key == "sugar_g" and got > float(limit):
+            status = "over_daily"
+        if key == "fiber_g" and got > float(limit):
+            status = "over_daily"
+        out[key] = {"status": status, "value": got, "daily_target": limit}
+    return {"checks": out, "notes": notes}
+
+
+# ---------------------------------------------------------------- store
+def _turso():
+    from .turso_http import connect, turso_enabled
+
+    return connect, turso_enabled
+
+
+class MemoryImportStore:
+    def __init__(self) -> None:
+        self.rows: Dict[Tuple[str, str], dict] = {}
+
+    def ensure(self) -> None:
+        return None
+
+    def put(self, row: dict) -> dict:
+        key = (str(row["user_id"]), str(row["id"]))
+        self.rows[key] = dict(row)
+        return dict(row)
+
+    def get(self, user_id: str, import_id: str) -> Optional[dict]:
+        row = self.rows.get((str(user_id), str(import_id)))
+        return dict(row) if row else None
+
+    def find_hash(self, user_id: str, digest: str) -> Optional[dict]:
+        for (uid, _iid), row in self.rows.items():
+            if uid == str(user_id) and row.get("source_hash") == digest:
+                return dict(row)
+        return None
+
+
+class TursoImportStore:
+    def ensure(self) -> None:
+        connect, turso_enabled = _turso()
+        if not turso_enabled():
+            return
+        with connect() as conn:
+            conn.execute(ENSURE_RECIPE_IMPORTS_SQL)
+
+    def put(self, row: dict) -> dict:
+        connect, turso_enabled = _turso()
+        if not turso_enabled():
+            raise RuntimeError("turso env missing")
+        self.ensure()
+        with connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO nutrition_recipe_imports(
+                  user_id, id, source_key, source_hash, extraction_stage, status,
+                  source, raw_extract, parsed_result, error, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(user_id, id) DO UPDATE SET
+                  source_key = excluded.source_key,
+                  source_hash = excluded.source_hash,
+                  extraction_stage = excluded.extraction_stage,
+                  status = excluded.status,
+                  source = excluded.source,
+                  raw_extract = excluded.raw_extract,
+                  parsed_result = excluded.parsed_result,
+                  error = excluded.error,
+                  updated_at = excluded.updated_at
+                """,
+                (
+                    row["user_id"],
+                    row["id"],
+                    row["source_key"],
+                    row["source_hash"],
+                    row["extraction_stage"],
+                    row["status"],
+                    row.get("source"),
+                    row.get("raw_extract"),
+                    row.get("parsed_result"),
+                    row.get("error"),
+                    row["created_at"],
+                    row["updated_at"],
+                ),
+            )
+        return row
+
+    def get(self, user_id: str, import_id: str) -> Optional[dict]:
+        connect, turso_enabled = _turso()
+        if not turso_enabled():
+            return None
+        self.ensure()
+        with connect() as conn:
+            row = conn.execute(
+                """
+                SELECT user_id, id, source_key, source_hash, extraction_stage, status,
+                       source, raw_extract, parsed_result, error, created_at, updated_at
+                FROM nutrition_recipe_imports
+                WHERE user_id = ? AND id = ?
+                """,
+                (user_id, import_id),
+            ).fetchone()
+        return _row_to_import(row)
+
+    def find_hash(self, user_id: str, digest: str) -> Optional[dict]:
+        connect, turso_enabled = _turso()
+        if not turso_enabled():
+            return None
+        self.ensure()
+        with connect() as conn:
+            row = conn.execute(
+                """
+                SELECT user_id, id, source_key, source_hash, extraction_stage, status,
+                       source, raw_extract, parsed_result, error, created_at, updated_at
+                FROM nutrition_recipe_imports
+                WHERE user_id = ? AND source_hash = ?
+                ORDER BY updated_at DESC
+                """,
+                (user_id, digest),
+            ).fetchone()
+        return _row_to_import(row)
+
+
+def _row_to_import(row: Any) -> Optional[dict]:
+    if not row:
+        return None
+    if isinstance(row, dict):
+        return dict(row)
+    keys = (
+        "user_id",
+        "id",
+        "source_key",
+        "source_hash",
+        "extraction_stage",
+        "status",
+        "source",
+        "raw_extract",
+        "parsed_result",
+        "error",
+        "created_at",
+        "updated_at",
+    )
+    try:
+        return {keys[i]: row[i] for i in range(len(keys))}
+    except Exception:
+        return None
+
+
+def default_store():
+    _connect, turso_enabled = _turso()
+    if turso_enabled():
+        return TursoImportStore()
+    return MemoryImportStore()
+
+
+# ---------------------------------------------------------------- preview / save
+def _source_key(body: dict) -> str:
+    url = str(body.get("url") or "").strip()
+    if url:
+        return url
+    text = str(body.get("text") or body.get("pasted_text") or "").strip()
+    if text:
+        return "text:" + source_hash(text)
+    raise RecipeImportError(
+        "Provide a recipe link or pasted text.",
+        error="missing_source",
+    )
+
+
+def build_preview(
+    user_id: str,
+    body: dict,
+    *,
+    inventory: Optional[dict] = None,
+    targets_record: Optional[dict] = None,
+    store=None,
+    fetch: Optional[Callable] = None,
+    usda_search: Optional[Callable] = None,
+    chat: Optional[Callable] = None,
+    nourish_foods: Optional[Sequence[dict]] = None,
+) -> dict:
+    uid = str(user_id or "").strip()
+    if not uid:
+        raise RecipeImportError("user_id required", error="auth_required", status=401)
+    payload = body if isinstance(body, dict) else {}
+    encoded = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    if len(encoded) > MAX_IMPORT_BODY_BYTES:
+        raise RecipeImportError("Request body too large.", error="body_too_large", status=413)
+
+    if targets_record is None:
+        targets = load_applied_targets(uid)
+    else:
+        targets = applied_targets_from_record(targets_record)
+
+    store = store or default_store()
+    foods = list(nourish_foods) if nourish_foods is not None else _nourish_foods()
+    inv = inventory if isinstance(inventory, dict) else {"ingredients": []}
+
+    # Edited preview rescale: client sends lines back.
+    if isinstance(payload.get("ingredients"), list) and payload.get("import_id"):
+        return _preview_from_edits(uid, payload, inv, targets, store, foods, usda_search)
+
+    key = _source_key(payload)
+    digest = source_hash(key)
+    url = str(payload.get("url") or "").strip()
+    cached = None
+    if not payload.get("refresh") and hasattr(store, "find_hash"):
+        cached = store.find_hash(uid, digest)
+    parsed = None
+    stage = ""
+    raw = ""
+    import_id = ""
+    created_at = ""
+    from_cache = False
+    if cached and cached.get("parsed_result"):
+        try:
+            parsed_cached = json.loads(cached["parsed_result"])
+        except (TypeError, json.JSONDecodeError):
+            parsed_cached = None
+        if isinstance(parsed_cached, dict) and isinstance(parsed_cached.get("parsed"), dict):
+            parsed = parsed_cached["parsed"]
+            stage = str(cached.get("extraction_stage") or parsed_cached.get("extraction_stage") or "")
+            raw = str(cached.get("raw_extract") or "")
+            import_id = str(cached.get("id") or "")
+            created_at = str(cached.get("created_at") or "")
+            from_cache = True
+    if parsed is None:
+        html = ""
+        text = str(payload.get("text") or payload.get("pasted_text") or "")
+        if url:
+            html = fetch_public_url(url, opener=fetch)
+        parsed, stage, raw = extract_recipe(html=html, text=text, user_id=uid, chat=chat)
+    lines = []
+    for raw_line in parsed.get("ingredient_lines") or []:
+        parsed_line = parse_ingredient_line(raw_line)
+        lines.append(
+            resolve_ingredient_line(
+                parsed_line,
+                inv,
+                nourish_foods=foods,
+                usda_search=usda_search,
+            )
+        )
+    yld = float(parsed.get("yield_servings") or 1.0) or 1.0
+    slot = str(payload.get("slot") or payload.get("meal_slot") or "")
+    fitted, changes = fit_lines_to_targets(lines, targets, yield_servings=yld, slot=slot)
+    macros = compute_preview_macros(fitted, yld)
+    day = fiber_sugar_day_check(macros["macros_per_serving"], targets)
+    now = _iso_now()
+    if not import_id:
+        import_id = _new_id()
+    preview = {
+        "import_id": import_id,
+        "name": parsed.get("name") or "Imported recipe",
+        "yield_servings": yld,
+        "instructions": list(parsed.get("instructions") or []),
+        "ingredients": macros["ingredients"],
+        "macros_per_serving": macros["macros_per_serving"],
+        "macros_batch": macros["macros_batch"],
+        "missing_macros": macros["missing_macros"],
+        "estimated": macros["estimated"],
+        "changes": changes,
+        "targets": {
+            "calories": targets["calories"],
+            "protein_g": targets["protein_g"],
+            "carbs_g": targets["carbs_g"],
+            "fat_g": targets["fat_g"],
+            "fiber_g": targets.get("fiber_g"),
+            "sugar_g": targets.get("sugar_g"),
+            "slot": slot or None,
+            "source": targets.get("source"),
+        },
+        "day_check": day,
+        "source_url": url or None,
+        "extraction_stage": stage,
+        "wrote_recipe": False,
+        "wrote_food_log": False,
+        "wrote_stock": False,
+    }
+    row = {
+        "user_id": uid,
+        "id": import_id,
+        "source_key": key,
+        "source_hash": digest,
+        "extraction_stage": stage,
+        "status": "preview",
+        "source": json.dumps({"url": url or None, "kind": "url" if url else "text"}),
+        "raw_extract": raw,
+        "parsed_result": json.dumps({"preview": preview, "parsed": parsed}, separators=(",", ":")),
+        "error": None,
+        "created_at": created_at or now,
+        "updated_at": now,
+    }
+    store.put(row)
+    return {"ok": True, "cached": from_cache, "preview": preview}
+
+
+def _preview_from_edits(uid, payload, inv, targets, store, foods, usda_search) -> dict:
+    import_id = str(payload.get("import_id") or "").strip()
+    existing = store.get(uid, import_id) if import_id else None
+    lines = []
+    for raw in payload.get("ingredients") or []:
+        if not isinstance(raw, dict):
+            continue
+        if raw.get("nutrition") and raw.get("ingredient_id"):
+            line = dict(raw)
+            iid = str(line.get("ingredient_id") or "")
+            pantry_row = None
+            for row in _inventory_rows(inv):
+                if str(row.get("id") or "") == iid:
+                    pantry_row = row
+                    break
+            grams = _as_float(line.get("grams_batch") or line.get("grams"))
+            line["grams_batch"] = grams
+            line["pantry"] = (
+                pantry_check_line(pantry_row, grams)
+                if pantry_row is not None
+                else {"status": "new", "qty": None, "unit": None, "pantry_deducted_g": None}
+            )
+            lines.append(line)
+            continue
+        parsed_line = parse_ingredient_line(
+            str(raw.get("raw") or raw.get("name") or "")
+        )
+        if raw.get("grams_batch") or raw.get("grams"):
+            parsed_line["grams"] = _as_float(raw.get("grams_batch") or raw.get("grams"))
+            parsed_line["grams_estimated"] = False
+        lines.append(
+            resolve_ingredient_line(
+                parsed_line, inv, nourish_foods=foods, usda_search=usda_search
+            )
+        )
+    yld = _as_float(payload.get("yield_servings")) or 1.0
+    slot = str(payload.get("slot") or payload.get("meal_slot") or "")
+    fitted, changes = fit_lines_to_targets(lines, targets, yield_servings=yld, slot=slot)
+    macros = compute_preview_macros(fitted, yld)
+    preview = {
+        "import_id": import_id or _new_id(),
+        "name": str(payload.get("name") or "Imported recipe"),
+        "yield_servings": yld,
+        "instructions": list(payload.get("instructions") or []),
+        "ingredients": macros["ingredients"],
+        "macros_per_serving": macros["macros_per_serving"],
+        "macros_batch": macros["macros_batch"],
+        "missing_macros": macros["missing_macros"],
+        "estimated": macros["estimated"],
+        "changes": changes,
+        "targets": {
+            "calories": targets["calories"],
+            "protein_g": targets["protein_g"],
+            "carbs_g": targets["carbs_g"],
+            "fat_g": targets["fat_g"],
+            "fiber_g": targets.get("fiber_g"),
+            "sugar_g": targets.get("sugar_g"),
+            "slot": slot or None,
+            "source": targets.get("source"),
+        },
+        "day_check": fiber_sugar_day_check(macros["macros_per_serving"], targets),
+        "source_url": payload.get("source_url"),
+        "extraction_stage": "edit",
+        "wrote_recipe": False,
+        "wrote_food_log": False,
+        "wrote_stock": False,
+    }
+    now = _iso_now()
+    row = {
+        "user_id": uid,
+        "id": preview["import_id"],
+        "source_key": (existing or {}).get("source_key") or f"edit:{preview['import_id']}",
+        "source_hash": (existing or {}).get("source_hash") or source_hash(preview["import_id"]),
+        "extraction_stage": "edit",
+        "status": "preview",
+        "source": (existing or {}).get("source"),
+        "raw_extract": (existing or {}).get("raw_extract"),
+        "parsed_result": json.dumps({"preview": preview}, separators=(",", ":")),
+        "error": None,
+        "created_at": (existing or {}).get("created_at") or now,
+        "updated_at": now,
+    }
+    store.put(row)
+    return {"ok": True, "cached": False, "preview": preview}
+
+
+def _pantry_row_from_line(line: dict) -> dict:
+    nutrition = line.get("nutrition") if isinstance(line.get("nutrition"), dict) else {}
+    name = str(line.get("name") or line.get("ingredient_id") or "ingredient")
+    row = {
+        "id": str(line.get("ingredient_id") or _slug(name)),
+        "name": name,
+        "category": "other",
+        "serving_g": _as_float(nutrition.get("serving_g")) or 100.0,
+        "serving_label": "100g",
+        "in_stock": False,
+        "stock": "out",
+    }
+    for key in list(FIT_KEYS) + ["sodium_mg"]:
+        val = _macro_value(nutrition, key)
+        if val is not None:
+            row[key] = val
+    if nutrition.get("fdc_id"):
+        row["fdc_id"] = nutrition.get("fdc_id")
+    return row
+
+
+def add_new_ingredients_out_of_stock(inventory: dict, lines: Sequence[dict]) -> Tuple[dict, List[str]]:
+    """Append unmatched ingredients as out-of-stock. Does not change existing stock."""
+    from copy import deepcopy
+
+    inv = deepcopy(inventory) if isinstance(inventory, dict) else {"ingredients": []}
+    ingredients = inv.setdefault("ingredients", [])
+    by_id = {
+        str(row.get("id") or ""): row
+        for row in ingredients
+        if isinstance(row, dict) and row.get("id")
+    }
+    added: List[str] = []
+    for line in lines or []:
+        if not isinstance(line, dict):
+            continue
+        iid = str(line.get("ingredient_id") or "").strip()
+        if not iid or iid in by_id:
+            continue
+        row = _pantry_row_from_line(line)
+        ingredients.append(row)
+        by_id[iid] = row
+        added.append(iid)
+    return inv, added
+
+
+def save_import(
+    user_id: str,
+    body: dict,
+    *,
+    inventory: Optional[dict] = None,
+    store=None,
+    upsert: Optional[Callable] = None,
+    persist_inventory: Optional[Callable] = None,
+) -> dict:
+    uid = str(user_id or "").strip()
+    if not uid:
+        raise RecipeImportError("user_id required", error="auth_required", status=401)
+    payload = body if isinstance(body, dict) else {}
+    encoded = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    if len(encoded) > MAX_IMPORT_BODY_BYTES:
+        raise RecipeImportError("Request body too large.", error="body_too_large", status=413)
+    preview = payload.get("preview") if isinstance(payload.get("preview"), dict) else payload
+    instructions = preview.get("instructions") or payload.get("instructions") or []
+    ingredients_in = preview.get("ingredients") or payload.get("ingredients") or []
+    if not ingredients_in:
+        raise RecipeImportError("Edited preview is missing ingredients.", error="bad_request")
+    inv = inventory if isinstance(inventory, dict) else {"ingredients": []}
+    lines = []
+    for raw in ingredients_in:
+        if not isinstance(raw, dict):
+            continue
+        iid = str(raw.get("ingredient_id") or "").strip()
+        grams = _as_float(raw.get("grams_batch") or raw.get("grams"))
+        if not iid or not grams:
+            continue
+        lines.append(
+            {
+                "ingredient_id": iid,
+                "name": str(raw.get("name") or iid),
+                "grams_batch": grams,
+                "nutrition": raw.get("nutrition") if isinstance(raw.get("nutrition"), dict) else {},
+                "match": raw.get("match"),
+            }
+        )
+    if not lines:
+        raise RecipeImportError("Edited preview is missing grams.", error="bad_request")
+    updated_inv, added = add_new_ingredients_out_of_stock(inv, ingredients_in)
+    recipe_body = {
+        "name": str(preview.get("name") or payload.get("name") or "Imported recipe"),
+        "yield_servings": _as_float(preview.get("yield_servings") or payload.get("yield_servings"))
+        or 1.0,
+        "ingredients": [
+            {"ingredient_id": ln["ingredient_id"], "grams_batch": ln["grams_batch"], "name": ln["name"]}
+            for ln in lines
+        ],
+        "instructions": [str(s).strip() for s in instructions if str(s).strip()],
+        "source": "user",
+        "source_url": preview.get("source_url") or payload.get("source_url") or payload.get("url"),
+        "import_id": preview.get("import_id") or payload.get("import_id"),
+    }
+    if upsert is None:
+        from .recipe_store import upsert_recipe
+
+        upsert = upsert_recipe
+    saved = upsert(uid, recipe_body, inventory=updated_inv)
+    write = {"ok": True, "skipped": True}
+    if added:
+        if persist_inventory is None:
+            from .inventory_store import persist_inventory_result
+
+            persist_inventory = persist_inventory_result
+        write = persist_inventory(
+            updated_inv, uid, message="nutrition: import new ingredients out of stock"
+        )
+        if not write.get("ok"):
+            raise RecipeImportError(
+                str(write.get("error") or "inventory persist failed"),
+                error="inventory_write_failed",
+                status=500,
+            )
+    store = store or default_store()
+    import_id = str(recipe_body.get("import_id") or "").strip()
+    if import_id:
+        existing = store.get(uid, import_id) or {}
+        now = _iso_now()
+        store.put(
+            {
+                "user_id": uid,
+                "id": import_id,
+                "source_key": existing.get("source_key") or recipe_body.get("source_url") or import_id,
+                "source_hash": existing.get("source_hash") or source_hash(import_id),
+                "extraction_stage": existing.get("extraction_stage") or "save",
+                "status": "saved",
+                "source": existing.get("source"),
+                "raw_extract": existing.get("raw_extract"),
+                "parsed_result": json.dumps(
+                    {"preview": preview, "recipe_id": saved.get("id")},
+                    separators=(",", ":"),
+                ),
+                "error": None,
+                "created_at": existing.get("created_at") or now,
+                "updated_at": now,
+            }
+        )
+    return {
+        "ok": True,
+        "recipe": saved,
+        "added_ingredient_ids": added,
+        "inventory_write": write,
+        "wrote_food_log": False,
+        "wrote_stock": False,
+    }
+
+
+def get_import(user_id: str, import_id: str, *, store=None) -> Optional[dict]:
+    store = store or default_store()
+    row = store.get(str(user_id or ""), str(import_id or ""))
+    if not row:
+        return None
+    parsed = None
+    try:
+        parsed = json.loads(row.get("parsed_result") or "null")
+    except (TypeError, json.JSONDecodeError):
+        parsed = None
+    return {"ok": True, "import": row, "parsed": parsed}
+
+
+def respond_preview(user_id: str, payload: dict, **kwargs) -> Tuple[int, dict]:
+    try:
+        return 200, build_preview(user_id, payload, **kwargs)
+    except RecipeImportError as exc:
+        return exc.status, {"ok": False, "error": exc.error, "message": exc.message}
+
+
+def respond_save(user_id: str, payload: dict, **kwargs) -> Tuple[int, dict]:
+    try:
+        return 200, save_import(user_id, payload, **kwargs)
+    except RecipeImportError as exc:
+        return exc.status, {"ok": False, "error": exc.error, "message": exc.message}
+    except ValueError as exc:
+        return 400, {"ok": False, "error": str(exc)}
+
+
+def respond_get(user_id: str, import_id: str, **kwargs) -> Tuple[int, dict]:
+    found = get_import(user_id, import_id, **kwargs)
+    if not found:
+        return 404, {"ok": False, "error": "not_found"}
+    return 200, found

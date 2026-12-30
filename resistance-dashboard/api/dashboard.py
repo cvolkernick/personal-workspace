@@ -935,6 +935,37 @@ class handler(BaseHTTPRequestHandler):
         parsed = urlparse(getattr(self, "path", "") or "")
         from api.workout._util import dispatch_client_route, read_json
 
+        raw_len = self.headers.get("Content-Length")
+        path = parsed.path or ""
+        if path in ("/api/recipes/import", "/api/recipes/import/preview"):
+            try:
+                length = 0 if raw_len in (None, "") else int(raw_len)
+            except (TypeError, ValueError):
+                _write_dashboard(
+                    self,
+                    400,
+                    {"ok": False, "error": "invalid Content-Length"},
+                )
+                return
+            if length < 0:
+                _write_dashboard(
+                    self,
+                    400,
+                    {"ok": False, "error": "invalid Content-Length"},
+                )
+                return
+        else:
+            try:
+                length = int(raw_len or 0)
+            except (TypeError, ValueError):
+                length = 0
+        if path in ("/api/recipes/import", "/api/recipes/import/preview") and length > 256 * 1024:
+            _write_dashboard(
+                self,
+                413,
+                {"ok": False, "error": "body_too_large", "message": "Request body too large."},
+            )
+            return
         payload = read_json(self)
         routed = dispatch_client_route(
             self.headers,

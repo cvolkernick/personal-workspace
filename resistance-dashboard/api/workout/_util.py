@@ -60,6 +60,8 @@ _ROUTES = (
     "recipes_delete",
     "recipes_log",
     "recipes_batch",
+    "recipes_import",
+    "recipes_import_preview",
     "suggestions",
 )
 _INV_ROUTES = ("inv_add", "inv_remove", "inv_stock", "inv_update")
@@ -70,10 +72,16 @@ _RESTOCK_WRITE_ROUTES = ("restock_cart", "restock_retry", "restock_confirm")
 
 
 def read_json(handler: BaseHTTPRequestHandler) -> dict:
-    try:
-        length = int(handler.headers.get("Content-Length") or 0)
-    except (TypeError, ValueError):
+    raw_len = handler.headers.get("Content-Length")
+    if raw_len is None or raw_len == "":
         length = 0
+    else:
+        try:
+            length = int(raw_len)
+        except (TypeError, ValueError):
+            return {}
+        if length < 0:
+            return {}
     raw = handler.rfile.read(length) if length > 0 else b"{}"
     if not raw:
         return {}
@@ -184,6 +192,10 @@ def client_route_name(headers, query: str = "", path: str = "") -> str:
         return "recipes_log"
     if "/api/recipes/batch" in blob:
         return "recipes_batch"
+    if "/api/recipes/import/preview" in blob:
+        return "recipes_import_preview"
+    if "/api/recipes/import" in blob:
+        return "recipes_import"
     if "/api/recipes" in blob:
         return "recipes"
     if "/api/muscle-suggestions" in blob:
@@ -1813,6 +1825,63 @@ def recipes_log_body(headers, payload=None):
     return 200, {"ok": True, "log": entry}
 
 
+def _import_user(headers):
+    user, err = require_user(headers)
+    if err:
+        return None, err
+    uid = str(user.get("id") or "")
+    if not uid:
+        return None, (401, {"ok": False, "error": "auth_required"})
+    return uid, None
+
+
+def _import_payload_too_large(payload) -> bool:
+    from rt_dashboard.recipe_import import MAX_IMPORT_BODY_BYTES
+
+    try:
+        raw = json.dumps(payload if payload is not None else {}, separators=(",", ":"))
+    except (TypeError, ValueError):
+        return True
+    return len(raw.encode("utf-8")) > MAX_IMPORT_BODY_BYTES
+
+
+def recipes_import_preview_body(headers, payload=None):
+    """POST /api/recipes/import/preview — parse and fit. Writes no recipe."""
+    uid, err = _import_user(headers)
+    if err:
+        return err
+    if _import_payload_too_large(payload):
+        return 413, {"ok": False, "error": "body_too_large", "message": "Request body too large."}
+    from rt_dashboard.inventory_store import load_inventory_readonly
+    from rt_dashboard.recipe_import import respond_preview
+
+    inventory, _src = load_inventory_readonly(uid)
+    return respond_preview(uid, payload if isinstance(payload, dict) else {}, inventory=inventory)
+
+
+def recipes_import_body(headers, payload=None, method="GET", query=""):
+    """GET/POST /api/recipes/import — read a draft or save the edited preview."""
+    uid, err = _import_user(headers)
+    if err:
+        return err
+    method = (method or "GET").upper()
+    from rt_dashboard.recipe_import import respond_get, respond_save
+
+    if method == "GET":
+        import_id = str(query_first(query, "id") or "").strip()
+        if not import_id:
+            return 400, {"ok": False, "error": "id required"}
+        return respond_get(uid, import_id)
+    if method != "POST":
+        return 405, {"ok": False, "error": "method_not_allowed"}
+    if _import_payload_too_large(payload):
+        return 413, {"ok": False, "error": "body_too_large", "message": "Request body too large."}
+    from rt_dashboard.inventory_store import load_inventory_readonly
+
+    inventory, _src = load_inventory_readonly(uid)
+    return respond_save(uid, payload if isinstance(payload, dict) else {}, inventory=inventory)
+
+
 def recipes_batch_body(headers, payload=None):
     """POST /api/recipes/batch — cooked batch becomes a prepared pantry row."""
     user, err = require_user(headers)
@@ -2086,6 +2155,12 @@ def dispatch_client_route(
         if method != "POST":
             return 405, {"ok": False, "error": "method_not_allowed"}
         return recipes_batch_body(headers, payload or {})
+    if route == "recipes_import_preview":
+        if method != "POST":
+            return 405, {"ok": False, "error": "method_not_allowed"}
+        return recipes_import_preview_body(headers, payload or {})
+    if route == "recipes_import":
+        return recipes_import_body(headers, payload, method, query)
     if route == "meal_swap":
         if method != "POST":
             return 405, {"ok": False, "error": "method_not_allowed"}

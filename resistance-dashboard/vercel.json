@@ -201,6 +201,14 @@
       "destination": "/api/dashboard?_r=recipes_batch"
     },
     {
+      "source": "/api/recipes/import/preview",
+      "destination": "/api/dashboard?_r=recipes_import_preview"
+    },
+    {
+      "source": "/api/recipes/import",
+      "destination": "/api/dashboard?_r=recipes_import"
+    },
+    {
       "source": "/api/recipes",
       "destination": "/api/dashboard?_r=recipes"
     }
