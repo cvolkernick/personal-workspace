@@ -320,7 +320,8 @@ class Goal3bCoach(unittest.TestCase):
         self.assertEqual(bump["targets"]["step_target"], 9000)
         self.assertEqual(today_targets(bump)["step_target"], 9000)
         self.assertNotEqual(bump["recommendation"]["action"], "steps_plus_1500")
-        self.assertIn("Hit the step target", bump["labels"])
+        self.assertIn("Below the step target", bump["labels"])
+        self.assertNotIn("Hit the step target", bump["labels"])
         kinds = [event.get("kind") for event in bump["step_events"]]
         self.assertIn("calendar", kinds)
 
