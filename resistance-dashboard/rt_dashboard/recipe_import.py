@@ -322,7 +322,14 @@ def fetch_public_url(
             raise RecipeImportError(BLOCKED_MESSAGE, error="blocked_link") from exc
         if status in (301, 302, 303, 307, 308):
             nxt = urljoin(current, str(location or (headers or {}).get("Location") or ""))
-            current = assert_public_http_url(nxt)
+            try:
+                current = assert_public_http_url(nxt)
+            except RecipeImportError as exc:
+                raise RecipeImportError(
+                    BLOCKED_MESSAGE,
+                    error="ssrf_blocked",
+                    status=400,
+                ) from exc
             continue
         if status >= 400 or not body:
             raise RecipeImportError(BLOCKED_MESSAGE, error="blocked_link")
@@ -1371,6 +1378,7 @@ def build_preview(
                 fetch_error = exc
                 if not video or exc.error != "blocked_link":
                     raise
+                # SSRF and redirect-to-internal failures use ssrf_blocked and never reach yt-dlp.
             if video:
                 try:
                     parsed, stage, raw = extract_video_recipe(

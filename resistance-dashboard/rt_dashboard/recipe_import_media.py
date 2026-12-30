@@ -178,7 +178,40 @@ def run_media_cmd(
         stderr=subprocess.PIPE,
         cwd=cwd,
     )
+    stdout_buf: List[bytes] = []
+    stderr_buf: List[bytes] = []
+
+    def _drain(pipe, bucket: List[bytes]) -> None:
+        if pipe is None:
+            return
+        try:
+            while True:
+                chunk = pipe.read(65536)
+                if not chunk:
+                    break
+                bucket.append(chunk)
+        except (OSError, ValueError):
+            return
+
+    readers = [
+        threading.Thread(target=_drain, args=(popen.stdout, stdout_buf), daemon=True),
+        threading.Thread(target=_drain, args=(popen.stderr, stderr_buf), daemon=True),
+    ]
+    for thread in readers:
+        thread.start()
     deadline = time.monotonic() + max(0.1, float(timeout))
+
+    def _finish() -> Tuple[bytes, bytes]:
+        for thread in readers:
+            thread.join(timeout=2)
+        for pipe in (popen.stdout, popen.stderr):
+            if pipe is not None:
+                try:
+                    pipe.close()
+                except OSError:
+                    pass
+        return b"".join(stdout_buf), b"".join(stderr_buf)
+
     try:
         while popen.poll() is None:
             if watch_dir and max_bytes is not None and _dir_size(watch_dir) > max_bytes:
@@ -187,6 +220,7 @@ def run_media_cmd(
                     popen.wait(timeout=2)
                 except subprocess.TimeoutExpired:
                     popen.kill()
+                _finish()
                 raise MediaJobError(
                     "Video download exceeded the size cap. Paste the recipe text or a screenshot.",
                     error="media_too_large",
@@ -198,13 +232,18 @@ def run_media_cmd(
                     popen.wait(timeout=2)
                 except subprocess.TimeoutExpired:
                     popen.kill()
+                _finish()
                 raise subprocess.TimeoutExpired(list(argv), timeout)
             time.sleep(0.05)
-        stdout, stderr = popen.communicate()
+        stdout, stderr = _finish()
         return subprocess.CompletedProcess(list(argv), int(popen.returncode or 0), stdout, stderr)
     except Exception:
         if popen.poll() is None:
             popen.kill()
+        try:
+            _finish()
+        except Exception:
+            pass
         raise
 
 
@@ -354,8 +393,25 @@ def dump_video_info(
             "This link is blocked or unreadable. Paste the recipe text or a screenshot.",
             error="blocked_link",
         )
+    _assert_metadata_urls_public(info)
     _enforce_duration(info)
     return info
+
+
+def _assert_metadata_urls_public(info: dict) -> None:
+    from .recipe_import import RecipeImportError, assert_public_http_url
+
+    for key in ("webpage_url", "original_url", "url", "webpage_url_basename"):
+        raw = str(info.get(key) or "").strip()
+        if not raw or "://" not in raw:
+            continue
+        try:
+            assert_public_http_url(raw)
+        except RecipeImportError as exc:
+            raise MediaJobError(
+                "This link is blocked or unreadable. Paste the recipe text or a screenshot.",
+                error="ssrf_blocked",
+            ) from exc
 
 
 def fetch_captions(

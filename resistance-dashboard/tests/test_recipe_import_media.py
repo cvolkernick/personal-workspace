@@ -798,6 +798,63 @@ class ReviewFixes(unittest.TestCase):
         self.assertTrue(seen.get("trimmed"))
         self.assertTrue(str(seen.get("path") or "").endswith("audio_trim.mp3"))
 
+    def test_media_cmd_drains_large_stdout_and_stderr(self):
+        script = (
+            "import sys\n"
+            "sys.stdout.buffer.write(b'O' * 200000)\n"
+            "sys.stdout.buffer.flush()\n"
+            "sys.stderr.buffer.write(b'E' * 100000)\n"
+            "sys.stderr.buffer.flush()\n"
+        )
+        proc = run_media_cmd(["python3", "-c", script], timeout=5)
+        self.assertEqual(proc.returncode, 0)
+        self.assertEqual(len(proc.stdout), 200000)
+        self.assertEqual(len(proc.stderr), 100000)
+        self.assertEqual(proc.stdout[:1], b"O")
+        self.assertEqual(proc.stderr[:1], b"E")
+
+    def test_redirect_to_internal_address_never_reaches_ytdlp(self):
+        calls = []
+
+        def runner(argv, timeout, cwd):
+            calls.append(list(argv))
+            raise AssertionError("yt-dlp must not run after an internal redirect")
+
+        def redirecting(url, timeout):
+            return 302, {"Location": "http://127.0.0.1/secret"}, b"", "http://127.0.0.1/secret"
+
+        with self.assertRaises(RecipeImportError) as ctx:
+            _preview(
+                {"url": VIDEO_URL},
+                fetch=redirecting,
+                media_runner=runner,
+                media_lookup=_lookup_all,
+            )
+        self.assertEqual(ctx.exception.error, "ssrf_blocked")
+        self.assertEqual(calls, [])
+
+        def metadata_runner(argv, timeout, cwd):
+            calls.append(list(argv))
+            if "--dump-json" in argv:
+                info = {
+                    "title": "Garlic Chicken Skillet",
+                    "description": PLAIN,
+                    "duration": 20,
+                    "webpage_url": "http://127.0.0.1/internal",
+                }
+                return _proc(argv, stdout=json.dumps(info).encode("utf-8"))
+            raise AssertionError("download must not start after private webpage_url")
+
+        with self.assertRaises(RecipeImportError) as ctx2:
+            _preview(
+                {"url": VIDEO_URL},
+                media_runner=metadata_runner,
+                media_lookup=_lookup_all,
+            )
+        self.assertEqual(ctx2.exception.error, "ssrf_blocked")
+        self.assertTrue(any("--dump-json" in c for c in calls))
+        self.assertFalse(any("--write-subs" in c or "bestaudio" in " ".join(c) for c in calls))
+
 
 if __name__ == "__main__":
     unittest.main()
