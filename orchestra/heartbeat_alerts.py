@@ -238,6 +238,97 @@ def post_ops_comment(title: str, text: str, *, http_post: Any = None) -> dict[st
         return {"posted": False, "error": type(e).__name__, "issue": issue}
 
 
+
+FITDASH_STALE_MINUTES = 30.0
+FITDASH_PATHS = ("resistance-dashboard", "fitness")
+
+
+def _git(repo: Path, *args: str, timeout: float = 20) -> Optional[str]:
+    import subprocess
+
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(repo), *args],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    return proc.stdout.strip()
+
+
+def fitdash_deploy_alert(
+    *,
+    app_dir: Optional[Path] = None,
+    repo: Optional[Path] = None,
+    now: Optional[datetime] = None,
+    stale_minutes: float = FITDASH_STALE_MINUTES,
+) -> Optional[dict[str, Any]]:
+    """Alert when a FitDash commit on origin/master has not reached ~/apps/fitdash.
+
+    resistance-dashboard.service runs from ~/apps/fitdash. Its .served-sha is the
+    deployed commit. The clock starts at the oldest FitDash commit
+    (resistance-dashboard/ or fitness/) after that sha, so unrelated master
+    commits do not raise an alert. Returns {"level", "text"} or None.
+    Read-only: never fetches, checks out, or writes.
+    """
+    app = Path(app_dir) if app_dir else Path.home() / "apps" / "fitdash"
+    git_repo = Path(repo) if repo else Path.home() / "personal-workspace"
+    stamp = app / ".served-sha"
+    if not app.is_dir() or not (git_repo / ".git").exists():
+        return None
+    try:
+        served = stamp.read_text(encoding="utf-8").strip()
+    except OSError:
+        served = ""
+    target = _git(git_repo, "rev-parse", "--verify", "origin/master^{commit}")
+    if not target:
+        return None
+    if served == target:
+        return None
+    if not served or _git(git_repo, "cat-file", "-e", served + "^{commit}") is None:
+        return {
+            "level": "amber",
+            "text": f"FitDash ~/apps/fitdash .served-sha missing or unknown ({served[:8] or 'none'}); origin/master {target[:8]}",
+        }
+    if _git(git_repo, "merge-base", "--is-ancestor", served, target) is None:
+        return {
+            "level": "amber",
+            "text": f"FitDash ~/apps/fitdash .served-sha {served[:8]} is not on origin/master {target[:8]}",
+        }
+    rows = _git(
+        git_repo,
+        "log",
+        "--reverse",
+        "--format=%H %ct",
+        f"{served}..{target}",
+        "--",
+        *FITDASH_PATHS,
+    )
+    if not rows:
+        return None
+    first_sha, _, first_ct = rows.splitlines()[0].partition(" ")
+    try:
+        committed = datetime.fromtimestamp(int(first_ct), tz=timezone.utc)
+    except ValueError:
+        return None
+    current = now or datetime.now(timezone.utc)
+    age_min = (current - committed).total_seconds() / 60.0
+    if age_min <= stale_minutes:
+        return None
+    pending = len(rows.splitlines())
+    return {
+        "level": "amber",
+        "text": (
+            f"FitDash ~/apps/fitdash stale: serving {served[:8]}, origin/master {target[:8]}; "
+            f"{pending} undeployed FitDash commit{'s' if pending != 1 else ''}, "
+            f"oldest {first_sha[:8]} undeployed {age_min:.0f} min (> {stale_minutes:g} min)"
+        ),
+    }
+
 def run_alerts(
     doc: dict[str, Any],
     state_path: Path,
@@ -255,6 +346,12 @@ def run_alerts(
     except (OSError, json.JSONDecodeError):
         prev_state = {}
     alerts, state = evaluate(doc, prev_state, thresholds)
+    try:
+        fitdash = fitdash_deploy_alert()
+    except Exception:  # noqa: BLE001 - the staleness check must never break alerts
+        fitdash = None
+    if fitdash:
+        alerts["fitdash_deploy"] = fitdash
     level = overall_level(alerts, doc)
     doc["status"] = level
     doc["alerts"] = [dict(key=k, **a) for k, a in sorted(alerts.items())]
