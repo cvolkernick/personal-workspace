@@ -11,7 +11,9 @@ from unittest import mock
 
 from api.auth.session_util import SESSION_COOKIE, make_session
 from api.workout._util import dispatch_client_route
+from rt_dashboard.inventory_store import load_inventory_readonly
 from rt_dashboard.recipe_import import (
+    load_applied_targets,
     BLOCKED_MESSAGE,
     ENSURE_RECIPE_IMPORTS_SQL,
     MAX_IMPORT_BODY_BYTES,
@@ -266,6 +268,39 @@ class MatchUsdaAndPantry(unittest.TestCase):
         self.assertEqual(chicken["pantry"]["status"], "check")
         self.assertIsNone(chicken["pantry"]["pantry_deducted_g"])
 
+    def test_cached_preview_refits_live_targets_and_slot(self):
+        store = MemoryImportStore()
+        first = build_preview(
+            "chris",
+            {"text": PLAIN, "slot": "dinner"},
+            inventory=_inv(CHICKEN, RICE, OIL),
+            targets_record=TARGETS,
+            store=store,
+            usda_search=lambda name: None,
+            nourish_foods=[],
+        )
+        changed = {
+            "payload": dict(TARGETS["payload"], protein_g=120.0),
+            "updated_at": "2026-12-30T12:00:00Z",
+            "source": "turso",
+        }
+        second = build_preview(
+            "chris",
+            {"text": PLAIN, "slot": "snack"},
+            inventory=_inv(CHICKEN, RICE, OIL),
+            targets_record=changed,
+            store=store,
+            usda_search=lambda name: None,
+            nourish_foods=[],
+        )
+        self.assertTrue(second["cached"])
+        self.assertEqual(second["preview"]["import_id"], first["preview"]["import_id"])
+        self.assertEqual(second["preview"]["targets"]["slot"], "snack")
+        self.assertEqual(second["preview"]["targets"]["protein_g"], 120.0)
+        first_g = first["preview"]["ingredients"][0]["grams_batch"]
+        second_g = second["preview"]["ingredients"][0]["grams_batch"]
+        self.assertNotEqual(first_g, second_g)
+
 
 class TargetsAndMacros(unittest.TestCase):
     def test_fit_against_targets_record(self):
@@ -322,6 +357,39 @@ class TargetsAndMacros(unittest.TestCase):
                 {"payload": {}, "source": "default", "updated_at": None}
             )
         self.assertEqual(ctx.exception.error, "targets_unavailable")
+
+    def test_file_fallback_targets_are_unavailable(self):
+        file_rec = {
+            "payload": {
+                "calories": 2100.0,
+                "protein_g": 210.0,
+                "carbs_g": 180.0,
+                "fat_g": 55.0,
+                "notes": "Default cutting targets",
+            },
+            "source": "fitness/nutrition/targets.json",
+            "updated_at": "2026-09-10",
+        }
+        with mock.patch(
+            "rt_dashboard.agent_read.read_targets_record", return_value=file_rec
+        ):
+            with self.assertRaises(RecipeImportError) as ctx:
+                load_applied_targets("chris")
+        self.assertEqual(ctx.exception.error, "targets_unavailable")
+        store = MemoryImportStore()
+        with mock.patch(
+            "rt_dashboard.agent_read.read_targets_record", return_value=file_rec
+        ):
+            with self.assertRaises(RecipeImportError) as ctx:
+                build_preview(
+                    "chris",
+                    {"text": PLAIN},
+                    inventory=_inv(CHICKEN, RICE, OIL),
+                    store=store,
+                    nourish_foods=[],
+                )
+        self.assertEqual(ctx.exception.error, "targets_unavailable")
+        self.assertEqual(store.rows, {})
 
     def test_missing_macro_is_not_zero(self):
         honest = _line_macros(
@@ -511,7 +579,7 @@ class ImportRoutes(unittest.TestCase):
         env = {"GOOGLE_CLIENT_SECRET": "test-secret"}
         store = MemoryImportStore()
         with mock.patch.dict(os.environ, env, clear=True), mock.patch(
-            "rt_dashboard.inventory_store.load_preview_inventory",
+            "rt_dashboard.inventory_store.load_inventory_readonly",
             return_value=(_inv(CHICKEN, RICE, OIL), "turso"),
         ), mock.patch(
             "rt_dashboard.recipe_import.default_store", return_value=store
@@ -537,6 +605,60 @@ class ImportRoutes(unittest.TestCase):
         self.assertTrue(body["ok"])
         upsert.assert_not_called()
         logged.assert_not_called()
+
+    def test_preview_inventory_load_does_not_seed_or_heal(self):
+        puts = []
+        stored = {
+            "ingredients": [
+                {
+                    "id": "kirkland-stir-fry-vegetable-blend",
+                    "name": "Kirkland Signature Stir-Fry Vegetable Blend",
+                    "calories": 35,
+                    "serving_g": 93,
+                    "protein_g": 20,
+                }
+            ]
+        }
+        with mock.patch("rt_dashboard.turso_http.turso_enabled", return_value=True), mock.patch(
+            "rt_dashboard.inventory_store._turso_get_inventory", return_value=stored
+        ), mock.patch(
+            "rt_dashboard.inventory_store._turso_put_inventory",
+            side_effect=lambda *a, **k: puts.append(a),
+        ):
+            inv, src = load_inventory_readonly("chris")
+        self.assertEqual(src, "turso")
+        self.assertEqual(inv["ingredients"][0]["protein_g"], 20)
+        self.assertEqual(puts, [])
+
+        with mock.patch("rt_dashboard.turso_http.turso_enabled", return_value=True), mock.patch(
+            "rt_dashboard.inventory_store._turso_get_inventory", return_value=None
+        ), mock.patch(
+            "rt_dashboard.inventory_store._turso_put_inventory",
+            side_effect=lambda *a, **k: puts.append(a),
+        ), mock.patch(
+            "rt_dashboard.inventory_store.load_workspace_inventory",
+            return_value=(_inv(CHICKEN), "fitness/nutrition/inventory.json"),
+        ):
+            inv, src = load_inventory_readonly("chris")
+        self.assertEqual(inv["ingredients"][0]["id"], "chicken-breast")
+        self.assertEqual(puts, [])
+
+    def test_read_json_rejects_negative_or_invalid_content_length(self):
+        import io
+        import server as fitdash_server
+
+        handler = fitdash_server.DashboardHandler.__new__(fitdash_server.DashboardHandler)
+        handler.rfile = io.BytesIO(b'{"text":"x"}')
+        handler.headers = {"Content-Length": "-4"}
+        with self.assertRaises(ValueError) as ctx:
+            handler._read_json()
+        self.assertIn("Content-Length", str(ctx.exception))
+        handler.headers = {"Content-Length": "nope"}
+        with self.assertRaises(ValueError):
+            handler._read_json()
+        handler.headers = {"Content-Length": "12"}
+        handler.rfile = io.BytesIO(b'{"text":"x"}')
+        self.assertEqual(handler._read_json()["text"], "x")
 
     def test_body_limit_constant(self):
         self.assertEqual(MAX_IMPORT_BODY_BYTES, 256 * 1024)

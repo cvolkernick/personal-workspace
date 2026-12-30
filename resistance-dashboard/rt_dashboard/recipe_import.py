@@ -224,40 +224,18 @@ def applied_targets_from_record(rec: Optional[dict]) -> dict:
     }
 
 
-def _raw_workspace_targets() -> Optional[dict]:
-    """File seed without ``normalize_targets`` default fill."""
-    from .nutrition_store import _targets_file_candidates, load_json_file
-
-    for path in _targets_file_candidates():
-        if not path.is_file():
-            continue
-        raw = load_json_file(path, {})
-        if isinstance(raw, dict) and raw:
-            return raw
-    return None
-
-
 def load_applied_targets(user_id: str = "") -> dict:
+    """Live Turso targets only. File seed and default tables are unavailable."""
     from .agent_read import read_targets_record
 
     rec = read_targets_record(user_id)
     source = str((rec or {}).get("source") or "")
-    if source == "default":
+    if source != "turso":
         raise RecipeImportError(
             "Applied nutrition targets are unavailable.",
             error=TARGETS_UNAVAILABLE,
             status=409,
         )
-    if source != "turso":
-        raw = _raw_workspace_targets()
-        if not raw:
-            raise RecipeImportError(
-                "Applied nutrition targets are unavailable.",
-                error=TARGETS_UNAVAILABLE,
-                status=409,
-            )
-        rec = dict(rec or {})
-        rec["payload"] = raw
     return applied_targets_from_record(rec)
 
 
@@ -1306,21 +1284,34 @@ def build_preview(
 
     key = _source_key(payload)
     digest = source_hash(key)
-    cached = store.find_hash(uid, digest) if hasattr(store, "find_hash") else None
-    if cached and cached.get("status") == "preview" and cached.get("parsed_result") and not payload.get("refresh"):
+    url = str(payload.get("url") or "").strip()
+    cached = None
+    if not payload.get("refresh") and hasattr(store, "find_hash"):
+        cached = store.find_hash(uid, digest)
+    parsed = None
+    stage = ""
+    raw = ""
+    import_id = ""
+    created_at = ""
+    from_cache = False
+    if cached and cached.get("parsed_result"):
         try:
             parsed_cached = json.loads(cached["parsed_result"])
         except (TypeError, json.JSONDecodeError):
             parsed_cached = None
-        if isinstance(parsed_cached, dict) and parsed_cached.get("preview"):
-            return {"ok": True, "cached": True, **parsed_cached}
-
-    html = ""
-    text = str(payload.get("text") or payload.get("pasted_text") or "")
-    url = str(payload.get("url") or "").strip()
-    if url:
-        html = fetch_public_url(url, opener=fetch)
-    parsed, stage, raw = extract_recipe(html=html, text=text, user_id=uid, chat=chat)
+        if isinstance(parsed_cached, dict) and isinstance(parsed_cached.get("parsed"), dict):
+            parsed = parsed_cached["parsed"]
+            stage = str(cached.get("extraction_stage") or parsed_cached.get("extraction_stage") or "")
+            raw = str(cached.get("raw_extract") or "")
+            import_id = str(cached.get("id") or "")
+            created_at = str(cached.get("created_at") or "")
+            from_cache = True
+    if parsed is None:
+        html = ""
+        text = str(payload.get("text") or payload.get("pasted_text") or "")
+        if url:
+            html = fetch_public_url(url, opener=fetch)
+        parsed, stage, raw = extract_recipe(html=html, text=text, user_id=uid, chat=chat)
     lines = []
     for raw_line in parsed.get("ingredient_lines") or []:
         parsed_line = parse_ingredient_line(raw_line)
@@ -1338,7 +1329,8 @@ def build_preview(
     macros = compute_preview_macros(fitted, yld)
     day = fiber_sugar_day_check(macros["macros_per_serving"], targets)
     now = _iso_now()
-    import_id = _new_id()
+    if not import_id:
+        import_id = _new_id()
     preview = {
         "import_id": import_id,
         "name": parsed.get("name") or "Imported recipe",
@@ -1378,11 +1370,11 @@ def build_preview(
         "raw_extract": raw,
         "parsed_result": json.dumps({"preview": preview, "parsed": parsed}, separators=(",", ":")),
         "error": None,
-        "created_at": now,
+        "created_at": created_at or now,
         "updated_at": now,
     }
     store.put(row)
-    return {"ok": True, "cached": False, "preview": preview}
+    return {"ok": True, "cached": from_cache, "preview": preview}
 
 
 def _preview_from_edits(uid, payload, inv, targets, store, foods, usda_search) -> dict:

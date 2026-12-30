@@ -154,6 +154,47 @@ class ComposeAndMacros(unittest.TestCase):
         )
         self.assertEqual(legacy["protein_g"], 52)
 
+    def test_saved_import_keeps_missing_macros_incomplete(self):
+        broccoli = {
+            "id": "broccoli",
+            "name": "Broccoli",
+            "serving_g": 100,
+            "calories": 35,
+            "protein_g": 2.4,
+            "carbs_g": 7.2,
+            "fat_g": 0.4,
+            "fiber_g": 3.3,
+        }
+        imported = normalize_recipe(
+            {
+                "name": "Imported broccoli",
+                "import_id": "imp-1",
+                "source_url": "https://example.com/broccoli",
+                "yield_servings": 1,
+                "ingredients": [{"ingredient_id": "broccoli", "grams_batch": 80}],
+                "instructions": ["Steam the broccoli."],
+            }
+        )
+        computed = compute_recipe_macros(imported, _inv(broccoli))
+        self.assertIsNone(computed["macros_per_serving"]["sugar_g"])
+        self.assertIsNone(computed["macros_batch"]["sugar_g"])
+        self.assertTrue(computed["macros_incomplete"])
+        self.assertIn("sugar_g", computed["missing_macros"])
+        self.assertNotEqual(computed["macros_per_serving"]["sugar_g"], 0)
+
+        existing = normalize_recipe(
+            {
+                "name": "Broccoli side",
+                "yield_servings": 1,
+                "ingredients": [{"ingredient_id": "broccoli", "grams_batch": 80}],
+                "instructions": ["Steam the broccoli."],
+            }
+        )
+        legacy = compute_recipe_macros(existing, _inv(broccoli))
+        self.assertEqual(legacy["macros_per_serving"]["calories"], 28.0)
+        self.assertEqual(legacy["macros_per_serving"]["sugar_g"], 0.0)
+        self.assertNotIn("macros_incomplete", legacy)
+
     def test_fingerprint_stable_across_5g_rounding(self):
         a = [{"ingredient_id": "chicken", "grams_batch": 172}]
         b = [{"ingredient_id": "chicken", "grams_batch": 168}]

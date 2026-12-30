@@ -712,16 +712,28 @@ def _line_macros(
     return out
 
 
+def _imported_recipe(recipe: Optional[dict]) -> bool:
+    rec = recipe if isinstance(recipe, dict) else {}
+    return bool(str(rec.get("import_id") or "").strip() or str(rec.get("source_url") or "").strip())
+
+
 def compute_recipe_macros(recipe: dict, inventory: Optional[dict]) -> dict:
-    """Attach per-serving and batch macros. Marks stale lines; never invents food."""
+    """Attach per-serving and batch macros. Marks stale lines; never invents food.
+
+    Imported recipes keep a missing nutrient as missing. Totals that cannot
+    be completed are flagged incomplete instead of summed as 0. Existing
+    recipes keep the historical zero fill.
+    """
     rec = dict(recipe or {})
     yld = _as_float(rec.get("yield_servings"), 1.0)
     if yld <= 0:
         yld = 1.0
         rec["yield_servings"] = yld
+    honest = _imported_recipe(rec)
     by_id = _inventory_by_id(inventory)
     stale_ids: List[str] = []
-    per = {k: 0.0 for k in MACRO_KEYS}
+    incomplete: List[str] = []
+    per: Dict[str, Optional[float]] = {k: 0.0 for k in MACRO_KEYS}
     per.update({k: 0.0 for k in MICRO_KEYS})
     resolved: List[dict] = []
     for line in rec.get("ingredients") or []:
@@ -729,7 +741,7 @@ def compute_recipe_macros(recipe: dict, inventory: Optional[dict]) -> dict:
             continue
         iid = str(line.get("ingredient_id") or "").strip()
         ing = by_id.get(iid)
-        macros = _line_macros(line, ing, yld)
+        macros = _line_macros(line, ing, yld, honest_missing=honest)
         grams = _as_float(line.get("grams_batch"), 0.0)
         per_g = round(grams / yld, 1) if grams > 0 else None
         row = {
@@ -739,26 +751,58 @@ def compute_recipe_macros(recipe: dict, inventory: Optional[dict]) -> dict:
             "macros_per_serving": {k: macros.get(k) for k in MACRO_KEYS},
             "missing": ing is None,
         }
+        if honest:
+            row["missing_macros"] = list(macros.get("missing_macros") or [])
+            for mk in MICRO_KEYS:
+                row["macros_per_serving"][mk] = macros.get(mk)
         if macros.get("stale") or ing is None:
             stale_ids.append(iid)
             row["missing"] = True
         resolved.append(row)
         if ing is None:
+            if honest:
+                for k in list(MACRO_KEYS) + list(MICRO_KEYS):
+                    per[k] = None
+                    if k not in incomplete:
+                        incomplete.append(k)
             continue
         for k in MACRO_KEYS:
-            per[k] += float(macros.get(k) or 0)
+            if honest and macros.get(k) is None:
+                per[k] = None
+                if k not in incomplete:
+                    incomplete.append(k)
+            elif per[k] is not None:
+                per[k] = float(per[k]) + float(macros.get(k) or 0)
         for k in MICRO_KEYS:
-            if k in macros:
-                per[k] += float(macros.get(k) or 0)
+            if honest:
+                if macros.get(k) is None:
+                    per[k] = None
+                    if k not in incomplete:
+                        incomplete.append(k)
+                elif per[k] is not None:
+                    per[k] = float(per[k]) + float(macros.get(k) or 0)
+            elif k in macros:
+                per[k] = float(per[k] or 0) + float(macros.get(k) or 0)
     rec["ingredients"] = resolved
-    rec["macros_per_serving"] = {k: round(per[k], 1 if k != "sodium_mg" else 0) for k in per}
+    rec["macros_per_serving"] = {
+        k: (None if per[k] is None else round(float(per[k]), 1 if k != "sodium_mg" else 0))
+        for k in per
+    }
     rec["macros_batch"] = {
-        k: round(v * yld, 1 if k != "sodium_mg" else 0) for k, v in rec["macros_per_serving"].items()
+        k: (
+            None
+            if rec["macros_per_serving"][k] is None
+            else round(float(rec["macros_per_serving"][k]) * yld, 1 if k != "sodium_mg" else 0)
+        )
+        for k in rec["macros_per_serving"]
     }
     rec["stale"] = bool(stale_ids)
     rec["stale_ingredient_ids"] = stale_ids
     rec["is_dish"] = is_dish(rec)
     rec["yield_label"] = dish_yield_label(rec)
+    if honest:
+        rec["macros_incomplete"] = bool(incomplete)
+        rec["missing_macros"] = incomplete
     return rec
 
 
@@ -771,11 +815,14 @@ def scale_servings(recipe: dict, servings: float, inventory: Optional[dict] = No
     yld = _as_float(computed.get("yield_servings"), 1.0) or 1.0
     batch = computed.get("macros_batch") or {}
     factor = n / yld
-    macros = {
-        k: round(float(batch.get(k) or 0) * factor, 1 if k != "sodium_mg" else 0)
-        for k in list(MACRO_KEYS) + list(MICRO_KEYS)
-        if k in batch or k in MACRO_KEYS
-    }
+    macros = {}
+    for k in list(MACRO_KEYS) + list(MICRO_KEYS):
+        if k not in batch and k not in MACRO_KEYS:
+            continue
+        if batch.get(k) is None:
+            macros[k] = None
+        else:
+            macros[k] = round(float(batch.get(k) or 0) * factor, 1 if k != "sodium_mg" else 0)
     lines = []
     for line in computed.get("ingredients") or []:
         grams = _as_float(line.get("grams_batch"), 0.0)

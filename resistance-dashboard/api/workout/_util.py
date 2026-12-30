@@ -72,10 +72,16 @@ _RESTOCK_WRITE_ROUTES = ("restock_cart", "restock_retry", "restock_confirm")
 
 
 def read_json(handler: BaseHTTPRequestHandler) -> dict:
-    try:
-        length = int(handler.headers.get("Content-Length") or 0)
-    except (TypeError, ValueError):
+    raw_len = handler.headers.get("Content-Length")
+    if raw_len is None or raw_len == "":
         length = 0
+    else:
+        try:
+            length = int(raw_len)
+        except (TypeError, ValueError):
+            return {}
+        if length < 0:
+            return {}
     raw = handler.rfile.read(length) if length > 0 else b"{}"
     if not raw:
         return {}
@@ -1846,10 +1852,10 @@ def recipes_import_preview_body(headers, payload=None):
         return err
     if _import_payload_too_large(payload):
         return 413, {"ok": False, "error": "body_too_large", "message": "Request body too large."}
-    from rt_dashboard.inventory_store import load_preview_inventory
+    from rt_dashboard.inventory_store import load_inventory_readonly
     from rt_dashboard.recipe_import import respond_preview
 
-    inventory, _src = load_preview_inventory(uid)
+    inventory, _src = load_inventory_readonly(uid)
     return respond_preview(uid, payload if isinstance(payload, dict) else {}, inventory=inventory)
 
 
@@ -1870,9 +1876,9 @@ def recipes_import_body(headers, payload=None, method="GET", query=""):
         return 405, {"ok": False, "error": "method_not_allowed"}
     if _import_payload_too_large(payload):
         return 413, {"ok": False, "error": "body_too_large", "message": "Request body too large."}
-    from rt_dashboard.inventory_store import load_preview_inventory
+    from rt_dashboard.inventory_store import load_inventory_readonly
 
-    inventory, _src = load_preview_inventory(uid)
+    inventory, _src = load_inventory_readonly(uid)
     return respond_save(uid, payload if isinstance(payload, dict) else {}, inventory=inventory)
 
 
