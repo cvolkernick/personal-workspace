@@ -266,3 +266,28 @@ def test_old_forwarder_route_still_works_alongside_smsgate(http, monkeypatch, sg
     assert code == 200
     code, _ = post(http, "/fwd-secret-path", {"from": TO, "text": "hi"})
     assert code == 401
+
+
+@pytest.mark.parametrize("flag", [None, "off", "on"])
+def test_crm_p2_captures_inbound_only_when_enabled(http, monkeypatch, sg, tmp_path, flag):
+    monkeypatch.delenv("CRM_P2_INGEST", raising=False)
+    if flag is not None:
+        monkeypatch.setenv("CRM_P2_INGEST", flag)
+    monkeypatch.setenv("SMSGW_SIGNING_KEY", SG_KEY)
+    outbox = tmp_path / "crm_outbox.jsonl"
+    monkeypatch.setenv("CRM_OUTBOX_PATH", str(outbox))
+    raw = sg_event(message="STOP")
+    assert post(http, HOOK, raw, sg_headers(raw))[0] == 200
+    assert post(http, HOOK, raw, sg_headers(raw))[0] == 200
+    if flag != "on":
+        assert not outbox.exists()
+        return
+    records = [json.loads(line) for line in outbox.read_text().splitlines()]
+    assert len(records) == 1
+    record = records[0]
+    assert record["provider_msg_id"] == "smsgate:abc123"
+    assert record["direction"] == "in"
+    assert record["from_addr"] == "+19045550199"
+    assert record["summary"] == "Inbound text on 904"
+    assert record["metadata"]["stop"] is True
+    assert "body" not in record
