@@ -1,9 +1,10 @@
-"""Import a recipe page or pasted text into an editable, target-fitted preview.
+"""Import a recipe page, video link, screenshot, or pasted text into a preview.
 
-Cheapest extraction first: schema.org Recipe JSON-LD, then page text, then
-``grok_ask.chat_completions``. Preview writes an import draft only. Save
-stores the dish in ``nutrition_recipes`` and may add new pantry rows as
-out of stock. Neither path writes food logs, stock, cart, or holds.
+Cheapest extraction first: schema.org Recipe JSON-LD, then page or caption
+text, then a hosted transcript, then 4–6 frames or one screenshot vision
+call, then ``grok_ask.chat_completions``. Preview writes an import draft
+only. Save stores the dish in ``nutrition_recipes`` and may add new pantry
+rows as out of stock. Neither path writes food logs, stock, cart, or holds.
 
 Macros and fitting read applied targets via ``read_targets_record`` /
 ``build_targets``. Coaching targets and default target tables are not used.
@@ -1237,6 +1238,9 @@ def default_store():
 
 # ---------------------------------------------------------------- preview / save
 def _source_key(body: dict) -> str:
+    screenshot = body.get("screenshot_bytes")
+    if isinstance(screenshot, (bytes, bytearray)) and screenshot:
+        return "screenshot:" + hashlib.sha256(bytes(screenshot)).hexdigest()
     url = str(body.get("url") or "").strip()
     if url:
         return url
@@ -1244,7 +1248,7 @@ def _source_key(body: dict) -> str:
     if text:
         return "text:" + source_hash(text)
     raise RecipeImportError(
-        "Provide a recipe link or pasted text.",
+        "Provide a recipe link, pasted text, or a screenshot.",
         error="missing_source",
     )
 
@@ -1260,14 +1264,23 @@ def build_preview(
     usda_search: Optional[Callable] = None,
     chat: Optional[Callable] = None,
     nourish_foods: Optional[Sequence[dict]] = None,
+    transcribe: Optional[Callable] = None,
+    vision_chat: Optional[Callable] = None,
+    media_runner: Optional[Callable] = None,
+    media_lookup: Optional[Callable] = None,
+    media_http: Optional[Callable] = None,
 ) -> dict:
     uid = str(user_id or "").strip()
     if not uid:
         raise RecipeImportError("user_id required", error="auth_required", status=401)
-    payload = body if isinstance(body, dict) else {}
-    encoded = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    payload = dict(body) if isinstance(body, dict) else {}
+    screenshot = payload.get("screenshot_bytes")
+    check_payload = {k: v for k, v in payload.items() if k != "screenshot_bytes"}
+    encoded = json.dumps(check_payload, separators=(",", ":"), default=str).encode("utf-8")
     if len(encoded) > MAX_IMPORT_BODY_BYTES:
         raise RecipeImportError("Request body too large.", error="body_too_large", status=413)
+    if isinstance(screenshot, (bytes, bytearray)) and len(screenshot) > 4 * 1024 * 1024:
+        raise RecipeImportError("Screenshot is too large.", error="body_too_large", status=413)
 
     if targets_record is None:
         targets = load_applied_targets(uid)
@@ -1309,9 +1322,52 @@ def build_preview(
     if parsed is None:
         html = ""
         text = str(payload.get("text") or payload.get("pasted_text") or "")
-        if url:
-            html = fetch_public_url(url, opener=fetch)
-        parsed, stage, raw = extract_recipe(html=html, text=text, user_id=uid, chat=chat)
+        screenshot = payload.get("screenshot_bytes")
+        if isinstance(screenshot, (bytes, bytearray)) and screenshot:
+            from .recipe_import_media import MediaJobError, parse_screenshot_recipe
+
+            try:
+                parsed, stage, raw = parse_screenshot_recipe(
+                    bytes(screenshot),
+                    mime=str(payload.get("screenshot_mime") or ""),
+                    user_id=uid,
+                    chat=vision_chat or chat,
+                    http=media_http,
+                )
+            except MediaJobError as exc:
+                raise RecipeImportError(exc.message, error=exc.error, status=exc.status) from exc
+        elif url:
+            from .recipe_import_media import MediaJobError, extract_video_recipe, is_video_url
+
+            html = ""
+            fetch_error = None
+            try:
+                html = fetch_public_url(url, opener=fetch)
+            except RecipeImportError as exc:
+                fetch_error = exc
+                if not is_video_url(url):
+                    raise
+            if is_video_url(url):
+                try:
+                    parsed, stage, raw = extract_video_recipe(
+                        url,
+                        user_id=uid,
+                        html=html,
+                        chat=chat,
+                        transcribe=transcribe,
+                        vision_chat=vision_chat,
+                        runner=media_runner,
+                        lookup=media_lookup,
+                        http=media_http,
+                    )
+                except MediaJobError as exc:
+                    raise RecipeImportError(exc.message, error=exc.error, status=exc.status) from exc
+            else:
+                if fetch_error is not None:
+                    raise fetch_error
+                parsed, stage, raw = extract_recipe(html=html, text=text, user_id=uid, chat=chat)
+        else:
+            parsed, stage, raw = extract_recipe(html=html, text=text, user_id=uid, chat=chat)
     lines = []
     for raw_line in parsed.get("ingredient_lines") or []:
         parsed_line = parse_ingredient_line(raw_line)
@@ -1366,7 +1422,17 @@ def build_preview(
         "source_hash": digest,
         "extraction_stage": stage,
         "status": "preview",
-        "source": json.dumps({"url": url or None, "kind": "url" if url else "text"}),
+        "source": json.dumps(
+            {
+                "url": url or None,
+                "kind": (
+                    "screenshot"
+                    if isinstance(payload.get("screenshot_bytes"), (bytes, bytearray))
+                    and payload.get("screenshot_bytes")
+                    else ("url" if url else "text")
+                ),
+            }
+        ),
         "raw_extract": raw,
         "parsed_result": json.dumps({"preview": preview, "parsed": parsed}, separators=(",", ":")),
         "error": None,
@@ -1636,6 +1702,16 @@ def respond_preview(user_id: str, payload: dict, **kwargs) -> Tuple[int, dict]:
         return 200, build_preview(user_id, payload, **kwargs)
     except RecipeImportError as exc:
         return exc.status, {"ok": False, "error": exc.error, "message": exc.message}
+
+
+def read_preview_request(handler) -> dict:
+    """Bounded streaming read for preview. Screenshot uploads skip whole-body _read_json."""
+    from .recipe_import_media import MediaJobError, read_import_http_body
+
+    try:
+        return read_import_http_body(handler)
+    except MediaJobError as exc:
+        raise RecipeImportError(exc.message, error=exc.error, status=exc.status) from exc
 
 
 def respond_save(user_id: str, payload: dict, **kwargs) -> Tuple[int, dict]:

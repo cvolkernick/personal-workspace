@@ -1837,9 +1837,15 @@ def _import_user(headers):
 
 def _import_payload_too_large(payload) -> bool:
     from rt_dashboard.recipe_import import MAX_IMPORT_BODY_BYTES
+    from rt_dashboard.recipe_import_media import MAX_SCREENSHOT_BYTES
 
+    data = payload if isinstance(payload, dict) else {}
+    screenshot = data.get("screenshot_bytes")
+    if isinstance(screenshot, (bytes, bytearray)) and len(screenshot) > MAX_SCREENSHOT_BYTES:
+        return True
+    check = {k: v for k, v in data.items() if k != "screenshot_bytes"}
     try:
-        raw = json.dumps(payload if payload is not None else {}, separators=(",", ":"))
+        raw = json.dumps(check, separators=(",", ":"), default=str)
     except (TypeError, ValueError):
         return True
     return len(raw.encode("utf-8")) > MAX_IMPORT_BODY_BYTES

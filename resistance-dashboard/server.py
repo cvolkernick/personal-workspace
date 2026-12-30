@@ -3936,30 +3936,39 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             if length < 0:
                 self._send_json({"ok": False, "error": "invalid Content-Length"}, status=400)
                 return
-            from rt_dashboard.recipe_import import MAX_IMPORT_BODY_BYTES
+            from rt_dashboard.recipe_import import MAX_IMPORT_BODY_BYTES, RecipeImportError
+            from rt_dashboard.recipe_import_media import MAX_SCREENSHOT_JSON_BYTES
 
-            if length > MAX_IMPORT_BODY_BYTES:
+            preview = parsed.path == "/api/recipes/import/preview"
+            cap = MAX_SCREENSHOT_JSON_BYTES if preview else MAX_IMPORT_BODY_BYTES
+            if length > cap:
                 self._send_json(
                     {"ok": False, "error": "body_too_large", "message": "Request body too large."},
                     status=413,
                 )
                 return
             try:
-                body = self._read_json()
                 uid = (getattr(self, "_request_user", None) or {}).get("user_id") or ""
-                if parsed.path == "/api/recipes/import/preview":
+                if preview:
                     from rt_dashboard.inventory_store import load_inventory_readonly
-                    from rt_dashboard.recipe_import import respond_preview
+                    from rt_dashboard.recipe_import import read_preview_request, respond_preview
 
+                    body = read_preview_request(self)
                     inventory, _src = load_inventory_readonly(str(uid))
                     status, out = respond_preview(str(uid), body, inventory=inventory)
                 else:
                     from rt_dashboard.inventory_store import load_inventory_readonly
                     from rt_dashboard.recipe_import import respond_save
 
+                    body = self._read_json()
                     inventory, _src = load_inventory_readonly(str(uid))
                     status, out = respond_save(str(uid), body, inventory=inventory)
                 self._send_json(out, status=status)
+            except RecipeImportError as e:
+                self._send_json(
+                    {"ok": False, "error": e.error, "message": e.message},
+                    status=e.status,
+                )
             except json.JSONDecodeError as e:
                 self._send_json({"ok": False, "error": str(e)}, status=400)
             except Exception as e:

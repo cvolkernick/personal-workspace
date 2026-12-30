@@ -959,14 +959,35 @@ class handler(BaseHTTPRequestHandler):
                 length = int(raw_len or 0)
             except (TypeError, ValueError):
                 length = 0
-        if path in ("/api/recipes/import", "/api/recipes/import/preview") and length > 256 * 1024:
+        if path == "/api/recipes/import" and length > 256 * 1024:
             _write_dashboard(
                 self,
                 413,
                 {"ok": False, "error": "body_too_large", "message": "Request body too large."},
             )
             return
-        payload = read_json(self)
+        if path == "/api/recipes/import/preview":
+            from rt_dashboard.recipe_import import RecipeImportError, read_preview_request
+            from rt_dashboard.recipe_import_media import MAX_SCREENSHOT_JSON_BYTES
+
+            if length > MAX_SCREENSHOT_JSON_BYTES:
+                _write_dashboard(
+                    self,
+                    413,
+                    {"ok": False, "error": "body_too_large", "message": "Request body too large."},
+                )
+                return
+            try:
+                payload = read_preview_request(self)
+            except RecipeImportError as exc:
+                _write_dashboard(
+                    self,
+                    exc.status,
+                    {"ok": False, "error": exc.error, "message": exc.message},
+                )
+                return
+        else:
+            payload = read_json(self)
         routed = dispatch_client_route(
             self.headers,
             parsed.query,
