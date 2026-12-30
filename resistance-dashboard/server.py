@@ -729,26 +729,31 @@ def _overlay_agent_workout(
     """
     from rt_dashboard.agent_plan import (
         house_plan_user_id,
+        logged_day_fallback_plan,
         overlay_workout_on_payload,
+        payload_plan_day,
         pin_shown_plan,
         prefer_rendered_session,
         stamp_and_fill_workout,
     )
     from rt_dashboard.timeutil import local_today_iso
+    from rt_dashboard.workout_plan_store import (
+        flatten_plan_exercises,
+        load_raw_workout_plan,
+    )
 
     if pin is None:
         pin = not read_only
     plan_uid = str(uid or house_plan_user_id())
-    day = (
-        ((data.get("coach") or {}).get("today") or {}).get("date")
-        or (data.get("meta") or {}).get("local_today")
-        or local_today_iso()
-    )
+    day = payload_plan_day(data) or local_today_iso()
+    meta = data.get("meta") if isinstance(data.get("meta"), dict) else {}
+    civil_today = str(meta.get("local_today") or "")[:10]
     store = (
         data.get("workout_store")
         if isinstance(data.get("workout_store"), dict)
         else {}
     )
+    rendered = store.get("plan") if isinstance(store.get("plan"), dict) else None
     goals = store.get("goals")
     if not isinstance(goals, dict):
         goals = (
@@ -756,10 +761,18 @@ def _overlay_agent_workout(
             if isinstance(data.get("goals"), dict)
             else None
         )
+    sessions = data.get("sessions") or []
+    expected_raw = None
+    snapshot_ok = True
+    if pin:
+        try:
+            expected_raw = load_raw_workout_plan(plan_uid, day)
+        except Exception:  # noqa: BLE001
+            snapshot_ok = False
     filled = stamp_and_fill_workout(
         plan_uid,
-        day=str(day)[:10],
-        sessions=data.get("sessions") or [],
+        day=day,
+        sessions=sessions,
         goals=goals,
         recovery=data.get("recovery")
         if isinstance(data.get("recovery"), dict)
@@ -771,23 +784,70 @@ def _overlay_agent_workout(
     saved = filled
     # Local plan for today's letter, and only before a set is logged.
     filled = prefer_rendered_session(
-        store.get("plan") if isinstance(store.get("plan"), dict) else None,
+        rendered,
         filled,
-        today=str(day)[:10],
-        sessions=data.get("sessions") or [],
+        today=day,
+        civil_today=civil_today,
+        sessions=sessions,
     )
-    if pin:
-        # #1430: the shown local list becomes the saved row, so a logged set
-        # does not flip the quest board / feed to a list Today never showed.
+    if not flatten_plan_exercises(
+        (filled or {}).get("exercises") if isinstance(filled, dict) else None
+    ):
+        fallback = logged_day_fallback_plan(
+            plan_uid,
+            day,
+            rendered=rendered,
+            sessions=sessions,
+            base=filled if isinstance(filled, dict) else None,
+        )
+        if fallback is not None:
+            filled = fallback
+    if pin and snapshot_ok:
+        # #1430, #1432: the shown local list becomes the saved row via a
+        # conditional write + fresh session check so concurrent reads or a
+        # newly logged set cannot be overwritten.
         pin_shown_plan(
             plan_uid,
-            str(day)[:10],
+            day,
             filled,
             saved,
-            sessions=data.get("sessions") or [],
+            sessions=sessions,
+            expected_raw=expected_raw,
+            repo_user_id=uid,
         )
     data = overlay_workout_on_payload(data, filled)
     return data
+
+
+def _fallback_logged_day_overlay(data, uid):
+    """Apply the read-only logged-day fallback when dashboard overlay raises (#1432)."""
+    if not isinstance(data, dict):
+        return data
+    from rt_dashboard.agent_plan import (
+        house_plan_user_id,
+        logged_day_fallback_plan,
+        overlay_workout_on_payload,
+        payload_plan_day,
+    )
+    from rt_dashboard.timeutil import local_today_iso
+
+    plan_uid = str(uid or house_plan_user_id())
+    day = payload_plan_day(data) or local_today_iso()
+    store = (
+        data.get("workout_store")
+        if isinstance(data.get("workout_store"), dict)
+        else {}
+    )
+    rendered = store.get("plan") if isinstance(store.get("plan"), dict) else None
+    fallback = logged_day_fallback_plan(
+        plan_uid,
+        day,
+        rendered=rendered,
+        sessions=data.get("sessions") or [],
+    )
+    if fallback is None:
+        return data
+    return overlay_workout_on_payload(data, fallback)
 
 
 def _rebuild_payload_blocking(
@@ -2995,6 +3055,10 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                     )
                 except Exception as e:  # noqa: BLE001
                     _log.warning("dashboard plan overlay failed: %s", e)
+                    try:
+                        data = _fallback_logged_day_overlay(data, uid)
+                    except Exception as fe:  # noqa: BLE001
+                        _log.warning("dashboard plan fallback failed: %s", fe)
                 # Quests were previewed from the local planner before this
                 # overlay. Rebuild them from the plan Today is about to show
                 # so a rotation pick (Cable Crunch) cannot disagree with it.
