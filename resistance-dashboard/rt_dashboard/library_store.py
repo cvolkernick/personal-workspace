@@ -82,6 +82,13 @@ def apply_library_overlay(catalog: Optional[dict], overlay: Optional[dict]) -> d
             ex["available"] = True
         elif eid in disabled:
             ex["available"] = False
+        elif eid == "smith-row":
+            # #1444: read the custom row's existing overlay choice; an explicit
+            # choice for smith-row above takes precedence.
+            if "smith-barbell-row" in enabled:
+                ex["available"] = True
+            elif "smith-barbell-row" in disabled:
+                ex["available"] = False
     return out
 
 

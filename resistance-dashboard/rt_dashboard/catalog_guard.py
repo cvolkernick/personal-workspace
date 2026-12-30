@@ -99,6 +99,11 @@ def apply_catalog_guard(catalog: Optional[dict], config: Optional[dict] = None) 
             out.append(row)
             continue
         if canon in ids:
+            if rid == "smith-barbell-row" and row.get("available"):
+                for target in rows:
+                    if str(target.get("id") or "") == canon:
+                        if not (target.get("retired") is True or target.get("selectable") is False):
+                            target["available"] = True
             continue  # canonical row already present: drop the legacy duplicate
         fixed = dict(row)
         fixed["id"] = canon

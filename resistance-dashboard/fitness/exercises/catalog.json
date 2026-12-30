@@ -1524,6 +1524,9 @@
     {
       "id": "smith-row",
       "name": "Smith Row",
+      "aliases": [
+        "Smith Barbell Row"
+      ],
       "session_types": [
         "pull"
       ],

@@ -71,6 +71,20 @@ def merge_custom_universe(catalog: Optional[dict], custom: Optional[dict]) -> di
         if nm:
             by_name[nm] = i
     for ex in _as_custom(custom).get("exercises") or []:
+        # #1444: fold the custom Smith Barbell Row into smith-row in memory only.
+        # The stored custom row and logged history stay unchanged.
+        if str(ex.get("id") or "") == "smith-barbell-row" and "smith-row" in by_id:
+            target_idx = by_id["smith-row"]
+            target = dict(items[target_idx])
+            aliases = list(target.get("aliases") or [])
+            for alias in ["Smith Barbell Row", "smith-barbell-row", *(ex.get("aliases") or [])]:
+                if _norm_name(str(alias)) not in {_norm_name(str(a)) for a in aliases}:
+                    aliases.append(alias)
+            target["aliases"] = aliases
+            if ex.get("available") and not (target.get("retired") is True or target.get("selectable") is False):
+                target["available"] = True
+            items[target_idx] = target
+            continue
         idx = by_id.get(str(ex.get("id") or ""))
         if idx is None:
             idx = by_name.get(_norm_name(str(ex.get("name") or "")))
