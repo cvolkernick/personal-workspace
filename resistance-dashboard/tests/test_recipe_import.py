@@ -28,6 +28,7 @@ from rt_dashboard.recipe_import import (
     fetch_public_url,
     fit_lines_to_targets,
     lookup_usda,
+    match_pantry_or_nourish,
     parse_ingredient_line,
     parse_plain_recipe_text,
     pantry_check_line,
@@ -301,6 +302,143 @@ class CaptionIngredientGrams(unittest.TestCase):
         self.assertIsNotNone(preview["macros_batch"]["calories"])
         self.assertGreater(preview["macros_batch"]["calories"], 0)
         self.assertFalse(preview["wrote_recipe"])
+
+    def test_live_caption_matches_whole_eggs_and_estimates_vanilla(self):
+        text = "Banana Egg Pancakes\nServes 2\nIngredients\n" + "\n".join(CAPTION_LINES)
+        whole_eggs = {
+            "id": "eggs-whole",
+            "name": "Whole eggs",
+            "serving_g": 150,
+            "calories": 210,
+            "protein_g": 18,
+            "carbs_g": 2,
+            "fat_g": 15,
+            "fiber_g": 0,
+            "sugar_g": 1.2,
+        }
+        calls = []
+
+        def chat(messages, **kwargs):
+            calls.append(messages)
+            return {
+                "answer": json.dumps(
+                    {
+                        "pure vanilla extract": {
+                            "calories": 288,
+                            "protein_g": 0.1,
+                            "carbs_g": 12.7,
+                            "fat_g": 0.1,
+                            "fiber_g": 0,
+                            "sugar_g": 12.7,
+                        }
+                    }
+                )
+            }
+
+        store = MemoryImportStore()
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("USDA_FDC_API_KEY", None)
+            os.environ.pop("FDC_API_KEY", None)
+            out = build_preview(
+                "chris",
+                {"text": text, "slot": "breakfast"},
+                inventory=_inv(BANANA, whole_eggs),
+                targets_record=TARGETS,
+                store=store,
+                nourish_foods=[],
+                chat=chat,
+            )
+        preview = out["preview"]
+        by_raw = {ln["raw"]: ln for ln in preview["ingredients"]}
+        eggs = by_raw[CAPTION_LINES[1]]
+        vanilla = by_raw[CAPTION_LINES[2]]
+        oil = by_raw[CAPTION_LINES[3]]
+        self.assertEqual(eggs["ingredient_id"], "eggs-whole")
+        self.assertEqual(eggs["match"], "matched")
+        self.assertIsNotNone(eggs["macros_per_serving"]["calories"])
+        self.assertEqual(vanilla["source"], "llm_estimate")
+        self.assertEqual(vanilla["match"], "estimated")
+        self.assertIsNotNone(vanilla["macros_per_serving"]["calories"])
+        self.assertTrue(oil["optional"])
+        self.assertIsNone(oil["grams_batch"])
+        self.assertEqual(len(calls), 1)
+        for key in ("calories", "protein_g", "carbs_g", "fat_g", "fiber_g", "sugar_g"):
+            self.assertIsNotNone(preview["macros_per_serving"][key], key)
+            self.assertIsNotNone(preview["macros_batch"][key], key)
+        self.assertEqual(preview["missing_lines"], [])
+
+    def test_llm_estimate_failure_keeps_null_and_lists_missing(self):
+        text = "Banana Egg Pancakes\nServes 2\nIngredients\n" + "\n".join(CAPTION_LINES)
+        whole_eggs = {
+            "id": "eggs-whole",
+            "name": "Whole eggs",
+            "serving_g": 150,
+            "calories": 210,
+            "protein_g": 18,
+            "carbs_g": 2,
+            "fat_g": 15,
+            "fiber_g": 0,
+            "sugar_g": 1.2,
+        }
+
+        def chat(messages, **kwargs):
+            raise RuntimeError("llm down")
+
+        store = MemoryImportStore()
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("USDA_FDC_API_KEY", None)
+            os.environ.pop("FDC_API_KEY", None)
+            out = build_preview(
+                "chris",
+                {"text": text},
+                inventory=_inv(BANANA, whole_eggs),
+                targets_record=TARGETS,
+                store=store,
+                nourish_foods=[],
+                chat=chat,
+            )
+        preview = out["preview"]
+        vanilla = next(ln for ln in preview["ingredients"] if ln["raw"] == CAPTION_LINES[2])
+        self.assertIsNone(vanilla["macros_per_serving"]["calories"])
+        self.assertNotEqual(vanilla["macros_per_serving"]["calories"], 0)
+        self.assertIsNone(preview["macros_per_serving"]["calories"])
+        self.assertTrue(preview["missing_lines"])
+        reasons = {row["reason"] for row in preview["missing_lines"]}
+        self.assertIn("no_nutrition_match", reasons)
+
+    def test_large_eggs_match_whole_eggs(self):
+        hit, flag = match_pantry_or_nourish(
+            "large eggs",
+            _inv({"id": "eggs-whole", "name": "Whole eggs", "serving_g": 150}),
+            [],
+        )
+        self.assertEqual(flag, "matched")
+        self.assertEqual(hit["id"], "eggs-whole")
+
+    def test_pantry_without_serving_g_does_not_assume_100g(self):
+        eggs = {
+            "id": "eggs-whole",
+            "name": "Whole eggs",
+            "calories": 210,
+            "protein_g": 18,
+            "carbs_g": 2,
+            "fat_g": 15,
+            "fiber_g": 0,
+            "sugar_g": 1.2,
+        }
+        line = resolve_ingredient_line(
+            parse_ingredient_line("▢ 2 large eggs"),
+            _inv(eggs),
+            nourish_foods=[],
+            usda_search=lambda name: None,
+        )
+        self.assertEqual(line["grams_batch"], 100.0)
+        self.assertIsNone(line["nutrition"].get("serving_g"))
+        preview = compute_preview_macros([line], 1)
+        self.assertIsNone(preview["macros_per_serving"]["calories"])
+        self.assertTrue(preview["estimated"])
+        self.assertTrue(preview["missing_lines"])
+        self.assertEqual(preview["missing_lines"][0]["reason"], "serving_g_unknown")
 
     def test_llm_fallback_when_most_lines_lack_grams(self):
         calls = []
@@ -688,6 +826,8 @@ class TargetsAndMacros(unittest.TestCase):
         self.assertIsNone(preview["macros_per_serving"]["sugar_g"])
         self.assertIn("sugar_g", preview["missing_macros"])
         self.assertNotEqual(preview["macros_per_serving"]["sugar_g"], 0)
+        self.assertTrue(preview["missing_lines"])
+        self.assertEqual(preview["missing_lines"][0]["reason"], "missing_macros")
 
     def test_normalize_keeps_source_url(self):
         rec = normalize_recipe(

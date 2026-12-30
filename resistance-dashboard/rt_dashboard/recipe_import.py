@@ -773,8 +773,56 @@ def extract_recipe(
 
 
 # ---------------------------------------------------------------- match / USDA
+_MATCH_DROP = frozenset(
+    {
+        "large",
+        "medium",
+        "small",
+        "pure",
+        "fresh",
+        "organic",
+        "ripe",
+        "chopped",
+        "diced",
+        "minced",
+        "sliced",
+        "raw",
+        "cooked",
+        "whole",
+        "boneless",
+        "skinless",
+        "unsalted",
+        "salted",
+        "extra",
+        "virgin",
+    }
+)
+_MATCH_SYNONYMS = {
+    "egg": "whole egg",
+    "eggs": "whole egg",
+    "whole egg": "whole egg",
+    "whole eggs": "whole egg",
+}
+
+
+def _singular_token(token: str) -> str:
+    if len(token) > 3 and token.endswith("ies"):
+        return token[:-3] + "y"
+    if len(token) > 3 and token.endswith("s") and not token.endswith("ss"):
+        return token[:-1]
+    return token
+
+
 def _norm_name(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", (name or "").lower()).strip()
+
+
+def normalize_match_name(name: str) -> str:
+    """Drop size/quality words and plurals so caption names can match pantry rows."""
+    tokens = [_singular_token(tok) for tok in _norm_name(name).split() if tok]
+    kept = [tok for tok in tokens if tok not in _MATCH_DROP]
+    text = " ".join(kept).strip()
+    return _MATCH_SYNONYMS.get(text, text)
 
 
 def _inventory_rows(inventory: Optional[dict]) -> List[dict]:
@@ -789,20 +837,30 @@ def match_pantry_or_nourish(
     inventory: Optional[dict],
     nourish_foods: Optional[Sequence[dict]] = None,
 ) -> Tuple[Optional[dict], str]:
-    want = _norm_name(name)
+    want = normalize_match_name(name)
     if not want:
         return None, ""
+    want_tokens = set(want.split())
     best = None
     best_score = 0
     for row in _inventory_rows(inventory):
-        have = _norm_name(str(row.get("name") or ""))
-        iid = _norm_name(str(row.get("id") or "").replace("-", " "))
+        have = normalize_match_name(str(row.get("name") or ""))
+        iid = normalize_match_name(str(row.get("id") or "").replace("-", " "))
+        have_tokens = set(have.split()) if have else set()
+        iid_tokens = set(iid.split()) if iid else set()
         score = 0
         if want == have or want == iid:
             score = 100
-        elif have and (want in have or have in want):
-            score = 80
-        elif iid and (want in iid or iid in want):
+        elif have_tokens and (want_tokens <= have_tokens or have_tokens <= want_tokens):
+            # "egg white" must not collapse onto "whole egg".
+            if "white" in want_tokens or "white" in have_tokens:
+                if ("white" in want_tokens) != ("white" in have_tokens):
+                    score = 0
+                else:
+                    score = 80
+            else:
+                score = 80
+        elif iid_tokens and (want_tokens <= iid_tokens or iid_tokens <= want_tokens):
             score = 70
         if score > best_score:
             best = row
@@ -812,9 +870,13 @@ def match_pantry_or_nourish(
     for food in nourish_foods or []:
         if not isinstance(food, dict):
             continue
-        have = _norm_name(str(food.get("name") or ""))
-        iid = _norm_name(str(food.get("id") or "").replace("-", " "))
-        if want == have or want == iid or (have and (want in have or have in want)):
+        have = normalize_match_name(str(food.get("name") or ""))
+        iid = normalize_match_name(str(food.get("id") or "").replace("-", " "))
+        have_tokens = set(have.split()) if have else set()
+        if want == have or want == iid or (
+            have_tokens and (want_tokens <= have_tokens or have_tokens <= want_tokens)
+            and (("white" in want_tokens) == ("white" in have_tokens))
+        ):
             return dict(food), "matched"
     return None, ""
 
@@ -893,6 +955,123 @@ def lookup_usda(
     return foods[0]
 
 
+def _line_needs_nutrition(line: dict) -> bool:
+    if line.get("optional"):
+        return False
+    if _as_float(line.get("grams_batch")) is None:
+        return False
+    nutrition = line.get("nutrition") if isinstance(line.get("nutrition"), dict) else {}
+    return not any(_macro_value(nutrition, key) is not None for key in FIT_KEYS)
+
+
+def estimate_nutrition_with_llm(
+    names: Sequence[str],
+    *,
+    user_id: str = "",
+    chat: Optional[Callable] = None,
+    timeout: Optional[float] = None,
+) -> Dict[str, dict]:
+    """One batched per-100 g estimate. Missing values stay absent, never 0-filled."""
+    wanted = [str(n).strip() for n in names if str(n).strip()]
+    if not wanted:
+        return {}
+    from .grok_ask import GrokAskError, chat_completions
+
+    caller = chat or chat_completions
+    prompt = (
+        "Return JSON only: an object whose keys are the ingredient names below. "
+        "Each value is per 100 g with keys calories, protein_g, carbs_g, fat_g, "
+        "fiber_g, sugar_g. Use null when a value is unknown. Do not use 0 for unknown.\n"
+        + json.dumps(wanted)
+    )
+    kwargs = {
+        "max_tokens": 800,
+        "temperature": 0.1,
+        "user_id": user_id or None,
+    }
+    if timeout is not None:
+        kwargs["timeout"] = timeout
+    try:
+        result = caller([{"role": "user", "content": prompt}], **kwargs)
+    except (GrokAskError, RecipeImportError, TypeError, ValueError):
+        return {}
+    except Exception:
+        return {}
+    answer = str((result or {}).get("answer") if isinstance(result, dict) else result or "")
+    blob = answer.strip()
+    if blob.startswith("```"):
+        blob = re.sub(r"^```(?:json)?", "", blob).strip()
+        blob = re.sub(r"```$", "", blob).strip()
+    try:
+        data = json.loads(blob)
+    except json.JSONDecodeError:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    out: Dict[str, dict] = {}
+    for name in wanted:
+        row = data.get(name)
+        if not isinstance(row, dict):
+            # Allow a case-insensitive key match.
+            for key, val in data.items():
+                if str(key).strip().lower() == name.lower() and isinstance(val, dict):
+                    row = val
+                    break
+        if not isinstance(row, dict):
+            continue
+        nutrition = {"serving_g": 100.0}
+        any_macro = False
+        for key in FIT_KEYS:
+            val = _as_float(row.get(key))
+            if val is None:
+                continue
+            nutrition[key] = val
+            any_macro = True
+        if any_macro:
+            out[name] = nutrition
+    return out
+
+
+def apply_llm_nutrition_estimates(
+    lines: List[dict],
+    *,
+    user_id: str = "",
+    chat: Optional[Callable] = None,
+    timeout: Optional[float] = None,
+    usda_search: Optional[Callable] = None,
+) -> List[dict]:
+    """When USDA is unavailable, fill unmatched lines with one LLM estimate call."""
+    if usda_search is not None or usda_api_key():
+        return lines
+    pending = [line for line in lines if _line_needs_nutrition(line)]
+    if not pending:
+        return lines
+    names = []
+    for line in pending:
+        label = str(line.get("name") or line.get("raw") or "").strip()
+        if label and label not in names:
+            names.append(label)
+    estimates = estimate_nutrition_with_llm(
+        names, user_id=user_id, chat=chat, timeout=timeout
+    )
+    if not estimates:
+        return lines
+    for line in lines:
+        if not _line_needs_nutrition(line):
+            continue
+        label = str(line.get("name") or line.get("raw") or "").strip()
+        nutrition = estimates.get(label)
+        if not nutrition:
+            continue
+        merged = dict(line.get("nutrition") or {})
+        merged.update(nutrition)
+        line["nutrition"] = merged
+        line["match"] = "estimated"
+        line["source"] = "llm_estimate"
+        line["grams_estimated"] = True
+    return lines
+
+
 def resolve_ingredient_line(
     parsed_line: dict,
     inventory: Optional[dict],
@@ -913,7 +1092,7 @@ def resolve_ingredient_line(
             nutrition = usda_food_to_ingredient(usda_food, name)
             source_flag = "usda"
         else:
-            nutrition = {"id": _slug(name), "name": name, "serving_g": 100.0}
+            nutrition = {"id": _slug(name), "name": name}
             source_flag = "estimated"
     iid = str((nutrition or {}).get("id") or _slug(name)).strip()
     pantry_row = None
@@ -1016,7 +1195,7 @@ def compute_preview_macros(lines: Sequence[dict], yield_servings: float) -> dict
     incomplete = False
     for line in lines:
         nutrition = line.get("nutrition") if isinstance(line.get("nutrition"), dict) else {}
-        serving_g = _as_float(nutrition.get("serving_g")) or 100.0
+        serving_g = _as_float(nutrition.get("serving_g"))
         grams_batch = _as_float(line.get("grams_batch"))
         optional = bool(line.get("optional"))
         grams_serving = round(grams_batch / yld, 1) if grams_batch else None
@@ -1041,20 +1220,55 @@ def compute_preview_macros(lines: Sequence[dict], yield_servings: float) -> dict
                 if key not in missing:
                     missing.append(key)
         else:
-            contributed += 1
-            for key in FIT_KEYS:
-                val = _macro_value(nutrition, key)
-                scaled = _scale_nutrient(val, grams_serving, serving_g)
-                macros[key] = None if scaled is None else round(scaled, 1)
-                if scaled is None:
+            has_nutrition = any(_macro_value(nutrition, key) is not None for key in FIT_KEYS)
+            if not has_nutrition or not serving_g:
+                incomplete = True
+                reason = "no_nutrition_match" if not has_nutrition else "serving_g_unknown"
+                missing_lines.append(
+                    {
+                        "ingredient_id": line.get("ingredient_id"),
+                        "name": line.get("name"),
+                        "raw": line.get("raw"),
+                        "reason": reason,
+                    }
+                )
+                for key in FIT_KEYS:
+                    macros[key] = None
                     line_missing.append(key)
                     if key not in missing:
                         missing.append(key)
                     per[key] = None
-                    incomplete = True
-                elif per[key] is not None:
-                    per[key] = round(float(per[key]) + scaled, 1)
-        if line.get("match") == "estimated" or line.get("grams_estimated"):
+            else:
+                contributed += 1
+                line_incomplete = False
+                for key in FIT_KEYS:
+                    val = _macro_value(nutrition, key)
+                    scaled = _scale_nutrient(val, grams_serving, serving_g)
+                    macros[key] = None if scaled is None else round(scaled, 1)
+                    if scaled is None:
+                        line_missing.append(key)
+                        if key not in missing:
+                            missing.append(key)
+                        per[key] = None
+                        incomplete = True
+                        line_incomplete = True
+                    elif per[key] is not None:
+                        per[key] = round(float(per[key]) + scaled, 1)
+                if line_incomplete:
+                    missing_lines.append(
+                        {
+                            "ingredient_id": line.get("ingredient_id"),
+                            "name": line.get("name"),
+                            "raw": line.get("raw"),
+                            "reason": "missing_macros",
+                        }
+                    )
+        if (
+            line.get("match") in {"estimated", "llm_estimate"}
+            or line.get("source") == "llm_estimate"
+            or line.get("grams_estimated")
+            or (grams_batch and not serving_g and not optional)
+        ):
             estimated = True
         row = dict(line)
         row["grams_per_serving"] = grams_serving
@@ -1065,6 +1279,18 @@ def compute_preview_macros(lines: Sequence[dict], yield_servings: float) -> dict
         for key in FIT_KEYS:
             per[key] = None
         incomplete = True
+    if incomplete and not missing_lines:
+        for row in resolved:
+            if row.get("optional"):
+                continue
+            missing_lines.append(
+                {
+                    "ingredient_id": row.get("ingredient_id"),
+                    "name": row.get("name"),
+                    "raw": row.get("raw"),
+                    "reason": "incomplete_totals",
+                }
+            )
     batch = {}
     for key in FIT_KEYS:
         batch[key] = None if per[key] is None else round(float(per[key]) * yld, 1)
@@ -1531,6 +1757,19 @@ def build_preview(
                 usda_search=usda_search,
             )
         )
+    timeout = None
+    if clock is not None:
+        try:
+            timeout = clock.remaining()
+        except Exception:
+            timeout = None
+    lines = apply_llm_nutrition_estimates(
+        lines,
+        user_id=uid,
+        chat=chat,
+        timeout=timeout,
+        usda_search=usda_search,
+    )
     yld = float(parsed.get("yield_servings") or 1.0) or 1.0
     slot = str(payload.get("slot") or payload.get("meal_slot") or "")
     fitted, changes = fit_lines_to_targets(lines, targets, yield_servings=yld, slot=slot)
@@ -1632,6 +1871,9 @@ def _preview_from_edits(uid, payload, inv, targets, store, foods, usda_search) -
                 parsed_line, inv, nourish_foods=foods, usda_search=usda_search
             )
         )
+    lines = apply_llm_nutrition_estimates(
+        lines, user_id=uid, chat=None, usda_search=usda_search
+    )
     yld = _as_float(payload.get("yield_servings")) or 1.0
     slot = str(payload.get("slot") or payload.get("meal_slot") or "")
     fitted, changes = fit_lines_to_targets(lines, targets, yield_servings=yld, slot=slot)
