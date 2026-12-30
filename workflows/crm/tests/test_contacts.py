@@ -271,8 +271,9 @@ class AccessTests(Base):
         status, body = dispatch(
             self.db, "DELETE", "/v1/contacts/by-phone?pn=" + quote(PN), hdr(self.grok), b""
         )
-        self.assertEqual(status, 501)
+        self.assertEqual(status, 200)
         self.assertEqual(body["deleted"], 0)
+        self.assertTrue(body.get("dry_run"))
         with mock.patch.dict(os.environ, {}, clear=True):
             self.assertEqual(privacy_mode("CRM_RETENTION_MODE"), "off")
             self.assertEqual(privacy_mode("CRM_FORGET_MODE"), "off")

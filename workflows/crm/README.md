@@ -67,3 +67,4 @@ Outbound purposes and follow-ups (default off): see [OPS_HANDOFF_P2_PR6.md](OPS_
 
 Encrypted backups, privacy audit, and restore (default off): see [OPS_HANDOFF_P2_PR7.md](OPS_HANDOFF_P2_PR7.md).
 Nightly 180-day retention (default off): see [OPS_HANDOFF_P2_PR8.md](OPS_HANDOFF_P2_PR8.md).
+Forget-me with confirmation (default off): see [OPS_HANDOFF_P2_PR9.md](OPS_HANDOFF_P2_PR9.md).

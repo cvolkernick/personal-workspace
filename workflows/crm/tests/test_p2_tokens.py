@@ -119,8 +119,8 @@ class TokenCase(unittest.TestCase):
         self.assertIn("contact:forget", meta["scopes"])
         before = self.db.count_parties()
         status, body = self.call("DELETE", "/v1/contacts/by-phone", secret)
-        self.assertEqual(status, 501)
-        self.assertEqual(body["deleted"], 0)
+        self.assertIn(status, (400, 404))
+        self.assertEqual(body.get("deleted", 0), 0)
         self.assertEqual(self.db.count_parties(), before)
         with self.assertRaises(CrmError):
             require(self.grok, "contact:forget")

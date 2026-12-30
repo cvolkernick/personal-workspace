@@ -257,6 +257,17 @@ class CrmDB:
         if party_type not in PARTY_TYPES:
             raise CrmError(400, "bad type")
         specs = self._identity_specs(payload)
+        from workflows.crm.forget import identity_blocked
+        from workflows.crm.privacy import PrivacyError
+        try:
+            blocked = identity_blocked(
+                self.conn,
+                [spec["value_norm"] for spec in specs if spec.get("kind") in ("phone", "email")],
+            )
+        except PrivacyError:
+            raise CrmError(503, "tombstone key is unavailable") from None
+        if blocked:
+            raise CrmError(409, "contact is blocked by a forget tombstone")
         with self._tx():
             for spec in specs:
                 owner = self._party_for_identity(spec["kind"], spec["value_norm"])
