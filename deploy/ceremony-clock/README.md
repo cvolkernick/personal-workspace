@@ -88,6 +88,12 @@ stderr, exit 3), never ignored.
 Exit codes: `0` ok or nothing to do, `2` kick not accepted, `3` loud failure (corrupt state,
 bad roster, no sender, failed state write), `4` unexpected error.
 
+Without a GitHub token, the dispatcher uses anonymous read-only mode, as already
+installed on the Pi. It runs at most once an hour and appends intended dispatch
+actions to the local `github-write-queue.jsonl`. It does not change GitHub labels
+or send a dispatch kick. A successful read-only pass exits 0; errors still exit 3.
+Authenticated runs still exit 2 when a dispatch kick is not accepted.
+
 ## Important: the dispatcher does not start sessions
 
 A `[pi-dispatch] started` comment means *the kick was accepted by the relay*. The

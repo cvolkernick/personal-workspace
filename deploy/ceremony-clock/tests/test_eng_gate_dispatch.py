@@ -15,6 +15,7 @@ import json
 import os
 import subprocess
 import sys
+from types import SimpleNamespace
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -1017,7 +1018,7 @@ def _run_main(monkeypatch, tmp_path, result=None, exc=None, argv=("eng-gate-swee
     monkeypatch.setattr(sys, "argv", ["x", *argv])
     monkeypatch.setattr(d, "github_token", lambda: "tok")
     monkeypatch.setattr(d, "load_roster", lambda *a, **k: ROSTER)
-    monkeypatch.setattr(d, "GitHub", lambda tok: object())
+    monkeypatch.setattr(d, "GitHub", lambda tok: SimpleNamespace(token=tok, calls=0))
     monkeypatch.setattr(d, "LOCK_PATH", tmp_path / "state" / "lock")
 
     def fake_run(*a, **k):
@@ -1636,3 +1637,42 @@ def test_claim_stays_live_when_a_pr_really_targets_it(monkeypatch):
     monkeypatch.setattr(gh, "label_events", lambda n: [])
     claim = d.assess_claim(gh, issue(50, labels=("status:in-progress",)), ROSTER, NOW, timedelta(hours=24), {})
     assert claim.state == "live" and "PR #1196" in claim.reason
+
+
+@pytest.mark.parametrize(
+    "token,result,expected,queued",
+    [
+        ("", {"errors": [], "issue": 1, "owner": "Forge", "released": []}, 0, True),
+        ("", {"errors": [], "released": []}, 0, False),
+        ("", {"errors": ["read failed"], "released": []}, 3, False),
+        ("tok", {"errors": [], "channel_accepted": False}, 2, False),
+        ("tok", {"errors": [], "channel_accepted": True}, 0, False),
+    ],
+)
+def test_main_anonymous_dispatch_exit_codes(monkeypatch, tmp_path, token, result, expected, queued):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    monkeypatch.setattr(sys, "argv", ["x", "eng-gate-sweep"])
+    monkeypatch.setattr(d, "github_token", lambda: token)
+    monkeypatch.setattr(d, "load_roster", lambda *a, **k: ROSTER)
+    monkeypatch.setattr(d, "GitHub", lambda tok: SimpleNamespace(token=tok, calls=0))
+    monkeypatch.setattr(d, "LOCK_PATH", tmp_path / "state" / "lock")
+    monkeypatch.setattr(d, "ANON_STAMP", tmp_path / "anon-last-run")
+    monkeypatch.setattr(d, "WRITE_QUEUE", tmp_path / "queue.jsonl")
+    state = Mock()
+    monkeypatch.setattr(d, "write_state", state)
+    seen = []
+
+    def fake_run(gh, roster, opts):
+        seen.append(opts.dry_run)
+        return dict(result)
+
+    monkeypatch.setattr(d, "run_dispatch", fake_run)
+    assert d.main() == expected
+    assert seen == [not bool(token)]
+    assert (tmp_path / "queue.jsonl").exists() == queued
+    if not token:
+        state.assert_not_called()
+        assert d.main() == 0
+        assert len(seen) == 1  # hourly throttle
