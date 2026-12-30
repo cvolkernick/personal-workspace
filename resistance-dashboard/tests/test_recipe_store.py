@@ -14,6 +14,7 @@ from rt_dashboard.recipe_store import (
     attach_recipes_to_plan,
     coach_preparation_steps,
     compose_from_meal_items,
+    _line_macros,
     compute_recipe_macros,
     create_dish_from_items,
     dish_yield_label,
@@ -120,6 +121,38 @@ class ComposeAndMacros(unittest.TestCase):
         self.assertTrue(computed["stale"])
         self.assertEqual(computed["stale_ingredient_ids"], ["deleted"])
         self.assertEqual(computed["macros_per_serving"]["calories"], 0)
+
+    def test_normalize_retains_import_source_metadata(self):
+        rec = normalize_recipe(
+            {
+                "name": "Imported bowl",
+                "ingredients": [{"ingredient_id": "chicken", "grams_batch": 170}],
+                "instructions": ["Cook the chicken."],
+                "source_url": "https://example.com/bowl",
+                "import_id": "imp-1",
+            }
+        )
+        self.assertEqual(rec["source_url"], "https://example.com/bowl")
+        self.assertEqual(rec["import_id"], "imp-1")
+        self.assertEqual(rec["instructions"], ["Cook the chicken."])
+
+    def test_honest_line_macros_leave_missing_fiber_unset(self):
+        chicken = dict(CHICKEN)
+        chicken.pop("fiber_g", None)
+        honest = _line_macros(
+            {"ingredient_id": "chicken", "grams_batch": 170},
+            chicken,
+            1,
+            honest_missing=True,
+        )
+        self.assertIsNone(honest["fiber_g"])
+        self.assertIn("fiber_g", honest["missing_macros"])
+        legacy = _line_macros(
+            {"ingredient_id": "chicken", "grams_batch": 170},
+            chicken,
+            1,
+        )
+        self.assertEqual(legacy["protein_g"], 52)
 
     def test_fingerprint_stable_across_5g_rounding(self):
         a = [{"ingredient_id": "chicken", "grams_batch": 172}]

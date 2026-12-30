@@ -1,0 +1,11 @@
+{
+  "fdcId": 171477,
+  "description": "Chicken, broilers or fryers, breast, meat only, cooked, roasted",
+  "foodNutrients": [
+    {"nutrientId": 1008, "value": 165},
+    {"nutrientId": 1003, "value": 31.0},
+    {"nutrientId": 1005, "value": 0.0},
+    {"nutrientId": 1004, "value": 3.6},
+    {"nutrientId": 1079, "value": 0.0}
+  ]
+}

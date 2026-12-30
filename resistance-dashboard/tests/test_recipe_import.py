@@ -1,0 +1,565 @@
+"""Recipe import preview/save. Fixtures only — no network."""
+
+from __future__ import annotations
+
+import json
+import os
+import unittest
+from pathlib import Path
+import socket
+from unittest import mock
+
+from api.auth.session_util import SESSION_COOKIE, make_session
+from api.workout._util import dispatch_client_route
+from rt_dashboard.recipe_import import (
+    BLOCKED_MESSAGE,
+    ENSURE_RECIPE_IMPORTS_SQL,
+    MAX_IMPORT_BODY_BYTES,
+    MemoryImportStore,
+    RecipeImportError,
+    add_new_ingredients_out_of_stock,
+    applied_targets_from_record,
+    assert_public_http_url,
+    build_preview,
+    compute_preview_macros,
+    extract_jsonld_recipe,
+    fetch_public_url,
+    fit_lines_to_targets,
+    lookup_usda,
+    parse_plain_recipe_text,
+    pantry_check_line,
+    resolve_ingredient_line,
+    save_import,
+    usda_food_to_ingredient,
+)
+from rt_dashboard.recipe_store import _line_macros, normalize_recipe
+
+ROOT = Path(__file__).resolve().parents[1]
+FIX = ROOT / "tests" / "fixtures"
+JSONLD = (FIX / "recipe_import_jsonld.html").read_text(encoding="utf-8")
+PLAIN = (FIX / "recipe_import_plain.txt").read_text(encoding="utf-8")
+USDA_CHICKEN = json.loads((FIX / "recipe_import_usda_chicken.json").read_text(encoding="utf-8"))
+
+TARGETS = {
+    "payload": {
+        "calories": 2100.0,
+        "protein_g": 210.0,
+        "carbs_g": 180.0,
+        "fat_g": 55.0,
+        "fiber_g": 35.0,
+        "sugar_g": 50.0,
+    },
+    "updated_at": "2026-12-30T00:00:00Z",
+    "source": "turso",
+}
+
+CHICKEN = {
+    "id": "chicken-breast",
+    "name": "chicken breast",
+    "serving_g": 100,
+    "calories": 165,
+    "protein_g": 31,
+    "carbs_g": 0,
+    "fat_g": 3.6,
+    "fiber_g": 0,
+    "sugar_g": 0,
+    "qty": 5,
+    "unit": None,
+    "stock": "in",
+    "in_stock": True,
+}
+RICE = {
+    "id": "brown-rice",
+    "name": "brown rice",
+    "serving_g": 100,
+    "calories": 123,
+    "protein_g": 2.7,
+    "carbs_g": 25.6,
+    "fat_g": 1.0,
+    "fiber_g": 1.6,
+    "sugar_g": 0.2,
+    "qty": 400,
+    "unit": "g",
+    "stock": "in",
+    "in_stock": True,
+}
+BROCCOLI = {
+    "id": "broccoli",
+    "name": "broccoli",
+    "serving_g": 100,
+    "calories": 35,
+    "protein_g": 2.4,
+    "carbs_g": 7.2,
+    "fat_g": 0.4,
+    "fiber_g": 3.3,
+    # sugar_g intentionally absent
+    "stock": "out",
+    "in_stock": False,
+}
+OIL = {
+    "id": "olive-oil",
+    "name": "olive oil",
+    "serving_g": 100,
+    "calories": 884,
+    "protein_g": 0,
+    "carbs_g": 0,
+    "fat_g": 100,
+    "fiber_g": 0,
+    "sugar_g": 0,
+    "stock": "in",
+    "in_stock": True,
+}
+
+
+def _inv(*rows):
+    return {"ingredients": list(rows)}
+
+
+def _public_dns(host, *args, **kwargs):
+    return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))]
+
+
+class ExtractFixtures(unittest.TestCase):
+    def test_jsonld_page(self):
+        rec = extract_jsonld_recipe(JSONLD)
+        self.assertIsNotNone(rec)
+        self.assertEqual(rec["name"], "Chicken Rice Bowl")
+        self.assertEqual(rec["yield_servings"], 2.0)
+        self.assertEqual(len(rec["ingredient_lines"]), 3)
+        self.assertIn("chicken breast", rec["ingredient_lines"][0])
+
+    def test_plain_text(self):
+        rec = parse_plain_recipe_text(PLAIN)
+        self.assertEqual(rec["name"], "Garlic Chicken Skillet")
+        self.assertEqual(rec["yield_servings"], 2.0)
+        self.assertEqual(len(rec["ingredient_lines"]), 3)
+        self.assertTrue(rec["instructions"])
+
+    def test_jsonld_preview_uses_fixture_not_network(self):
+        store = MemoryImportStore()
+        writes = []
+
+        def boom(*_a, **_k):
+            writes.append("fetch")
+            raise AssertionError("network fetch")
+
+        with mock.patch("rt_dashboard.recipe_import.socket.getaddrinfo", side_effect=_public_dns):
+            out = build_preview(
+                "chris",
+                {"url": "https://example.com/chicken-rice"},
+                inventory=_inv(CHICKEN, RICE, BROCCOLI),
+                targets_record=TARGETS,
+                store=store,
+                fetch=lambda url, timeout: (200, {}, JSONLD.encode("utf-8"), None),
+                usda_search=lambda name: None,
+                nourish_foods=[],
+            )
+        self.assertTrue(out["ok"])
+        preview = out["preview"]
+        self.assertEqual(preview["extraction_stage"], "jsonld")
+        self.assertEqual(preview["name"], "Chicken Rice Bowl")
+        self.assertFalse(preview["wrote_recipe"])
+        self.assertFalse(preview["wrote_food_log"])
+        self.assertEqual(writes, [])
+        self.assertIsNotNone(preview["macros_per_serving"]["calories"])
+        self.assertIsNotNone(preview["macros_batch"]["protein_g"])
+
+    def test_plain_text_preview(self):
+        store = MemoryImportStore()
+        out = build_preview(
+            "chris",
+            {"text": PLAIN, "slot": "dinner"},
+            inventory=_inv(CHICKEN, RICE, OIL),
+            targets_record=TARGETS,
+            store=store,
+            usda_search=lambda name: None,
+            nourish_foods=[],
+        )
+        self.assertEqual(out["preview"]["extraction_stage"], "plain_text")
+        self.assertEqual(out["preview"]["targets"]["slot"], "dinner")
+        self.assertEqual(out["preview"]["targets"]["calories"], 2100.0)
+
+    def test_blocked_link_asks_for_paste_or_screenshot(self):
+        def blocked(url, timeout):
+            return 403, {}, b"nope", None
+
+        with mock.patch("rt_dashboard.recipe_import.socket.getaddrinfo", side_effect=_public_dns):
+            with self.assertRaises(RecipeImportError) as ctx:
+                fetch_public_url("https://example.com/secret", opener=blocked)
+        self.assertEqual(ctx.exception.error, "blocked_link")
+        self.assertIn("Paste the recipe text or a screenshot", str(ctx.exception))
+        self.assertEqual(str(ctx.exception), BLOCKED_MESSAGE)
+
+        store = MemoryImportStore()
+        with mock.patch("rt_dashboard.recipe_import.socket.getaddrinfo", side_effect=_public_dns):
+            with self.assertRaises(RecipeImportError):
+                build_preview(
+                    "chris",
+                    {"url": "https://example.com/secret"},
+                    inventory=_inv(),
+                    targets_record=TARGETS,
+                    store=store,
+                    fetch=blocked,
+                    nourish_foods=[],
+                )
+
+    def test_private_url_is_blocked(self):
+        with self.assertRaises(RecipeImportError) as ctx:
+            assert_public_http_url("http://127.0.0.1/recipe")
+        self.assertEqual(ctx.exception.error, "blocked_link")
+        with self.assertRaises(RecipeImportError):
+            assert_public_http_url("http://localhost/recipe")
+
+
+class MatchUsdaAndPantry(unittest.TestCase):
+    def test_usda_hit(self):
+        line = resolve_ingredient_line(
+            {"name": "chicken breast", "raw": "170 g chicken breast", "grams": 170, "grams_estimated": False},
+            _inv(),
+            nourish_foods=[],
+            usda_search=lambda name: USDA_CHICKEN,
+        )
+        self.assertEqual(line["match"], "usda")
+        self.assertEqual(line["nutrition"]["protein_g"], 31.0)
+        self.assertIsNone(line["nutrition"]["sugar_g"])
+
+    def test_usda_miss_is_estimated(self):
+        line = resolve_ingredient_line(
+            {"name": "dragon fruit powder", "raw": "10 g dragon fruit powder", "grams": 10, "grams_estimated": False},
+            _inv(),
+            nourish_foods=[],
+            usda_search=lambda name: None,
+        )
+        self.assertEqual(line["match"], "estimated")
+        self.assertIsNone(line["nutrition"]["calories"])
+        self.assertIsNone(line["nutrition"]["protein_g"])
+
+    def test_usda_without_key_degrades(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("USDA_FDC_API_KEY", None)
+            os.environ.pop("FDC_API_KEY", None)
+            self.assertIsNone(lookup_usda("quinoa"))
+
+    def test_unitless_pantry_qty_is_check_and_not_subtracted(self):
+        status = pantry_check_line(CHICKEN, 170)
+        self.assertEqual(status["status"], "check")
+        self.assertIsNone(status["pantry_deducted_g"])
+        self.assertEqual(status["qty"], 5)
+        gram = pantry_check_line(RICE, 150)
+        self.assertEqual(gram["status"], "ok")
+        self.assertEqual(gram["pantry_deducted_g"], 150)
+
+    def test_preview_marks_unitless_pantry_check(self):
+        store = MemoryImportStore()
+        out = build_preview(
+            "chris",
+            {"text": PLAIN},
+            inventory=_inv(CHICKEN, RICE, OIL),
+            targets_record=TARGETS,
+            store=store,
+            usda_search=lambda name: None,
+            nourish_foods=[],
+        )
+        chicken = next(
+            ln for ln in out["preview"]["ingredients"] if "chicken" in ln["name"]
+        )
+        self.assertEqual(chicken["pantry"]["status"], "check")
+        self.assertIsNone(chicken["pantry"]["pantry_deducted_g"])
+
+
+class TargetsAndMacros(unittest.TestCase):
+    def test_fit_against_targets_record(self):
+        targets = applied_targets_from_record(TARGETS)
+        lines = [
+            {
+                "ingredient_id": "chicken-breast",
+                "name": "chicken breast",
+                "grams_batch": 100,
+                "nutrition": {
+                    "serving_g": 100,
+                    "calories": 165,
+                    "protein_g": 31,
+                    "carbs_g": 0,
+                    "fat_g": 3.6,
+                    "fiber_g": 0,
+                    "sugar_g": 0,
+                },
+                "match": "matched",
+            }
+        ]
+        fitted, changes = fit_lines_to_targets(lines, targets, yield_servings=1, slot="dinner")
+        self.assertTrue(changes)
+        self.assertNotEqual(fitted[0]["grams_batch"], 100)
+        preview = compute_preview_macros(fitted, 1)
+        # Dinner share of 210 g protein is 73.5; fitted serving should move toward it.
+        self.assertGreater(preview["macros_per_serving"]["protein_g"], 31)
+
+        other = dict(TARGETS)
+        other["payload"] = dict(TARGETS["payload"], protein_g=120.0)
+        fitted_b, _ = fit_lines_to_targets(
+            lines, applied_targets_from_record(other), yield_servings=1, slot="dinner"
+        )
+        self.assertNotEqual(fitted[0]["grams_batch"], fitted_b[0]["grams_batch"])
+
+    def test_targets_unavailable_is_error_no_defaults(self):
+        store = MemoryImportStore()
+        with self.assertRaises(RecipeImportError) as ctx:
+            applied_targets_from_record({"payload": {}, "source": "turso"})
+        self.assertEqual(ctx.exception.error, "targets_unavailable")
+        with self.assertRaises(RecipeImportError) as ctx:
+            build_preview(
+                "chris",
+                {"text": PLAIN},
+                inventory=_inv(CHICKEN, RICE, OIL),
+                targets_record={"payload": {"notes": "empty"}, "source": "file"},
+                store=store,
+                nourish_foods=[],
+            )
+        self.assertEqual(ctx.exception.error, "targets_unavailable")
+        self.assertEqual(store.rows, {})
+        with self.assertRaises(RecipeImportError) as ctx:
+            applied_targets_from_record(
+                {"payload": {}, "source": "default", "updated_at": None}
+            )
+        self.assertEqual(ctx.exception.error, "targets_unavailable")
+
+    def test_missing_macro_is_not_zero(self):
+        honest = _line_macros(
+            {"ingredient_id": "broccoli", "grams_batch": 80},
+            BROCCOLI,
+            1,
+            honest_missing=True,
+        )
+        self.assertIsNone(honest["sugar_g"])
+        self.assertIn("sugar_g", honest["missing_macros"])
+        legacy = _line_macros(
+            {"ingredient_id": "broccoli", "grams_batch": 80},
+            BROCCOLI,
+            1,
+        )
+        self.assertEqual(legacy["calories"], 28.0)
+
+        preview = compute_preview_macros(
+            [
+                {
+                    "ingredient_id": "broccoli",
+                    "name": "broccoli",
+                    "grams_batch": 80,
+                    "nutrition": {
+                        "serving_g": 100,
+                        "calories": 35,
+                        "protein_g": 2.4,
+                        "carbs_g": 7.2,
+                        "fat_g": 0.4,
+                        "fiber_g": 3.3,
+                    },
+                    "match": "matched",
+                }
+            ],
+            1,
+        )
+        self.assertIsNone(preview["macros_per_serving"]["sugar_g"])
+        self.assertIn("sugar_g", preview["missing_macros"])
+        self.assertNotEqual(preview["macros_per_serving"]["sugar_g"], 0)
+
+    def test_normalize_keeps_source_url(self):
+        rec = normalize_recipe(
+            {
+                "name": "Imported bowl",
+                "ingredients": [{"ingredient_id": "chicken-breast", "grams_batch": 170}],
+                "instructions": ["Cook."],
+                "source_url": "https://example.com/chicken-rice",
+                "import_id": "abc123",
+            }
+        )
+        self.assertEqual(rec["source_url"], "https://example.com/chicken-rice")
+        self.assertEqual(rec["import_id"], "abc123")
+        self.assertEqual(rec["instructions"], ["Cook."])
+
+
+class SaveAndPreviewWrites(unittest.TestCase):
+    def test_preview_writes_no_recipe_and_no_food_log(self):
+        store = MemoryImportStore()
+        recipe_writes = []
+        log_writes = []
+        stock_writes = []
+        with mock.patch(
+            "rt_dashboard.recipe_store.upsert_recipe",
+            side_effect=lambda *a, **k: recipe_writes.append(a) or {},
+        ), mock.patch(
+            "rt_dashboard.recipe_store.log_recipe_servings",
+            side_effect=lambda *a, **k: log_writes.append(a) or {},
+        ), mock.patch(
+            "rt_dashboard.inventory_store.persist_inventory_result",
+            side_effect=lambda *a, **k: stock_writes.append(a) or {"ok": True},
+        ):
+            out = build_preview(
+                "chris",
+                {"text": PLAIN},
+                inventory=_inv(CHICKEN, RICE, OIL),
+                targets_record=TARGETS,
+                store=store,
+                usda_search=lambda name: None,
+                nourish_foods=[],
+            )
+        self.assertTrue(out["ok"])
+        self.assertEqual(recipe_writes, [])
+        self.assertEqual(log_writes, [])
+        self.assertEqual(stock_writes, [])
+        self.assertFalse(out["preview"]["wrote_recipe"])
+        self.assertFalse(out["preview"]["wrote_food_log"])
+        self.assertEqual(len(store.rows), 1)
+
+    def test_save_adds_new_ingredients_out_of_stock(self):
+        inv = _inv(CHICKEN)
+        saved = {}
+
+        def fake_upsert(uid, raw, inventory=None):
+            saved["uid"] = uid
+            saved["raw"] = raw
+            saved["inventory"] = inventory
+            return {"id": "r1", **raw}
+
+        persisted = {}
+
+        def fake_persist(inventory, user_id="", **kwargs):
+            persisted["inventory"] = inventory
+            persisted["user_id"] = user_id
+            persisted["message"] = kwargs.get("message")
+            return {"ok": True, "inventory": inventory}
+
+        preview = {
+            "import_id": "imp1",
+            "name": "Mystery bowl",
+            "yield_servings": 1,
+            "instructions": ["Cook the quinoa."],
+            "source_url": "https://example.com/quinoa",
+            "ingredients": [
+                {
+                    "ingredient_id": "chicken-breast",
+                    "name": "chicken breast",
+                    "grams_batch": 170,
+                    "nutrition": CHICKEN,
+                    "match": "matched",
+                },
+                {
+                    "ingredient_id": "quinoa",
+                    "name": "quinoa",
+                    "grams_batch": 90,
+                    "nutrition": {
+                        "serving_g": 100,
+                        "calories": 120,
+                        "protein_g": 4.4,
+                        "carbs_g": 21.3,
+                        "fat_g": 1.9,
+                    },
+                    "match": "usda",
+                },
+            ],
+        }
+        chicken_stock_before = CHICKEN["stock"]
+        out = save_import(
+            "chris",
+            preview,
+            inventory=inv,
+            store=MemoryImportStore(),
+            upsert=fake_upsert,
+            persist_inventory=fake_persist,
+        )
+        self.assertEqual(out["added_ingredient_ids"], ["quinoa"])
+        quinoa = next(
+            row for row in persisted["inventory"]["ingredients"] if row["id"] == "quinoa"
+        )
+        self.assertEqual(quinoa["stock"], "out")
+        self.assertFalse(quinoa["in_stock"])
+        chicken = next(
+            row for row in persisted["inventory"]["ingredients"] if row["id"] == "chicken-breast"
+        )
+        self.assertEqual(chicken["stock"], chicken_stock_before)
+        self.assertFalse(out["wrote_food_log"])
+        self.assertFalse(out["wrote_stock"])
+        self.assertEqual(saved["raw"]["source_url"], "https://example.com/quinoa")
+
+    def test_add_new_ingredients_does_not_touch_existing_stock(self):
+        inv = _inv(dict(CHICKEN))
+        updated, added = add_new_ingredients_out_of_stock(
+            inv,
+            [
+                {
+                    "ingredient_id": "quinoa",
+                    "name": "quinoa",
+                    "nutrition": {"serving_g": 100, "calories": 120, "protein_g": 4.4},
+                }
+            ],
+        )
+        self.assertEqual(added, ["quinoa"])
+        chicken = next(r for r in updated["ingredients"] if r["id"] == "chicken-breast")
+        self.assertEqual(chicken["stock"], "in")
+        self.assertTrue(chicken["in_stock"])
+
+
+class ImportRoutes(unittest.TestCase):
+    def test_cookie_less_preview_is_401(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            status, body = dispatch_client_route(
+                {}, "", "POST", payload={"text": PLAIN}, path="/api/recipes/import/preview"
+            )
+        self.assertEqual(status, 401)
+        self.assertEqual(body["error"], "auth_required")
+
+    def test_preview_route_uses_session_and_writes_no_recipe(self):
+        env = {"GOOGLE_CLIENT_SECRET": "test-secret"}
+        store = MemoryImportStore()
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch(
+            "rt_dashboard.inventory_store.load_preview_inventory",
+            return_value=(_inv(CHICKEN, RICE, OIL), "turso"),
+        ), mock.patch(
+            "rt_dashboard.recipe_import.default_store", return_value=store
+        ), mock.patch(
+            "rt_dashboard.recipe_import.load_applied_targets",
+            return_value=applied_targets_from_record(TARGETS),
+        ), mock.patch(
+            "rt_dashboard.recipe_store.upsert_recipe"
+        ) as upsert, mock.patch(
+            "rt_dashboard.recipe_store.log_recipe_servings"
+        ) as logged:
+            headers = {
+                "Cookie": f"{SESSION_COOKIE}={make_session({'id': 'sub-1', 'email': 'c@x.com'})}"
+            }
+            status, body = dispatch_client_route(
+                headers,
+                "",
+                "POST",
+                payload={"text": PLAIN},
+                path="/api/recipes/import/preview",
+            )
+        self.assertEqual(status, 200)
+        self.assertTrue(body["ok"])
+        upsert.assert_not_called()
+        logged.assert_not_called()
+
+    def test_body_limit_constant(self):
+        self.assertEqual(MAX_IMPORT_BODY_BYTES, 256 * 1024)
+        self.assertIn("CREATE TABLE IF NOT EXISTS nutrition_recipe_imports", ENSURE_RECIPE_IMPORTS_SQL)
+        self.assertNotIn("DROP TABLE", ENSURE_RECIPE_IMPORTS_SQL)
+        self.assertNotIn("ALTER TABLE", ENSURE_RECIPE_IMPORTS_SQL)
+
+    def test_vercel_rewrites_exist_without_ui(self):
+        vercel = (ROOT / "vercel.json").read_text(encoding="utf-8")
+        self.assertIn("/api/recipes/import/preview", vercel)
+        self.assertIn("/api/dashboard?_r=recipes_import_preview", vercel)
+        self.assertIn("/api/recipes/import", vercel)
+        html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
+        self.assertNotIn("recipe-import", html)
+
+
+class UsdaMapping(unittest.TestCase):
+    def test_maps_fdc_nutrients(self):
+        row = usda_food_to_ingredient(USDA_CHICKEN, "chicken breast")
+        self.assertEqual(row["calories"], 165)
+        self.assertEqual(row["protein_g"], 31.0)
+        self.assertNotIn("sugar_g", row)
+
+
+if __name__ == "__main__":
+    unittest.main()

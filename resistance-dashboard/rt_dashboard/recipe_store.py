@@ -535,6 +535,8 @@ def normalize_recipe(raw: dict, *, existing: Optional[dict] = None) -> dict:
             row["role"] = str(line.get("role")).strip()
         if line.get("name"):
             row["name"] = str(line.get("name")).strip()
+        if line.get("match"):
+            row["match"] = str(line.get("match")).strip()
         lines.append(row)
     _reject_bad_recipe_lines(lines)
     raw_steps = data.get("instructions")
@@ -568,6 +570,11 @@ def normalize_recipe(raw: dict, *, existing: Optional[dict] = None) -> dict:
             else base.get("instructions_stale")
         ),
     }
+    for key in ("source_url", "import_id", "source_kind", "source_hash"):
+        if key in data and data.get(key) not in (None, ""):
+            out[key] = data.get(key)
+        elif key in base and base.get(key) not in (None, ""):
+            out[key] = base.get(key)
     for key in (
         "slots",
         "cuisine",
@@ -633,12 +640,34 @@ def _apply_method(
     return rec
 
 
-def _line_macros(line: dict, ing: Optional[dict], yield_servings: float) -> dict:
-    """Per-serving macros for one recipe line. Missing ingredient → zeros + stale."""
+def _macro_present(ing: dict, key: str) -> bool:
+    return key in ing and ing.get(key) is not None and ing.get(key) != ""
+
+
+def _line_macros(
+    line: dict,
+    ing: Optional[dict],
+    yield_servings: float,
+    *,
+    honest_missing: bool = False,
+) -> dict:
+    """Per-serving macros for one recipe line. Missing ingredient → zeros + stale.
+
+    ``honest_missing`` is for imports: a nutrient absent on the ingredient
+    stays None and is listed in ``missing_macros``. Existing callers keep
+    the historical zero fill.
+    """
     yld = yield_servings if yield_servings > 0 else 1.0
     zeros = {k: 0.0 for k in MACRO_KEYS}
     zeros.update({k: 0.0 for k in MICRO_KEYS})
     if not isinstance(ing, dict) or not ing:
+        if honest_missing:
+            missing = {k: None for k in list(MACRO_KEYS) + list(MICRO_KEYS)}
+            return {
+                **missing,
+                "stale": True,
+                "missing_macros": list(MACRO_KEYS) + list(MICRO_KEYS),
+            }
         return {**zeros, "stale": True}
     grams = _as_float(line.get("grams_batch"), 0.0)
     servings_batch = _as_float(line.get("servings_batch"), 0.0)
@@ -648,13 +677,38 @@ def _line_macros(line: dict, ing: Optional[dict], yield_servings: float) -> dict
     elif servings_batch > 0:
         n = servings_batch / yld
     else:
+        if honest_missing:
+            missing = {k: None for k in list(MACRO_KEYS) + list(MICRO_KEYS)}
+            return {
+                **missing,
+                "stale": False,
+                "missing_macros": list(MACRO_KEYS) + list(MICRO_KEYS),
+            }
         return {**zeros, "stale": False}
-    out = {k: round(float(ing.get(k) or 0) * n, 1) for k in MACRO_KEYS}
+    if not honest_missing:
+        out = {k: round(float(ing.get(k) or 0) * n, 1) for k in MACRO_KEYS}
+        for mk in MICRO_KEYS:
+            if ing.get(mk) is None or ing.get(mk) == "":
+                continue
+            out[mk] = round(_as_float(ing.get(mk), 0.0) * n, 1 if mk != "sodium_mg" else 0)
+        out["stale"] = False
+        return out
+    out: Dict[str, Any] = {}
+    missing_macros: List[str] = []
+    for k in MACRO_KEYS:
+        if not _macro_present(ing, k):
+            out[k] = None
+            missing_macros.append(k)
+        else:
+            out[k] = round(float(ing.get(k)) * n, 1)
     for mk in MICRO_KEYS:
-        if ing.get(mk) is None or ing.get(mk) == "":
+        if not _macro_present(ing, mk):
+            out[mk] = None
+            missing_macros.append(mk)
             continue
         out[mk] = round(_as_float(ing.get(mk), 0.0) * n, 1 if mk != "sodium_mg" else 0)
     out["stale"] = False
+    out["missing_macros"] = missing_macros
     return out
 
 
