@@ -1562,9 +1562,16 @@ def _agent_today_from_stores(headers, query: str = "", *, read_only: bool = Fals
     from rt_dashboard.agent_plan import house_plan_user_id, stamp_and_fill_workout
 
     plan_uid = house_plan_user_id()
+    from rt_dashboard.training_day import current_plan_day, last_wake_from
+
+    workout_day = current_plan_day(
+        now=now,
+        last_wake_at=last_wake_from(sleep_battery=sleep_battery),
+        tz_name=tz_name,
+    )
     workout = stamp_and_fill_workout(
         plan_uid,
-        day=today,
+        day=workout_day,
         sessions=sessions,
         goals=goals,
         recovery=recovery_dict,
