@@ -106,7 +106,7 @@ def _route(
     if actor is not None and actor.seat in RESTRICTED_SEATS:
         allowed = {
             "relay": {("POST", "/v1/interactions"), ("POST", "/v1/tasks")},
-            "gmail-poller": {("POST", "/v1/interactions")},
+            "gmail-poller": {("POST", "/v1/interactions"), ("POST", "/v1/ingest/gmail")},
             "caller-context": {("GET", "/v1/contacts/by-phone")},
             "retention": set(),
         }[actor.seat]
@@ -165,6 +165,11 @@ def _route(
             status=query.get("status") or "",
         )
         return 200, {"results": results}
+    if route == "/v1/ingest/gmail" and method == "POST":
+        from workflows.crm.gmail_ingest import store
+
+        result = store(db, actor, payload)
+        return (201 if result == "created" else 200), {"result": result}
     if route == "/v1/interactions" and method == "POST":
         row, created = db.add_interaction(actor, payload)
         return (201 if created else 200), row
