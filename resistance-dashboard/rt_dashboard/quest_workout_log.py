@@ -369,6 +369,24 @@ def _previous_day(day: str) -> Optional[str]:
     return (parsed - timedelta(days=1)).isoformat()
 
 
+_UNCHECKED_KEY = "quest_unchecked"
+
+
+def _session_on_training_day(session: Session, day: str) -> bool:
+    from .training_day import session_training_day
+
+    target = str(day or "").strip()[:10]
+    return bool(target) and str(session_training_day(session) or "")[:10] == target
+
+
+def _stored_unchecked(session: Session) -> List[str]:
+    plan = getattr(session, "plan_objective", None)
+    if not isinstance(plan, dict):
+        return []
+    values = plan.get(_UNCHECKED_KEY)
+    return [str(v) for v in values] if isinstance(values, list) else []
+
+
 def _matching_entries_on_day(
     sessions: Sequence[Session], day: str, keys: Set[str]
 ) -> List[Tuple[Session, int, ExerciseEntry]]:
@@ -377,7 +395,7 @@ def _matching_entries_on_day(
         return []
     matches: List[Tuple[Session, int, ExerciseEntry]] = []
     for session in sessions or []:
-        if str(getattr(session, "date", "") or "")[:10] != target_day:
+        if not _session_on_training_day(session, target_day):
             continue
         for idx, ex in enumerate(session.exercises or []):
             if _norm(ex.name) in keys:
@@ -476,6 +494,9 @@ def apply_quest_to_session(
     match_keys = {k for k in (_norm(raw_name), _norm(name)) if k}
     existing = find_today_session(sessions, today, st) if st in SESSION_TYPES else None
     idx, found = find_exercise(existing, name) if existing else (None, None)
+    if existing is not None and not _session_on_training_day(existing, today):
+        existing = None
+        idx, found = None, None
     if found is not None and existing is not None:
         if not is_unedited_seed(found):
             info["action"] = "uncheck_keep"
@@ -520,6 +541,20 @@ def apply_quest_to_session(
                 return None, info
         info["action"] = "uncheck_noop"
         info["reason"] = "ambiguous"
+        return None, info
+
+    # Removing this training day's seed makes a repeated uncheck a no-op.
+    # Keep the original rollover fallback when the seed only existed yesterday.
+    earlier_uncheck = False
+    for item in sessions or []:
+        if _session_on_training_day(item, today):
+            if match_keys.intersection(_stored_unchecked(item)):
+                earlier_uncheck = True
+                break
+    if earlier_uncheck:
+        info["action"] = "uncheck_noop"
+        info["reason"] = "already_unchecked"
+        info["name"] = name
         return None, info
 
     prev_day = _previous_day(today)
@@ -616,6 +651,21 @@ def quest_log_day(
         last_wake_at=last_wake_at,
         tz_name=tz_name,
     )
+    completed_value = payload.get("completed")
+    is_uncheck = completed_value is False or (
+        isinstance(completed_value, str)
+        and completed_value.lower() not in ("1", "true", "yes")
+    )
+    if is_uncheck:
+        from .training_day import current_plan_day
+
+        server_day = current_plan_day(
+            now=now,
+            last_wake_at=last_wake_at,
+            tz_name=tz_name,
+        )
+        if not payload.get("training_day"):
+            return server_day
     day = default_log_date(
         payload.get("training_day"),
         now=now,
@@ -720,6 +770,16 @@ def attach_lift_quest_log(
         if sessions is None:
             loader = load_sessions or _default_load_sessions
             sessions = loader(user_id)
+        name_for_uncheck = _norm(str(parse_quest_title(title).get("name") or ""))
+        if not completed:
+            day = str(today)[:10] if today else ""
+            if not day:
+                from .training_day import current_plan_day, last_wake_from
+
+                day = current_plan_day(
+                    last_wake_at=last_wake_from(payload=payload),
+                    tz_name=_quest_tz_name(payload),
+                )
         session, info = apply_quest_to_session(
             completed=bool(completed),
             group=group,
@@ -742,6 +802,13 @@ def attach_lift_quest_log(
             prior = find_same_day_session(
                 list(sessions or []), str(session.date)[:10], session.session_type
             )
+            prior_unchecked = _stored_unchecked(session)
+            if (
+                prior_unchecked
+                and isinstance(session.plan_objective, dict)
+                and set(session.plan_objective) == {_UNCHECKED_KEY}
+            ):
+                session.plan_objective = None
             session = finalize_logged_session(
                 session,
                 existing=prior,
@@ -749,6 +816,22 @@ def attach_lift_quest_log(
                 week_sessions=list(sessions or []),
             )
             info["status"] = session.status
+            if prior_unchecked:
+                restored = deepcopy(session.plan_objective) if isinstance(session.plan_objective, dict) else {}
+                restored[_UNCHECKED_KEY] = prior_unchecked
+                session.plan_objective = restored
+            if (
+                not completed
+                and info.get("action") == "uncheck_remove"
+                and _session_on_training_day(session, day)
+            ):
+                plan = deepcopy(session.plan_objective) if isinstance(session.plan_objective, dict) else {}
+                removed = list(_stored_unchecked(session))
+                for key in (name_for_uncheck, _norm(str(info.get("name") or ""))):
+                    if key and key not in removed:
+                        removed.append(key)
+                plan[_UNCHECKED_KEY] = removed
+                session.plan_objective = plan
             writer = persist or persist_quest_session
             write = writer(user_id, session)
             info["write"] = write

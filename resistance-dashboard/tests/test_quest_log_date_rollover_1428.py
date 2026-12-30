@@ -5,7 +5,9 @@ All tests use a frozen ``America/New_York`` clock and an in-memory store.
 
 from __future__ import annotations
 
+import json
 import unittest
+from copy import deepcopy
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -275,6 +277,54 @@ class UncheckRolloverTests(unittest.TestCase):
         self.assertEqual(info["date"], "2026-11-24")
         self.assertEqual(session.date, "2026-11-24")
         self.assertEqual(session.exercises, [])
+
+    def test_second_uncheck_leaves_yesterday_row_alone(self):
+        for current_type, keep_other_lift in (
+            ("legs", False),
+            ("push", False),
+            ("push", True),
+        ):
+            with self.subTest(current_type=current_type, keep_other_lift=keep_other_lift):
+                other = (
+                    [ExerciseEntry(name="DB Flat Press", sets=[SetEntry(weight_lbs=50, sets=3, reps=10)])]
+                    if keep_other_lift else []
+                )
+                store = MemoryStore([
+                    Session(
+                        date="2026-11-24",
+                        session_type="legs",
+                        exercises=[seed_exercise("Back Extension Machine")],
+                        closed_at="2026-11-25T03:30:00-05:00",
+                    ),
+                    Session(
+                        date="2026-11-25",
+                        session_type=current_type,
+                        exercises=[seed_exercise("Back Extension Machine"), *deepcopy(other)],
+                        closed_at="2026-11-25T04:10:00-05:00",
+                    ),
+                ])
+                yesterday = deepcopy(store.get("2026-11-24", "legs").to_dict())
+                payload = _quest_payload(
+                    completed=False,
+                    training_day="2026-11-25",
+                    session_type=current_type,
+                    next_session_type=current_type,
+                )
+                first = _run_quest(store, payload, completed=False, now=_et(12, 0))
+                self.assertEqual(first["action"], "uncheck_remove", first)
+                self.assertEqual(first["date"], "2026-11-25")
+                current = store.get("2026-11-25", current_type)
+                self.assertEqual(
+                    [e.name for e in current.exercises], [e.name for e in other]
+                )
+
+                # Reload the persisted metadata as a later request would.
+                current.plan_objective = json.loads(json.dumps(current.plan_objective))
+                second = _run_quest(store, payload, completed=False, now=_et(12, 1))
+                self.assertEqual(second["action"], "uncheck_noop", second)
+                self.assertFalse(second["wrote"])
+                self.assertEqual(store.writes, 1)
+                self.assertEqual(store.get("2026-11-24", "legs").to_dict(), yesterday)
 
     def test_uncheck_prefers_resolved_day_over_previous_day(self):
         prev_seed = seed_exercise(
