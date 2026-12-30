@@ -3283,11 +3283,17 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         # Any write can change the payload. Bump before (no pre-write memo
         # hit) and again after the handler commits: a build that started
         # between the first bump and the commit must not stay cached.
-        invalidate_dashboard_memo()
+        # Recipe import preview only writes an import draft, so it must not
+        # invalidate Today or rebuild nutrition_meal_plan.
+        path = urlparse(getattr(self, "path", "") or "").path
+        preview_only = path == "/api/recipes/import/preview"
+        if not preview_only:
+            invalidate_dashboard_memo()
         try:
             self._handle_post()
         finally:
-            invalidate_dashboard_memo()
+            if not preview_only:
+                invalidate_dashboard_memo()
 
     def _handle_post(self) -> None:
         if try_proxy_api is not None and try_proxy_api(

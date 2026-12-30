@@ -28,6 +28,7 @@ from rt_dashboard.recipe_import import (
     fetch_public_url,
     fit_lines_to_targets,
     lookup_usda,
+    parse_ingredient_line,
     parse_plain_recipe_text,
     pantry_check_line,
     resolve_ingredient_line,
@@ -211,6 +212,264 @@ class ExtractFixtures(unittest.TestCase):
         self.assertEqual(ctx.exception.error, "blocked_link")
         with self.assertRaises(RecipeImportError):
             assert_public_http_url("http://localhost/recipe")
+
+
+CAPTION_LINES = (
+    "▢ 2 large bananas…",
+    "▢ 2 large eggs or 1/3 cup egg whites",
+    "▢ 1 teaspoon pure vanilla extract",
+    "▢ Oil for frying",
+)
+BANANA = {
+    "id": "banana",
+    "name": "Banana",
+    "serving_g": 100,
+    "calories": 89,
+    "protein_g": 1.1,
+    "carbs_g": 22.8,
+    "fat_g": 0.3,
+    "fiber_g": 2.6,
+    "sugar_g": 12.2,
+}
+EGG = {
+    "id": "egg",
+    "name": "egg",
+    "serving_g": 100,
+    "calories": 143,
+    "protein_g": 12.6,
+    "carbs_g": 0.7,
+    "fat_g": 9.5,
+    "fiber_g": 0,
+    "sugar_g": 0.4,
+}
+VANILLA = {
+    "id": "vanilla-extract",
+    "name": "pure vanilla extract",
+    "serving_g": 100,
+    "calories": 288,
+    "protein_g": 0.1,
+    "carbs_g": 12.7,
+    "fat_g": 0.1,
+    "fiber_g": 0,
+    "sugar_g": 12.7,
+}
+
+
+class CaptionIngredientGrams(unittest.TestCase):
+    def test_checkbox_caption_lines_get_grams(self):
+        banana = parse_ingredient_line(CAPTION_LINES[0])
+        eggs = parse_ingredient_line(CAPTION_LINES[1])
+        vanilla = parse_ingredient_line(CAPTION_LINES[2])
+        oil = parse_ingredient_line(CAPTION_LINES[3])
+        self.assertEqual(banana["grams"], 272.0)
+        self.assertTrue(banana["grams_estimated"])
+        self.assertIn("banana", banana["name"].lower())
+        self.assertEqual(eggs["grams"], 100.0)
+        self.assertIn("egg", eggs["name"].lower())
+        self.assertNotIn("white", eggs["name"].lower())
+        self.assertEqual(vanilla["grams"], 5.0)
+        self.assertTrue(vanilla["grams_estimated"])
+        self.assertIsNone(oil["grams"])
+        self.assertTrue(oil["optional"])
+        self.assertNotEqual(oil["grams"], 0)
+
+    def test_caption_preview_totals_skip_optional_oil(self):
+        text = "Banana pancakes\nServes 2\nIngredients\n" + "\n".join(CAPTION_LINES)
+        store = MemoryImportStore()
+        out = build_preview(
+            "chris",
+            {"text": text, "slot": "breakfast"},
+            inventory=_inv(BANANA, EGG, VANILLA, OIL),
+            targets_record=TARGETS,
+            store=store,
+            usda_search=lambda name: None,
+            nourish_foods=[],
+        )
+        preview = out["preview"]
+        by_raw = {ln["raw"]: ln for ln in preview["ingredients"]}
+        self.assertIsNotNone(by_raw[CAPTION_LINES[0]]["grams_batch"])
+        self.assertIsNotNone(by_raw[CAPTION_LINES[1]]["grams_batch"])
+        self.assertIsNotNone(by_raw[CAPTION_LINES[2]]["grams_batch"])
+        self.assertGreater(by_raw[CAPTION_LINES[0]]["grams_batch"], 0)
+        self.assertGreater(by_raw[CAPTION_LINES[1]]["grams_batch"], 0)
+        self.assertGreater(by_raw[CAPTION_LINES[2]]["grams_batch"], 0)
+        self.assertIsNone(by_raw[CAPTION_LINES[3]]["grams_batch"])
+        self.assertTrue(by_raw[CAPTION_LINES[3]]["optional"])
+        self.assertEqual(preview["missing_lines"], [])
+        self.assertIsNotNone(preview["macros_per_serving"]["calories"])
+        self.assertIsNotNone(preview["macros_per_serving"]["protein_g"])
+        self.assertIsNotNone(preview["macros_batch"]["calories"])
+        self.assertGreater(preview["macros_batch"]["calories"], 0)
+        self.assertFalse(preview["wrote_recipe"])
+
+    def test_llm_fallback_when_most_lines_lack_grams(self):
+        calls = []
+
+        def chat(messages, **kwargs):
+            calls.append(kwargs.get("timeout"))
+            return {
+                "answer": json.dumps(
+                    {
+                        "name": "Mystery bowl",
+                        "yield_servings": 1,
+                        "ingredients": ["200 g chicken breast", "1 cup brown rice"],
+                        "instructions": ["Cook."],
+                    }
+                )
+            }
+
+        store = MemoryImportStore()
+        out = build_preview(
+            "chris",
+            {
+                "text": (
+                    "Mystery bowl\nIngredients\n"
+                    "▢ some chicken\n▢ a pile of rice\n▢ spices to taste\n"
+                )
+            },
+            inventory=_inv(CHICKEN, RICE),
+            targets_record=TARGETS,
+            store=store,
+            usda_search=lambda name: None,
+            nourish_foods=[],
+            chat=chat,
+        )
+        self.assertTrue(calls)
+        self.assertTrue(any(ln.get("grams_batch") for ln in out["preview"]["ingredients"]))
+
+    def test_all_null_grams_give_null_totals(self):
+        preview = compute_preview_macros(
+            [
+                {
+                    "ingredient_id": "chicken-breast",
+                    "name": "chicken breast",
+                    "grams_batch": None,
+                    "optional": False,
+                    "nutrition": CHICKEN,
+                },
+                {
+                    "ingredient_id": "brown-rice",
+                    "name": "brown rice",
+                    "grams_batch": None,
+                    "optional": False,
+                    "nutrition": RICE,
+                },
+            ],
+            1,
+        )
+        self.assertIsNone(preview["macros_per_serving"]["calories"])
+        self.assertIsNone(preview["macros_batch"]["protein_g"])
+        self.assertNotEqual(preview["macros_per_serving"]["calories"], 0)
+        self.assertTrue(preview["incomplete"])
+        self.assertEqual(len(preview["missing_lines"]), 2)
+
+    def test_mixed_lines_keep_partial_totals_and_list_missing(self):
+        preview = compute_preview_macros(
+            [
+                {
+                    "ingredient_id": "chicken-breast",
+                    "name": "chicken breast",
+                    "grams_batch": 100,
+                    "optional": False,
+                    "nutrition": CHICKEN,
+                },
+                {
+                    "ingredient_id": "mystery",
+                    "name": "mystery spice",
+                    "raw": "2 dashes mystery spice",
+                    "grams_batch": None,
+                    "optional": False,
+                    "nutrition": {},
+                },
+            ],
+            1,
+        )
+        self.assertEqual(preview["macros_per_serving"]["calories"], 165.0)
+        self.assertEqual(preview["macros_per_serving"]["protein_g"], 31.0)
+        self.assertTrue(preview["incomplete"])
+        self.assertEqual(preview["missing_lines"][0]["name"], "mystery spice")
+        self.assertIn("calories", preview["missing_macros"])
+
+    def test_optional_oil_excluded_without_missing_flag(self):
+        preview = compute_preview_macros(
+            [
+                {
+                    "ingredient_id": "banana",
+                    "name": "Banana",
+                    "grams_batch": 272,
+                    "optional": False,
+                    "nutrition": BANANA,
+                },
+                {
+                    "ingredient_id": "olive-oil",
+                    "name": "Oil for frying",
+                    "raw": "▢ Oil for frying",
+                    "grams_batch": None,
+                    "optional": True,
+                    "nutrition": OIL,
+                },
+            ],
+            1,
+        )
+        self.assertIsNotNone(preview["macros_per_serving"]["calories"])
+        self.assertGreater(preview["macros_per_serving"]["calories"], 0)
+        self.assertEqual(preview["missing_lines"], [])
+        self.assertFalse(preview["incomplete"])
+        oil = preview["ingredients"][1]
+        self.assertTrue(oil["optional"])
+        self.assertIsNone(oil["grams_batch"])
+        self.assertEqual(oil["missing_macros"], [])
+
+    def test_unconverted_quantity_is_missing_not_optional(self):
+        parsed = parse_ingredient_line("▢ 2 dashes mystery spice")
+        self.assertEqual(parsed["qty"], 2.0)
+        self.assertIsNone(parsed["grams"])
+        self.assertFalse(parsed["optional"])
+
+    def test_some_chicken_is_missing_not_optional(self):
+        parsed = parse_ingredient_line("some chicken")
+        self.assertFalse(parsed["optional"])
+        self.assertIsNone(parsed["grams"])
+        line = resolve_ingredient_line(
+            parsed,
+            _inv(CHICKEN),
+            nourish_foods=[],
+            usda_search=lambda name: None,
+        )
+        preview = compute_preview_macros([line], 1)
+        self.assertFalse(preview["ingredients"][0]["optional"])
+        self.assertEqual(preview["missing_lines"][0]["name"], line["name"])
+        self.assertTrue(preview["incomplete"])
+
+    def test_explicit_optional_cues(self):
+        oil = parse_ingredient_line("Oil for frying")
+        salt = parse_ingredient_line("salt to taste")
+        self.assertTrue(oil["optional"])
+        self.assertTrue(salt["optional"])
+        self.assertIsNone(oil["grams"])
+        self.assertIsNone(salt["grams"])
+
+    def test_all_unknown_lines_listed_and_totals_null(self):
+        lines = []
+        for raw in ("some chicken", "a pile of rice", "Oil for frying", "salt to taste"):
+            parsed = parse_ingredient_line(raw)
+            lines.append(
+                resolve_ingredient_line(
+                    parsed,
+                    _inv(CHICKEN, RICE, OIL),
+                    nourish_foods=[],
+                    usda_search=lambda name: None,
+                )
+            )
+        preview = compute_preview_macros(lines, 1)
+        missing_names = {row["name"] for row in preview["missing_lines"]}
+        self.assertIn("some chicken", missing_names)
+        self.assertIn("a pile of rice", missing_names)
+        self.assertNotIn("Oil for frying", missing_names)
+        self.assertNotIn("salt to taste", missing_names)
+        self.assertIsNone(preview["macros_per_serving"]["calories"])
+        self.assertIsNone(preview["macros_batch"]["protein_g"])
+        self.assertTrue(preview["incomplete"])
 
 
 class MatchUsdaAndPantry(unittest.TestCase):
@@ -574,6 +833,44 @@ class ImportRoutes(unittest.TestCase):
             )
         self.assertEqual(status, 401)
         self.assertEqual(body["error"], "auth_required")
+
+    def test_preview_post_skips_memo_invalidation_and_rewarm(self):
+        import server as fitdash_server
+
+        calls = {"invalidate": 0, "rewarm": 0}
+
+        class Handler:
+            path = "/api/recipes/import/preview"
+
+            def _handle_post(self):
+                return None
+
+        with mock.patch.object(
+            fitdash_server,
+            "invalidate_dashboard_memo",
+            side_effect=lambda: calls.__setitem__("invalidate", calls["invalidate"] + 1),
+        ), mock.patch.object(
+            fitdash_server,
+            "_schedule_today_rewarm",
+            side_effect=lambda: calls.__setitem__("rewarm", calls["rewarm"] + 1),
+        ):
+            fitdash_server.DashboardHandler.do_POST(Handler())
+        self.assertEqual(calls["invalidate"], 0)
+        self.assertEqual(calls["rewarm"], 0)
+
+        class SaveHandler:
+            path = "/api/recipes/import"
+
+            def _handle_post(self):
+                return None
+
+        with mock.patch.object(
+            fitdash_server,
+            "invalidate_dashboard_memo",
+            side_effect=lambda: calls.__setitem__("invalidate", calls["invalidate"] + 1),
+        ):
+            fitdash_server.DashboardHandler.do_POST(SaveHandler())
+        self.assertEqual(calls["invalidate"], 2)
 
     def test_preview_route_uses_session_and_writes_no_recipe(self):
         env = {"GOOGLE_CLIENT_SECRET": "test-secret"}
