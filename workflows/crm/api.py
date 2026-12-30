@@ -108,8 +108,35 @@ def _route(
         except CrmError:
             db.record_privacy_denial(actor, "forget")
             raise
-        # Authorization gate only. The confirmed forget-me flow ships later.
-        return 501, {"error": "forget-me is not available", "deleted": 0}
+        from workflows.crm import forget
+        phone = query.get("pn") or ""
+        dry = payload.get("dry_run", True)
+        if dry is not False and str(query.get("dry_run", "true")).lower() != "false":
+            dry = True
+        else:
+            dry = False
+        try:
+            if dry and not payload.get("confirm_token"):
+                return 200, forget.preview(
+                    db.path, phone, seat=actor.seat, cred=actor.cred_id,
+                )
+            result = forget.confirm(
+                db.path,
+                phone,
+                token=str(payload.get("confirm_token") or ""),
+                confirmation_ref=str(payload.get("confirmation_ref") or ""),
+                dry_run=dry,
+                seat=actor.seat,
+                cred=actor.cred_id,
+            )
+        except CrmError:
+            raise
+        except forget.privacy.PrivacyError as exc:
+            raise CrmError(400, str(exc)) from None
+        status = 200
+        if result.get("outcome") == "backup_failed":
+            status = 503
+        return status, result
 
     if actor is not None and actor.seat in RESTRICTED_SEATS:
         allowed = {

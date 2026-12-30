@@ -324,6 +324,62 @@ def _rewrite_outbox(path: Path, kept: list[bytes]) -> None:
         raise
 
 
+
+def _redact_retention_copies(conn: sqlite3.Connection, rows: list[dict], cutoff: datetime) -> dict:
+    """Remove duplicate copies of purged interactions from audit and party.ext_json."""
+    ids = {row["id"] for row in rows}
+    mids = {row.get("provider_msg_id") or "" for row in rows}
+    mids.discard("")
+    audit_n = 0
+    for row in conn.execute("SELECT id, entity, entity_id, before_json, after_json FROM audit").fetchall():
+        blob = (row["before_json"] or "") + (row["after_json"] or "")
+        hit = (row["entity"] == "interaction" and row["entity_id"] in ids) or any(i in blob for i in ids) or any(m in blob for m in mids)
+        if not hit:
+            continue
+        conn.execute(
+            "UPDATE audit SET before_json=?, after_json=? WHERE id=?",
+            ('{"redacted":true}', '{"redacted":true}' if row["after_json"] is not None else None, row["id"]),
+        )
+        audit_n += 1
+    ext_n = 0
+    for pid, raw in conn.execute("SELECT id, ext_json FROM party").fetchall():
+        try:
+            ext = json.loads(raw or "{}")
+        except ValueError:
+            continue
+        if not isinstance(ext, dict):
+            continue
+        changed = False
+        docs = [ext]
+        if isinstance(ext.get("roadside_lead"), dict):
+            docs.append(ext["roadside_lead"])
+        for doc in docs:
+            for key in ("events", "notes", "interactions", "history"):
+                items = doc.get(key)
+                if not isinstance(items, list):
+                    continue
+                kept = []
+                for item in items:
+                    drop = False
+                    if isinstance(item, dict):
+                        stamp = privacy.parse_time(item.get("at") or item.get("occurred_at") or item.get("created_at"))
+                        mid = str(item.get("provider_msg_id") or item.get("id") or "")
+                        if mid and (mid in ids or mid in mids):
+                            drop = True
+                        elif stamp is not None and stamp < cutoff:
+                            drop = True
+                    if drop:
+                        changed = True
+                    else:
+                        kept.append(item)
+                if len(kept) != len(items):
+                    doc[key] = kept
+        if changed:
+            conn.execute("UPDATE party SET ext_json=? WHERE id=?", (json.dumps(ext, sort_keys=True), pid))
+            ext_n += 1
+    return {"audit": audit_n, "party_ext": ext_n}
+
+
 def run(db: Path, *, env=None, now: Optional[datetime] = None, drive=None) -> dict:
     env = dict(os.environ if env is None else env)
     db = Path(db).expanduser()
@@ -415,6 +471,9 @@ def run(db: Path, *, env=None, now: Optional[datetime] = None, drive=None) -> di
                     str(record.get("provider_msg_id") or ""),
                 ))
             deleted["tombstones"] = _tombstone_messages(conn, key, messages)
+            copies = _redact_retention_copies(conn, planned["crm"], planned["now"] - timedelta(days=180))
+            deleted["audit_redacted"] = copies["audit"]
+            deleted["party_ext_redacted"] = copies["party_ext"]
             conn.execute("COMMIT")
         except Exception:
             conn.execute("ROLLBACK")

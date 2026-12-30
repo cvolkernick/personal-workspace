@@ -66,6 +66,7 @@ def write_audit(
     counts: Optional[dict] = None,
     ids: Optional[dict] = None,
     backup_id: str = "",
+    confirmation_ref: str = "",
 ) -> None:
     ensure_audit_triggers(conn)
     if not isinstance(run_id, str) or not RUN_RE.fullmatch(run_id):
@@ -105,17 +106,33 @@ def write_audit(
         if not all(_safe_id(v) for v in values):
             raise PrivacyError("audit ids must be opaque")
         clean_ids[name] = list(values)
-    conn.execute(
-        """INSERT INTO privacy_audit(
-             at,run_id,seat,credential_id,operation,mode,cutoff,counts_json,
-             opaque_ids_json,backup_id,outcome)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
-        (
-            utc_now(), run_id, seat, credential_id, operation, mode, cutoff,
-            json.dumps(clean_counts, sort_keys=True),
-            json.dumps(clean_ids, sort_keys=True), backup_id, outcome,
-        ),
-    )
+    if confirmation_ref and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,79}", confirmation_ref):
+        raise PrivacyError("invalid confirmation reference")
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(privacy_audit)")}
+    if "confirmation_ref" in cols:
+        conn.execute(
+            """INSERT INTO privacy_audit(
+                 at,run_id,seat,credential_id,operation,mode,cutoff,counts_json,
+                 opaque_ids_json,backup_id,outcome,confirmation_ref)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                utc_now(), run_id, seat, credential_id, operation, mode, cutoff,
+                json.dumps(clean_counts, sort_keys=True),
+                json.dumps(clean_ids, sort_keys=True), backup_id, outcome, confirmation_ref,
+            ),
+        )
+    else:
+        conn.execute(
+            """INSERT INTO privacy_audit(
+                 at,run_id,seat,credential_id,operation,mode,cutoff,counts_json,
+                 opaque_ids_json,backup_id,outcome)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                utc_now(), run_id, seat, credential_id, operation, mode, cutoff,
+                json.dumps(clean_counts, sort_keys=True),
+                json.dumps(clean_ids, sort_keys=True), backup_id, outcome,
+            ),
+        )
 
 
 def parse_time(value: Any) -> Optional[datetime]:
