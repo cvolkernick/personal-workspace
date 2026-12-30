@@ -8,6 +8,7 @@ only when ``enabled`` is true and ``approved_by`` is set.
 from __future__ import annotations
 
 import copy
+import math
 from datetime import date, timedelta
 from typing import Any, Dict, List, Optional, Sequence
 
@@ -312,6 +313,83 @@ def _live_band(state: dict, rules: dict) -> tuple:
     return coach_rate_mode(state.get("phase") or "cut", rules)["band"]
 
 
+STEP_HIT_LABEL = "Hit the step target"
+STEP_BELOW_LABEL = "Below the step target"
+
+
+def _label_number(value: Any) -> Optional[float]:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _step_label(average: Any, target: Any) -> Optional[str]:
+    avg = _label_number(average)
+    goal = _label_number(target)
+    if avg is None or goal is None or goal <= 0:
+        return None
+    return STEP_HIT_LABEL if avg >= goal else STEP_BELOW_LABEL
+
+
+def _gain_label(gain: Optional[float], two_week: Optional[float], lo: float, hi: float) -> Optional[str]:
+    """Describe signed weight change (negative = loss) against the gain band."""
+    if gain is None:
+        return None
+    band = f"{_fmt_pct(lo)}–{_fmt_pct(hi)}%/wk gain band"
+    if gain < lo:
+        if gain < 0:
+            return f"losing {-gain:.2f}%/wk, below the {band}"
+        if gain == 0:
+            return f"no weight change, below the {band}"
+        return f"gaining {gain:.2f}%/wk, below the {band}"
+    if gain > hi:
+        return f"gaining faster than {_fmt_pct(hi)}%/wk, flagged to coach"
+    if two_week is not None and two_week > hi:
+        return f"two-week average gaining faster than {_fmt_pct(hi)}%/wk, flagged to coach"
+    return None
+
+
+def _is_gain_label(label: str) -> bool:
+    return (
+        ("gain band" in label and ", below the " in label)
+        or label.startswith("gaining faster than ")
+        or label.startswith("two-week average gaining faster than ")
+    )
+
+
+def _apply_display_labels(
+    card: dict,
+    *,
+    average_steps: Any,
+    target_steps: Any,
+    gain: Optional[float],
+    two_week: Optional[float],
+    lo: float,
+    hi: float,
+    gain_mode: bool,
+) -> None:
+    """Set display labels without changing recommendations, targets, or state."""
+    labels = card["labels"]
+    out = [x for x in labels if x not in (STEP_HIT_LABEL, STEP_BELOW_LABEL)]
+    step_label = _step_label(average_steps, target_steps)
+    if step_label:
+        out.insert(1 if out and out[0] == "Restore deload" else 0, step_label)
+    if gain_mode:
+        rate_label = _gain_label(gain, two_week, lo, hi)
+        out = [x for x in out if not _is_gain_label(x)]
+        if rate_label:
+            out.append(rate_label)
+        notes = card.get("notes") or []
+        if any(_is_gain_label(x) for x in notes):
+            corrected = [x for x in notes if not _is_gain_label(x)]
+            if rate_label:
+                corrected.append(rate_label)
+            card["notes"] = corrected
+    card["labels"] = out
+
+
 def decide(
     *,
     as_of: Any,
@@ -448,9 +526,6 @@ def decide(
 
     adherence_basis = live_steps if not active else base_steps
     adherence = _adherence(weeks, adherence_basis)
-    if adherence is not None and adherence < cfg["adherence_gate"]:
-        labels.append("Hit the step target")
-
     cut_size = kcal_cut_size(rules)
     over = adherence_kcal_over(rules)
     avg = _kcal_avg(weeks)
@@ -632,6 +707,18 @@ def decide(
         card["targets"]["hydration_ml"] = effective_hydration_ml(rules)
     except Exception:
         pass
+
+    counted_weeks = _counted(weeks)
+    _apply_display_labels(
+        card,
+        average_steps=counted_weeks[-1].get("steps_avg") if counted_weeks else None,
+        target_steps=card["targets"]["step_target"],
+        gain=this_week,
+        two_week=two_week,
+        lo=lo,
+        hi=hi,
+        gain_mode=direction == "gain",
+    )
     return card
 
 
@@ -874,6 +961,25 @@ def apply_weekly(
         rules=rules, store=store, direction=direction,
     )
     card["weekly"] = weekly
+    # Match labels to the last completed week shown on the card, even if that
+    # week was excluded from decisions as noise or incomplete data.
+    if weeks and isinstance(card.get("labels"), list):
+        current = weeks[-1]
+        last_loss = _label_number(current.get("loss_pct"))
+        decision = _label_number(weekly["rate"].get("decision_loss_pct_2wk"))
+        two = None
+        if decision is not None and current.get("counted") and not current.get("noise"):
+            two = -decision
+        _apply_display_labels(
+            card,
+            average_steps=current.get("avg_steps") if current.get("steps_used") else None,
+            target_steps=(card.get("targets") or {}).get("step_target") or step,
+            gain=-last_loss + 0.0 if last_loss is not None else None,
+            two_week=two,
+            lo=float(band[0]),
+            hi=float(band[1]),
+            gain_mode=direction == "gain",
+        )
     kcal_on = track_active(kcal_track(rules))
     if weekly["status"] != "ready" or not kcal_on:
         adv = weekly["advisory"]
