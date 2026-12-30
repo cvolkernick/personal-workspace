@@ -272,6 +272,27 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, {"ok": True, "duplicate": True})
         _sg_p = data.get("payload") if isinstance(data.get("payload"), dict) else {}
         _sg_mid = _safe_id(_sg_p.get("messageId")) or event_id
+        if env("CRM_P2_INGEST").lower() in ("1", "on", "true") and _sg_mid:
+            try:
+                _sg_word = str(out_obj.get("body") or "").strip().lower()
+                emit_interaction({
+                    "schema": CRM_SCHEMA,
+                    "channel": "sms",
+                    "direction": "in",
+                    "provider": "smsgate",
+                    "provider_msg_id": "smsgate:" + _sg_mid,
+                    "from_addr": str(out_obj.get("from") or ""),
+                    "to_addr": LINE_904,
+                    "summary": "Inbound text on 904",
+                    "outcome": "received",
+                    "error_code": "",
+                    "occurred_at": out_obj.get("received_at") or time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                    "logged_by": "bland-relay",
+                    "metadata": {"stop": _sg_word in ("stop", "stopall", "unsubscribe", "cancel", "end", "quit", "unsub")},
+                    "party_hint": {"phone": normalize_nanp(out_obj.get("from"))},
+                })
+            except Exception as e:  # noqa: BLE001
+                log.error("inbound CRM outbox failed: %s", type(e).__name__)
         helm_sms_spawn(out_obj, ("smsgate:" + _sg_mid) if _sg_mid else None, content_checked=checked)
         out = json.dumps(out_obj, ensure_ascii=False).encode("utf-8")
         status, err, attempts = forward(out)

@@ -58,3 +58,5 @@ available in filtered form to internal CRM seats only.
 This endpoint does not write or delete data and needs no schema migration.
 It adds no credentials and changes no feature flags or service settings.
 Rollback is a code revert.
+
+Call and SMS ingestion (default off): see [OPS_HANDOFF_P2_PR4.md](OPS_HANDOFF_P2_PR4.md).
