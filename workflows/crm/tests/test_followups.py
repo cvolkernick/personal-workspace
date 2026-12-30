@@ -101,6 +101,11 @@ class FollowupTests(unittest.TestCase):
         })
 
     def test_every_fixed_purpose_is_stored(self):
+        self.assertEqual(set(fu.PURPOSES), {
+            "first_contact", "sales_outreach", "follow_up", "reply", "rental",
+            "storage", "vendor", "appointment", "support", "owner_management",
+            "billing", "other",
+        })
         for purpose in fu.PURPOSES:
             with self.subTest(purpose=purpose):
                 status, row = self.interaction(purpose=purpose)
@@ -109,8 +114,9 @@ class FollowupTests(unittest.TestCase):
                 self.assertEqual(row["placed_by"], "grok")
                 self.assertEqual(row["purpose_flags"], [])
                 self.assertTrue(row["outreach_eligible"])
-        status, row = self.interaction(purpose=..., metadata={"purpose": "appointment"})
-        self.assertEqual((status, row["purpose"]), (201, "appointment"))
+        for purpose in ("appointment", "owner_management", "billing"):
+            status, row = self.interaction(purpose=..., metadata={"purpose": purpose})
+            self.assertEqual((status, row["purpose"]), (201, purpose))
 
     def test_manual_outbound_rejects_missing_or_invalid_purpose(self):
         for value in (..., "", " ", "not recorded", "unlisted purpose", 42, ["storage"]):

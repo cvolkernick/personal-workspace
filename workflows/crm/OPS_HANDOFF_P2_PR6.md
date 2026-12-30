@@ -5,9 +5,10 @@ While it is off, existing CRM behavior is unchanged and the new endpoints return
 
 When enabled, direct outbound interaction records must include one of:
 first_contact, sales_outreach, follow_up, reply, rental, storage, vendor,
-appointment, support, other. This vocabulary is proposed in this PR because the
-CRM P2 plan did not enumerate fixed values. It can be sent as purpose or
-metadata.purpose.
+appointment, support, owner_management, billing, other. This vocabulary is
+approved. owner_management covers owner prospects and managed-car owners.
+billing covers tolls, invoices, deposits, and payouts. It can be sent as purpose
+or metadata.purpose.
 
 Automated and historical records from the relay, pollers, Gmail, and importers
 are retained. A missing purpose is stored as "not recorded". A descriptive
@@ -48,7 +49,7 @@ Nothing is required while the flag is off. On a separate deployment order:
 4. Verify that only 127.0.0.1:8791 listens, /health returns 200, and
    unauthenticated /v1/whoami returns 401.
 
-To enable later, after Grok confirms the purpose list, set CRM_P2_FOLLOWUPS=on
+To enable later, on a separate order, set CRM_P2_FOLLOWUPS=on
 for crm-api and for any ingestion or importer runner, and restart crm-api.
 Existing CRM seat tokens are sufficient. If tombstones exist, crm-api needs the
 existing CRM_TOMBSTONE_KEY_FILE.

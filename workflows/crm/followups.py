@@ -13,7 +13,7 @@ from workflows.crm.normalize import lookup_phone_e164, phone_key
 from workflows.crm.pii import scrub
 
 FLAG = "CRM_P2_FOLLOWUPS"
-# Proposed fixed vocabulary. #1097 itself only specified short purpose text.
+# Fixed vocabulary approved for CRM P2.
 PURPOSES = (
     "first_contact",
     "sales_outreach",
@@ -24,6 +24,8 @@ PURPOSES = (
     "vendor",
     "appointment",
     "support",
+    "owner_management",  # Owner prospects and managed-car owners
+    "billing",  # Tolls, invoices, deposits, payouts
     "other",
 )
 ASSIGNEES = ("chris", "grok", "alexandra", "buzz", "roadside-pipeline")
