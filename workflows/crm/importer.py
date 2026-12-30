@@ -106,6 +106,15 @@ def _history_purpose(row: dict) -> dict:
     return {"purpose": row.get("purpose")} if followups.enabled() and "purpose" in row else {}
 
 
+def _add_history(db: CrmDB, actor: Any, payload: dict[str, Any], **kwargs) -> None:
+    try:
+        db.add_interaction(actor, payload, **kwargs)
+    except CrmError as exc:
+        if exc.status == 409 and "tombstone" in exc.message:
+            return
+        raise
+
+
 def _import_suppression(db: CrmDB, actor: Any, doc: dict[str, Any]) -> dict[str, Any]:
     rows = doc.get("suppression") if isinstance(doc.get("suppression"), list) else []
     keys: list[str] = []
@@ -151,7 +160,8 @@ def _import_outbox(db: CrmDB, actor: Any, doc: dict[str, Any]) -> dict[str, Any]
         if not lead_id:
             continue
         channel = "call" if str(row.get("channel") or "") in {"voice", "call"} else "sms"
-        db.add_interaction(
+        _add_history(
+            db,
             actor,
             {
                 "party_id": lead_id,
@@ -280,7 +290,8 @@ def _import_outreach_log(db: CrmDB, actor: Any, path: Path) -> dict[str, Any]:
                 },
             )
         outcome = str(row.get("outcome") or row.get("status") or "")
-        db.add_interaction(
+        _add_history(
+            db,
             actor,
             {
                 "party_id": found["id"],

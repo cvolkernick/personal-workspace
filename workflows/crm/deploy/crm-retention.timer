@@ -1,0 +1,13 @@
+# Nightly CRM retention (#1097 PR 8). Included in the repo only.
+# Do not install or enable this timer until a separate enable order.
+
+[Unit]
+Description=Nightly 180-day CRM retention
+
+[Timer]
+OnCalendar=*-*-* 03:15:00
+Persistent=true
+Unit=crm-retention.service
+
+[Install]
+WantedBy=timers.target

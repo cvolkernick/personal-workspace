@@ -361,6 +361,41 @@ def expire_backups(directory, now=None):
     return removed
 
 
+
+def _retention_blocks(provider, msg_id):
+    mid = str(msg_id or "").strip()
+    db = Path(env("CRM_DB_PATH") or Path.home() / ".local/share/panamerica-crm/crm.db")
+    if not mid or not db.is_file():
+        return False
+    aliases = {mid}
+    if str(provider or "").lower() == "bland":
+        base = mid.split(":", 1)[-1] if mid.startswith(("call:", "sms:", "bland-sms:")) else mid
+        aliases |= {base, "call:" + base, "sms:" + base, "bland-sms:" + base}
+    elif str(provider or "").lower() == "smsgate":
+        base = mid[8:] if mid.startswith("smsgate:") else mid
+        aliases |= {base, "smsgate:" + base}
+    try:
+        conn = sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)
+    except sqlite3.Error:
+        return True
+    try:
+        try:
+            marks = {r[0] for r in conn.execute("SELECT hmac FROM tombstone WHERE kind='message'")}
+        except sqlite3.Error:
+            return False
+        if not marks:
+            return False
+        try:
+            key = Path(env("CRM_TOMBSTONE_KEY_FILE")).read_bytes().strip()
+        except (OSError, TypeError):
+            key = b""
+        if len(key) < 32:
+            return True
+        return any(hmac.new(key, ("crm-p2:message:" + a).encode(), hashlib.sha256).hexdigest() in marks for a in aliases)
+    finally:
+        conn.close()
+
+
 class CallerIndex:
     """Fallback store. Idempotent on (provider, provider_msg_id). Mode 0600."""
 
@@ -412,6 +447,8 @@ class CallerIndex:
 
     def upsert(self, row):
         """Insert one interaction. Return True when the provider id is new."""
+        if row and _retention_blocks(row[0], row[1]):
+            return False
         with self.lock:
             cur = self.conn.execute(
                 """
@@ -426,6 +463,7 @@ class CallerIndex:
             return cur.rowcount == 1
 
     def add_many(self, rows):
+        rows = [row for row in rows if not (row and _retention_blocks(row[0], row[1]))]
         with self.lock:
             self.conn.executemany(
                 """
@@ -445,7 +483,9 @@ class CallerIndex:
         (file name only), skipped ("" | "dry_run" | "backup_failed").
         Dry run and a failed backup delete nothing. Lookup still hides rows
         older than the cutoff, so a skipped purge does not change answers.
+
         """
+        dry_run = True
         if dry_run is None:
             dry_run = purge_dry_run_default()
         cutoff = _iso(now - timedelta(days=RETENTION_DAYS))
