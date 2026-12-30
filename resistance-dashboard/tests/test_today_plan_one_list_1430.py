@@ -10,6 +10,7 @@ is pinned as the day's row so it stays fixed after the first logged set.
 from __future__ import annotations
 
 import copy
+import json
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -87,10 +88,22 @@ class TodayPlanOneListTests(unittest.TestCase):
         self.store = {DAY: copy.deepcopy(SAVED_GROK)}
         self.saves = []
 
-    def _save(self, user_id, day, plan):
+    def _raw(self, user_id, day):
+        row = self.store.get(day)
+        if not isinstance(row, dict):
+            return None
+        return json.dumps(row, separators=(",", ":"))
+
+    def _save(self, user_id, day, plan, expected=None):
+        cur = self._raw(user_id, day)
+        if expected is None:
+            if cur is not None:
+                return {"ok": False, "written": False, "skipped": "conflict", "store": "test"}
+        elif cur != expected:
+            return {"ok": False, "written": False, "skipped": "conflict", "store": "test"}
         self.saves.append((user_id, day))
         self.store[day] = copy.deepcopy(plan)
-        return {"ok": True, "store": "test"}
+        return {"ok": True, "written": True, "store": "test"}
 
     def _fill(self, *_a, **kw):
         # fill_stamped_workout(read_only) returns the day's saved row.
@@ -99,8 +112,12 @@ class TodayPlanOneListTests(unittest.TestCase):
     def _surfaces(self, payload, **kw):
         from server import _overlay_agent_workout
 
+        fake_repo = mock.Mock()
+        fake_repo.list_sessions.return_value = list(payload.get("sessions") or [])
         with mock.patch("rt_dashboard.agent_plan.stamp_and_fill_workout", side_effect=self._fill), \
-             mock.patch("rt_dashboard.agent_plan.save_last_good_workout_plan", side_effect=self._save):
+             mock.patch("rt_dashboard.workout_plan_store.load_raw_workout_plan", side_effect=self._raw), \
+             mock.patch("rt_dashboard.agent_plan.save_workout_plan_if_unchanged", side_effect=self._save), \
+             mock.patch("rt_dashboard.workout_repo.get_repo", return_value=fake_repo):
             served = _overlay_agent_workout(copy.deepcopy(payload), "user-1", **kw)
         dashboard = _sig(served["workout_store"]["plan"]["exercises"])
         quest = _sig(served["coach"]["today"]["workout"]["exercises"])  # ensure_daily_tasks input

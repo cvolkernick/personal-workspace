@@ -18,12 +18,15 @@ from .workout_plan_store import (
     is_good_workout_plan,
     load_last_good_workout_plan,
     load_most_recent_good_workout_plan,
+    load_raw_workout_plan,
     persist_key,
     save_last_good_workout_plan,
+    save_workout_plan_if_unchanged,
 )
 from .workout_store import stamp_today_session
 
 _GEN_LOCK = threading.Lock()
+_UNSET = object()
 
 
 def _ctx_last_wake(ctx: Optional[dict]) -> Optional[str]:
@@ -125,8 +128,43 @@ def _named_plan_exercises(plan: Optional[dict]) -> list:
     return out
 
 
+def payload_plan_day(payload: Optional[dict], *, fallback: Optional[str] = None) -> str:
+    """Training day for plan reads, pins and presentation (#1432).
+
+    Prefer ``meta.training_day`` (supplied by ``build_dashboard_data``).
+    Keep ``coach.today.date`` / ``meta.local_today`` as the fallback for
+    older callers that omit it.
+    """
+    if not isinstance(payload, dict):
+        return str(fallback or "")[:10]
+    meta = payload.get("meta") if isinstance(payload.get("meta"), dict) else {}
+    coach = payload.get("coach") if isinstance(payload.get("coach"), dict) else {}
+    today = coach.get("today") if isinstance(coach.get("today"), dict) else {}
+    raw = (
+        meta.get("training_day")
+        or today.get("date")
+        or meta.get("local_today")
+        or fallback
+        or ""
+    )
+    return str(raw)[:10]
+
+
+def _session_day_iso(session) -> str:
+    """Training day a session counts toward under the 04:00 cutoff."""
+    from .training_day import session_training_day
+
+    day = session_training_day(session)
+    if day:
+        return str(day)[:10]
+    raw = session.to_dict() if hasattr(session, "to_dict") else session
+    if isinstance(raw, dict):
+        return str(raw.get("date") or "")[:10]
+    return str(getattr(session, "date", "") or "")[:10]
+
+
 def _logged_set_on(sessions, day: str) -> bool:
-    """True when any working set is already logged on ``day``."""
+    """True when any working set is already logged on training day ``day``."""
     day = str(day or "")[:10]
     if not day:
         return False
@@ -134,7 +172,7 @@ def _logged_set_on(sessions, day: str) -> bool:
         raw = session.to_dict() if hasattr(session, "to_dict") else session
         if not isinstance(raw, dict):
             continue
-        if str(raw.get("date") or "")[:10] != day:
+        if _session_day_iso(raw) != day:
             continue
         for ex in raw.get("exercises") or []:
             if not isinstance(ex, dict):
@@ -154,27 +192,21 @@ def _logged_set_on(sessions, day: str) -> bool:
 
 
 def _closed_or_logged_on_calendar_day(sessions, day: str) -> bool:
-    """True when a session was logged or closed on civil ``day``.
+    """True when a session was logged or closed on training day ``day``.
 
-    ``day`` is an America/New_York calendar date. A previous wake's close
-    does not count.
+    A previous wake's close or a pre-04:00 ET log belonging to the previous
+    training day does not count for the new day.
     """
     day = str(day or "")[:10]
     if len(day) < 10:
         return False
     if _logged_set_on(sessions, day):
         return True
-    from .gym_calendar import civil_closed_letter, session_close_civil_day
-
-    if civil_closed_letter(sessions, day):
-        return True
     for session in sessions or []:
         raw = session.to_dict() if hasattr(session, "to_dict") else session
         if not isinstance(raw, dict):
             continue
-        if str(raw.get("date") or "")[:10] == day:
-            return True
-        if session_close_civil_day(raw) == day:
+        if _session_day_iso(raw) == day:
             return True
     return False
 
@@ -184,27 +216,31 @@ def prefer_rendered_session(
     served: Optional[dict],
     *,
     today: str = "",
+    civil_today: str = "",
     sessions=None,
 ) -> Optional[dict]:
     """Use the local plan when it is today's letter and nothing is logged yet.
 
     Length is not the test. The swap happens only when the rendered plan's
-    date is ``today`` and its letter matches the saved row. The result is
-    labeled ``local``. A set already logged today keeps the saved row so
-    Today does not change mid-workout. A different letter stays on the saved
-    row. An empty fail-loud stamp stays empty.
+    date is ``today`` (or the matching civil date before the 04:00 ET
+    rollover) and its letter matches the saved row. The result is labeled
+    ``local``. A set already logged today keeps the saved row so Today does
+    not change mid-workout. A different letter stays on the saved row. An
+    empty fail-loud stamp stays empty.
 
-    An empty stamp for a calendar day that has no log and no close is not
-    today's plan. The dashboard plan dated that America/New_York day is.
+    An empty stamp for a day that has no log and no close is not today's
+    plan. The dashboard plan dated that day is.
     """
     if not isinstance(served, dict):
         return served
     today_s = str(today or "")[:10]
+    civil_s = str(civil_today or "")[:10]
+    valid_days = {d for d in (today_s, civil_s) if d}
     if (
         today_s
         and isinstance(rendered, dict)
         and not rendered.get("is_rest_day")
-        and str(rendered.get("date") or "")[:10] == today_s
+        and str(rendered.get("date") or "")[:10] in valid_days
         and _letter(rendered.get("session_type")) in ("push", "pull", "legs")
         and _named_plan_exercises(rendered)
         and not _named_plan_exercises(served)
@@ -224,10 +260,10 @@ def prefer_rendered_session(
         return served
     if not isinstance(rendered, dict) or rendered.get("is_rest_day"):
         return served
-    if rendered.get("already_trained_today") or _logged_set_on(sessions, today):
+    if rendered.get("already_trained_today") or _logged_set_on(sessions, today_s):
         return served
     rendered_day = str(rendered.get("date") or "")[:10]
-    if not today or rendered_day != str(today)[:10]:
+    if not today_s or rendered_day not in valid_days:
         return served
     want = _letter(rendered.get("session_type"))
     have = _letter(served.get("session_type"))
@@ -250,6 +286,180 @@ def _plan_signature(plan: Optional[dict]) -> list:
     return out
 
 
+def _fresh_sessions_for_pin(repo_user_id: Optional[str]) -> Optional[list]:
+    """Re-read sessions immediately before a conditional pin (#1432).
+
+    Matches ``pull_merged_sessions``: uses the request user when present,
+    falling back to the default workout repository when absent. Returns
+    ``None`` when the re-read fails so the pin is skipped.
+    """
+    from .workout_repo import get_repo
+
+    uid = str(repo_user_id or "").strip() or None
+    try:
+        repo = get_repo(user_id=uid) if uid else get_repo()
+        rows = repo.list_sessions()
+    except Exception:  # noqa: BLE001
+        return None
+    if rows is None:
+        return None
+    return list(rows)
+
+
+def _logged_lifts_on(sessions, day: str) -> tuple:
+    """Return ``(plan_rows, session_type)`` for working lifts logged on ``day``."""
+    day = str(day or "")[:10]
+    if not day:
+        return [], None
+    rows = []
+    by_key: Dict[str, Dict[str, Any]] = {}
+    session_type: Optional[str] = None
+    for session in sessions or []:
+        raw = session.to_dict() if hasattr(session, "to_dict") else session
+        if not isinstance(raw, dict):
+            continue
+        if _session_day_iso(raw) != day:
+            continue
+        st_letter = _letter(raw.get("session_type"))
+        if session_type is None and st_letter in ("push", "pull", "legs"):
+            session_type = st_letter
+        for ex in raw.get("exercises") or []:
+            if not isinstance(ex, dict):
+                continue
+            name = str(ex.get("name") or ex.get("exercise") or "").strip()
+            if not name:
+                continue
+            sets_val = ex.get("sets")
+            total_sets = 0
+            reps = ex.get("reps")
+            weight = (
+                ex.get("weight_lbs")
+                if ex.get("weight_lbs") is not None
+                else ex.get("load")
+            )
+            if isinstance(sets_val, list):
+                for st in sets_val:
+                    if not isinstance(st, dict):
+                        continue
+                    try:
+                        cnt = int(st.get("sets") or 0)
+                    except (TypeError, ValueError):
+                        cnt = 0
+                    if cnt <= 0:
+                        continue
+                    total_sets += cnt
+                    if reps is None and st.get("reps") is not None:
+                        reps = st.get("reps")
+                    if weight is None and st.get("weight_lbs") is not None:
+                        weight = st.get("weight_lbs")
+            else:
+                try:
+                    total_sets = int(sets_val or 0)
+                except (TypeError, ValueError):
+                    total_sets = 0
+            if total_sets <= 0:
+                continue
+            key = name.lower()
+            if key in by_key:
+                by_key[key]["sets"] = int(by_key[key].get("sets") or 0) + total_sets
+                if isinstance(by_key[key].get("prescription"), dict):
+                    by_key[key]["prescription"]["sets"] = by_key[key]["sets"]
+                continue
+            try:
+                reps_norm = (
+                    int(reps)
+                    if reps is not None and str(reps).strip().isdigit()
+                    else reps
+                )
+            except (TypeError, ValueError):
+                reps_norm = reps
+            try:
+                weight_norm = float(weight) if weight is not None else None
+            except (TypeError, ValueError):
+                weight_norm = None
+            row: Dict[str, Any] = {"name": name, "sets": total_sets}
+            if reps_norm is not None:
+                row["reps"] = reps_norm
+            if weight_norm is not None:
+                row["weight_lbs"] = weight_norm
+                row["load"] = weight_norm
+            rx: Dict[str, Any] = {"sets": total_sets}
+            if reps_norm is not None:
+                rx["reps"] = reps_norm
+            if weight_norm is not None:
+                rx["weight_lbs"] = weight_norm
+            row["prescription"] = rx
+            by_key[key] = row
+            rows.append(row)
+    return rows, session_type
+
+
+def logged_day_fallback_plan(
+    user_id: str,
+    day: str,
+    *,
+    rendered: Optional[dict] = None,
+    sessions=None,
+    base: Optional[dict] = None,
+) -> Optional[dict]:
+    """Read-only fallback when an overlay raises or misses on a logged day (#1432).
+
+    Only applies once a working set is logged on ``day``. Prefers the day's
+    saved row via ``load_last_good_workout_plan``; if no saved row exists,
+    combines that day's logged lifts with the local remainder (``rendered``),
+    deduplicating by exercise name. Never writes.
+    """
+    day = str(day or "")[:10]
+    if not day or not _logged_set_on(sessions, day):
+        return None
+    uid = str(user_id or "").strip() or house_plan_user_id()
+    saved = None
+    try:
+        saved = load_last_good_workout_plan(uid, day)
+    except Exception:  # noqa: BLE001
+        saved = None
+    if is_good_workout_plan(saved):
+        return dict(saved or {})
+    logged_rows, logged_letter = _logged_lifts_on(sessions, day)
+    remainder_rows = flatten_plan_exercises(
+        (rendered or {}).get("exercises") if isinstance(rendered, dict) else None
+    )
+    combined = []
+    seen = set()
+    for row in logged_rows:
+        key = str(row.get("name") or "").strip().lower()
+        if key and key not in seen:
+            seen.add(key)
+            combined.append(row)
+    for row in remainder_rows:
+        key = str(row.get("name") or "").strip().lower()
+        if key and key not in seen:
+            seen.add(key)
+            combined.append(row)
+    if not combined:
+        return None
+    rendered_d = rendered if isinstance(rendered, dict) else {}
+    base_d = base if isinstance(base, dict) else {}
+    letter = (
+        _letter(logged_letter)
+        or _letter(rendered_d.get("session_type"))
+        or _letter(base_d.get("session_type"))
+    )
+    out: Dict[str, Any] = {
+        "date": day,
+        "session_type": letter,
+        "is_rest_day": False,
+        "empty": False,
+        "exercises": combined,
+        "source": "local_fallback",
+        "message": rendered_d.get("message") or base_d.get("message") or "",
+    }
+    nxt = rendered_d.get("next_session_type") or base_d.get("next_session_type")
+    if nxt:
+        out["next_session_type"] = nxt
+    return out
+
+
 def pin_shown_plan(
     user_id: str,
     day: str,
@@ -257,15 +467,19 @@ def pin_shown_plan(
     saved: Optional[dict],
     *,
     sessions=None,
+    expected_raw: Any = _UNSET,
+    repo_user_id: Any = _UNSET,
 ) -> Optional[dict]:
-    """Save the local list Today just showed as the day's plan row (#1430).
+    """Save the local list Today just showed as the day's plan row (#1430, #1432).
 
     ``prefer_rendered_session`` shows the local planner before the first set
     and the saved row after it. Without this, the quest board and agent feed
     flipped to a list the UI never showed once a set was logged. Pinning the
     shown list makes the saved row equal what Today rendered, so the list
-    stays fixed after the first logged set. Pre-log only; goes through the
-    plan write guard in ``save_last_good_workout_plan``. Never raises.
+    stays fixed after the first logged set. Pre-log only: re-reads sessions
+    immediately before writing, uses a conditional store write against the
+    pre-overlay raw snapshot, and goes through the plan write guard. Never
+    raises.
     """
     if not isinstance(chosen, dict) or chosen.get("source") != "local":
         return None
@@ -276,10 +490,25 @@ def pin_shown_plan(
         return None
     if isinstance(saved, dict) and _plan_signature(saved) == _plan_signature(chosen):
         return None
+    if expected_raw is _UNSET:
+        try:
+            expected_raw = load_raw_workout_plan(user_id, day)
+        except Exception:  # noqa: BLE001
+            return None
+    lookup_uid = (
+        (str(user_id or "").strip() or None)
+        if repo_user_id is _UNSET
+        else (str(repo_user_id or "").strip() or None)
+    )
+    fresh_sessions = _fresh_sessions_for_pin(lookup_uid)
+    if fresh_sessions is None:
+        return None
+    if _logged_set_on(fresh_sessions, day):
+        return None
     stored = {
         k: v
         for k, v in (saved if isinstance(saved, dict) else {}).items()
-        if k not in ("exercises", "generate_error")
+        if k not in ("exercises", "generate_error", "session_closed_today", "already_trained_today")
     }
     stored.update(
         {
@@ -292,7 +521,9 @@ def pin_shown_plan(
         }
     )
     try:
-        return save_last_good_workout_plan(user_id, day, stored)
+        return save_workout_plan_if_unchanged(
+            user_id, day, stored, expected=expected_raw
+        )
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "error": str(exc)[:160] or type(exc).__name__}
 
@@ -309,11 +540,7 @@ def overlay_workout_on_payload(payload: dict, plan: dict) -> dict:
     goals = store_in.get("goals") if isinstance(store_in.get("goals"), dict) else None
     if goals is None and isinstance(payload.get("goals"), dict):
         goals = payload.get("goals")
-    day = (
-        ((payload.get("coach") or {}).get("today") or {}).get("date")
-        or (payload.get("meta") or {}).get("local_today")
-        or plan.get("date")
-    )
+    day = payload_plan_day(payload, fallback=plan.get("date"))
     plan = _present_served_plan(
         plan,
         goals=goals,
