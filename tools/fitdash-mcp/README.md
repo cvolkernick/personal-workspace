@@ -16,6 +16,7 @@ is used. A settings override wins; otherwise the phase calendar applies.
 | `fitdash_plan` | `GET /api/agent/plan` |
 | `fitdash_training` | `GET /api/agent/training` |
 | `fitdash_recovery` | `GET /api/agent/recovery` |
+| `fitdash_grocery(week?, venue?)` | `GET /api/agent/grocery?week=YYYY-MM-DD&venue=walmart` |
 | `get_coaching_targets(as_of?)` | `GET /api/agent/coaching_targets` |
 | `get_coach_card(as_of?)` | `GET /api/agent/coach_card` (includes `phase_report`) |
 | `get_phase(as_of?)` | `GET /api/agent/phase` |

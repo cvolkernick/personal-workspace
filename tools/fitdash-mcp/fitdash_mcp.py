@@ -329,6 +329,20 @@ def fetch_coach_card(as_of: str | None = None,
     return fetch("", params, transport=transport, path="/api/agent/coach_card")
 
 
+def fetch_grocery(week: str | None = None, venue: str | None = None,
+                  transport: httpx.BaseTransport | None = None) -> Any:
+    _check_date("week", week)
+    params = {}
+    if week:
+        params["week"] = week
+    if venue:
+        venue_norm = str(venue).strip().lower()
+        if venue_norm not in ("walmart", "costco", "other"):
+            raise FitDashError("venue must be walmart, costco, or other")
+        params["venue"] = venue_norm
+    return fetch("", params or None, transport=transport, path="/api/agent/grocery")
+
+
 def post_coaching_target(target: str, value: int | None,
                          transport: httpx.BaseTransport | None = None) -> Any:
     number = validate_coaching_target(target, value)
@@ -378,6 +392,15 @@ def build_server():
     def fitdash_recovery() -> dict:
         """FitDash recovery state (read-only)."""
         return fetch("recovery")
+
+    @mcp.tool()
+    def fitdash_grocery(week: str | None = None, venue: str | None = None) -> dict:
+        """Saved week's grocery list (read-only).
+
+        week is YYYY-MM-DD; omit it for the latest saved week.
+        venue is walmart, costco, or other. Writes nothing.
+        """
+        return fetch_grocery(week, venue)
 
     @mcp.tool()
     def get_coaching_targets(as_of: str | None = None) -> dict:

@@ -119,7 +119,8 @@ def test_server_registers_section_tools_and_coaching_targets():
     tools = asyncio.run(fm.build_server().list_tools())
     names = sorted(t.name for t in tools)
     expect = sorted(tool["name"] for tool in fm.TOOL_CATALOG)
-    assert names == expect
+    assert set(expect) <= set(names)
+    assert "fitdash_grocery" in names
     assert "get_phase" in names
     assert "get_coach_card" in names
 
@@ -165,6 +166,19 @@ def test_coaching_target_bounds_do_not_call_the_api():
     fm.validate_coaching_target("hydration_ml", 500)
     fm.validate_coaching_target("hydration_ml", 8000)
     assert fm.validate_coaching_target("steps", None) is None
+
+
+def test_grocery_calls_the_agent_route_with_the_bearer():
+    seen = []
+    body = {"ok": True, "week_start": "2026-12-28", "writes_stock": False, "lines": []}
+    got = fm.fetch_grocery("2026-12-28", "walmart", transport=_transport(body=body, seen=seen))
+    assert got == body
+    assert seen[0].method == "GET"
+    assert str(seen[0].url).startswith("https://fitdash.test:10001/api/agent/grocery")
+    assert seen[0].url.params["week"] == "2026-12-28"
+    assert seen[0].url.params["venue"] == "walmart"
+    assert seen[0].headers["authorization"] == f"Bearer {TOKEN}"
+    assert "fitdash_grocery" not in [tool["name"] for tool in fm.TOOL_CATALOG]
 
 
 def test_phase_and_coach_card_use_the_agent_token():

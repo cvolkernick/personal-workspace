@@ -62,6 +62,9 @@ _ROUTES = (
     "recipes_batch",
     "recipes_import",
     "recipes_import_preview",
+    "recipes_week",
+    "recipes_weeks",
+    "agent_grocery",
     "suggestions",
 )
 _INV_ROUTES = ("inv_add", "inv_remove", "inv_stock", "inv_update")
@@ -158,6 +161,8 @@ def client_route_name(headers, query: str = "", path: str = "") -> str:
         return "training_log_pdf"
     if "/api/agent/today" in blob:
         return "agent_today"
+    if "/api/agent/grocery" in blob:
+        return "agent_grocery"
     if "/api/biomarkers/import" in blob:
         return "biomarkers_import"
     if "/api/biomarkers/context" in blob:
@@ -196,6 +201,10 @@ def client_route_name(headers, query: str = "", path: str = "") -> str:
         return "recipes_import_preview"
     if "/api/recipes/import" in blob:
         return "recipes_import"
+    if "/api/recipes/weeks" in blob:
+        return "recipes_weeks"
+    if "/api/recipes/week" in blob:
+        return "recipes_week"
     if "/api/recipes" in blob:
         return "recipes"
     if "/api/muscle-suggestions" in blob:
@@ -1748,6 +1757,36 @@ def restock_confirm_body(headers, payload=None, method="POST", client_host=None)
     return 200, result
 
 
+def recipes_weeks_body(headers, query=""):
+    """GET /api/recipes/weeks — list saved weeks. Cookie-less 401."""
+    user, err = require_user(headers)
+    if err:
+        return err
+    uid = str(user.get("id") or "")
+    from rt_dashboard.recipe_week import respond_week_list
+
+    return respond_week_list(uid)
+
+
+def recipes_week_body(headers, payload=None, method="GET", query=""):
+    """GET/POST /api/recipes/week — generate, edit, save, or read a week."""
+    user, err = require_user(headers)
+    if err:
+        return err
+    uid = str(user.get("id") or "")
+    from rt_dashboard.inventory_store import load_inventory_readonly
+    from rt_dashboard.recipe_week import respond_week
+
+    inventory, _src = load_inventory_readonly(uid)
+    return respond_week(
+        uid,
+        payload if isinstance(payload, dict) else {},
+        method=method,
+        query=query,
+        inventory=inventory,
+    )
+
+
 def recipes_body(headers, payload=None, method="GET", query=""):
     """GET/POST /api/recipes — list/get or upsert. Cookie-less 401."""
     user, err = require_user(headers)
@@ -2089,6 +2128,10 @@ def dispatch_client_route(
         if method != "POST":
             return 405, {"ok": False, "error": "method_not_allowed"}
         return equipment_write(headers, route, payload or {})
+    if route == "agent_grocery":
+        from rt_dashboard.recipe_week import respond_agent_grocery
+
+        return respond_agent_grocery(headers, query)
     if route == "agent_today":
         if method != "GET":
             return 405, {"ok": False, "error": "method_not_allowed"}
@@ -2147,6 +2190,10 @@ def dispatch_client_route(
         return restock_confirm_body(
             headers, payload, method, client_host=client_host
         )
+    if route == "recipes_weeks":
+        return recipes_weeks_body(headers, query)
+    if route == "recipes_week":
+        return recipes_week_body(headers, payload, method, query)
     if route == "recipes":
         return recipes_body(headers, payload, method, query)
     if route == "recipes_delete":
