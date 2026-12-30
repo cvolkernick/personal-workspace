@@ -5,7 +5,9 @@ from __future__ import annotations
 import os
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 from unittest import mock
 
 from api.auth.session_util import SESSION_COOKIE, make_session
@@ -37,6 +39,18 @@ def _headers():
         {"id": "sub-1", "email": "c@example.com", "display_name": "Chris"}
     )
     return {"Cookie": f"{SESSION_COOKIE}={token}"}
+
+
+def _frozen_aug23_clock():
+    from rt_dashboard.timeutil import local_tz
+
+    fixed = datetime(2026, 8, 23, 12, 0, tzinfo=ZoneInfo("America/New_York"))
+
+    def frozen_local_now(preferred=None, *, now=None):
+        clock = now if now is not None else fixed
+        return clock.astimezone(local_tz(preferred))
+
+    return mock.patch("rt_dashboard.timeutil.local_now", side_effect=frozen_local_now)
 
 
 def _seeded(name="DB Flat Press", weight=50.0, sets=3, reps=10):
@@ -730,7 +744,7 @@ class AttachAndRoute(unittest.TestCase):
             exercises=[_seeded()],
         )
         with mock.patch.dict(os.environ, env, clear=True):
-            with mock.patch(
+            with _frozen_aug23_clock(), mock.patch(
                 "rt_dashboard.daily_plan_tasks.complete_leaf",
                 return_value={"ok": True, "task": {"id": "t1"}},
             ), mock.patch(
@@ -784,7 +798,7 @@ class AttachAndRoute(unittest.TestCase):
         env = {"GOOGLE_CLIENT_SECRET": "test-secret"}
         persist = mock.Mock(return_value={"ok": True, "path": "turso"})
         with mock.patch.dict(os.environ, env, clear=True):
-            with mock.patch(
+            with _frozen_aug23_clock(), mock.patch(
                 "rt_dashboard.daily_plan_tasks.complete_leaf",
                 return_value={"ok": True, "task": {"id": "t1"}},
             ), mock.patch(
