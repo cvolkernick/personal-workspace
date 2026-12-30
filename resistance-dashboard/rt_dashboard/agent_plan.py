@@ -23,6 +23,7 @@ from .workout_plan_store import (
     save_last_good_workout_plan,
     save_workout_plan_if_unchanged,
 )
+from .training_day import payload_plan_day
 from .workout_store import stamp_today_session
 
 _GEN_LOCK = threading.Lock()
@@ -126,28 +127,6 @@ def _named_plan_exercises(plan: Optional[dict]) -> list:
         if str(ex.get("name") or ex.get("exercise") or "").strip():
             out.append(ex)
     return out
-
-
-def payload_plan_day(payload: Optional[dict], *, fallback: Optional[str] = None) -> str:
-    """Training day for plan reads, pins and presentation (#1432).
-
-    Prefer ``meta.training_day`` (supplied by ``build_dashboard_data``).
-    Keep ``coach.today.date`` / ``meta.local_today`` as the fallback for
-    older callers that omit it.
-    """
-    if not isinstance(payload, dict):
-        return str(fallback or "")[:10]
-    meta = payload.get("meta") if isinstance(payload.get("meta"), dict) else {}
-    coach = payload.get("coach") if isinstance(payload.get("coach"), dict) else {}
-    today = coach.get("today") if isinstance(coach.get("today"), dict) else {}
-    raw = (
-        meta.get("training_day")
-        or today.get("date")
-        or meta.get("local_today")
-        or fallback
-        or ""
-    )
-    return str(raw)[:10]
 
 
 def _session_day_iso(session) -> str:
