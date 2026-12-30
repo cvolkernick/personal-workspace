@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
@@ -695,7 +696,7 @@ def _chat_request_body(
     return body
 
 
-def _post_chat(token: str, body: dict) -> Dict[str, Any]:
+def _post_chat(token: str, body: dict, timeout: Optional[float] = None) -> Dict[str, Any]:
     req = urllib.request.Request(
         f"{XAI_API_BASE}/chat/completions",
         data=json.dumps(body).encode("utf-8"),
@@ -706,8 +707,9 @@ def _post_chat(token: str, body: dict) -> Dict[str, Any]:
         },
         method="POST",
     )
+    wait = REQUEST_TIMEOUT if timeout is None else max(0.1, float(timeout))
     try:
-        with urllib.request.urlopen(req, timeout=REQUEST_TIMEOUT) as resp:
+        with urllib.request.urlopen(req, timeout=wait) as resp:
             raw = resp.read().decode("utf-8")
             return json.loads(raw)
     except urllib.error.HTTPError as e:
@@ -749,6 +751,7 @@ def chat_completions(
     temperature: float = 0.3,
     user_id: Optional[str] = None,
     force: bool = False,
+    timeout: Optional[float] = None,
 ) -> Dict[str, Any]:
     from .ai_planner import active_block, note_other
 
@@ -772,11 +775,22 @@ def chat_completions(
 
     primary = model or DEFAULT_MODEL
     fallback = (FALLBACK_MODEL or "").strip()
+    deadline = None if timeout is None else time.monotonic() + max(0.0, float(timeout))
+
+    def _remaining() -> Optional[float]:
+        if deadline is None:
+            return None
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise GrokAskError("Recipe media import timed out.", status=504, kind="timeout")
+        return left
 
     def _post(chosen: str, tok: str) -> Dict[str, Any]:
-        return _post_chat(
-            tok, _chat_request_body(chosen, messages, max_tokens, temperature)
-        )
+        body = _chat_request_body(chosen, messages, max_tokens, temperature)
+        remaining = _remaining()
+        if remaining is None:
+            return _post_chat(tok, body)
+        return _post_chat(tok, body, timeout=remaining)
 
     def _post_maybe_refresh(chosen: str) -> Dict[str, Any]:
         nonlocal creds, token
@@ -815,6 +829,10 @@ def chat_completions(
     try:
         data = _post_maybe_refresh(primary)
     except GrokAskError as e:
+        if deadline is not None and (deadline - time.monotonic()) <= 0:
+            raise GrokAskError("Recipe media import timed out.", status=504, kind="timeout") from e
+        if getattr(e, "kind", "") == "timeout":
+            raise
         if getattr(e, "kind", "") == "xai_quota" or _is_quota_body(e):
             alt = None
             if source == "supergrok_session":

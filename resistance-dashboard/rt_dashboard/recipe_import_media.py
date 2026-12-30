@@ -37,6 +37,7 @@ STREAM_CHUNK = 64 * 1024
 MEDIA_LOCK_WAIT_S = 2.0
 YTDLP_BIN = "yt-dlp"
 FFMPEG_BIN = "ffmpeg"
+FFPROBE_BIN = "ffprobe"
 VISION_MODEL = os.environ.get("RECIPE_VISION_MODEL", "grok-4.3")
 STT_MODEL = os.environ.get("XAI_STT_MODEL", "grok-voice-transcribe-2.0")
 OPENROUTER_STT_MODEL = os.environ.get("OPENROUTER_STT_MODEL", "openai/whisper-1")
@@ -85,7 +86,10 @@ class MediaJobError(Exception):
 
 
 def is_video_url(url: str) -> bool:
-    host = (urlparse(str(url or "")).hostname or "").lower().rstrip(".")
+    parsed = urlparse(str(url or "").strip())
+    if parsed.scheme not in ("http", "https"):
+        return False
+    host = (parsed.hostname or "").lower().rstrip(".")
     if not host:
         return False
     if host in _VIDEO_HOSTS:
@@ -103,6 +107,7 @@ def media_tools(lookup: Optional[Callable[[str], Optional[str]]] = None) -> Dict
     return {
         "yt-dlp": which_bin(YTDLP_BIN, lookup),
         "ffmpeg": which_bin(FFMPEG_BIN, lookup),
+        "ffprobe": which_bin(FFPROBE_BIN, lookup),
     }
 
 
@@ -155,16 +160,52 @@ def run_media_cmd(
     timeout: float,
     cwd: Optional[str] = None,
     runner: Optional[Callable] = None,
+    watch_dir: Optional[str] = None,
+    max_bytes: Optional[int] = None,
 ) -> subprocess.CompletedProcess:
     if runner is not None:
-        return runner(list(argv), timeout=timeout, cwd=cwd)
-    return subprocess.run(
+        proc = runner(list(argv), timeout=timeout, cwd=cwd)
+        if watch_dir and max_bytes is not None and _dir_size(watch_dir) > max_bytes:
+            raise MediaJobError(
+                "Video download exceeded the size cap. Paste the recipe text or a screenshot.",
+                error="media_too_large",
+                status=413,
+            )
+        return proc
+    popen = subprocess.Popen(
         list(argv),
-        capture_output=True,
-        timeout=timeout,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         cwd=cwd,
-        check=False,
     )
+    deadline = time.monotonic() + max(0.1, float(timeout))
+    try:
+        while popen.poll() is None:
+            if watch_dir and max_bytes is not None and _dir_size(watch_dir) > max_bytes:
+                popen.kill()
+                try:
+                    popen.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    popen.kill()
+                raise MediaJobError(
+                    "Video download exceeded the size cap. Paste the recipe text or a screenshot.",
+                    error="media_too_large",
+                    status=413,
+                )
+            if time.monotonic() >= deadline:
+                popen.kill()
+                try:
+                    popen.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    popen.kill()
+                raise subprocess.TimeoutExpired(list(argv), timeout)
+            time.sleep(0.05)
+        stdout, stderr = popen.communicate()
+        return subprocess.CompletedProcess(list(argv), int(popen.returncode or 0), stdout, stderr)
+    except Exception:
+        if popen.poll() is None:
+            popen.kill()
+        raise
 
 
 def _decode_out(proc: subprocess.CompletedProcess) -> str:
@@ -237,12 +278,29 @@ def _enforce_download_cap(directory: str) -> None:
         )
 
 
-def _enforce_duration(info: dict) -> float:
+def _is_live_info(info: dict) -> bool:
+    if info.get("is_live") is True:
+        return True
+    status = str(info.get("live_status") or "").strip().lower()
+    return status in {"is_live", "is_upcoming", "post_live"}
+
+
+def _enforce_duration(info: dict) -> Optional[float]:
+    if _is_live_info(info):
+        raise MediaJobError(
+            "Live streams cannot be imported. Paste the recipe text or a screenshot.",
+            error="live_stream",
+            status=400,
+        )
     duration = info.get("duration")
+    if duration in (None, "", 0, 0.0):
+        return None
     try:
         seconds = float(duration)
     except (TypeError, ValueError):
-        return 0.0
+        return None
+    if seconds <= 0:
+        return None
     if seconds > MAX_DURATION_S:
         raise MediaJobError(
             "Video is longer than the import cap. Paste the recipe text or a screenshot.",
@@ -326,6 +384,8 @@ def fetch_captions(
         timeout=min(20.0, clock.remaining()),
         cwd=dest,
         runner=runner,
+        watch_dir=dest,
+        max_bytes=MAX_DOWNLOAD_BYTES,
     )
     del proc
     _enforce_download_cap(dest)
@@ -359,6 +419,8 @@ def download_audio(
         timeout=min(25.0, clock.remaining()),
         cwd=dest,
         runner=runner,
+        watch_dir=dest,
+        max_bytes=MAX_DOWNLOAD_BYTES,
     )
     if proc.returncode != 0:
         raise MediaJobError(
@@ -401,6 +463,8 @@ def download_video_for_frames(
         timeout=min(25.0, clock.remaining()),
         cwd=dest,
         runner=runner,
+        watch_dir=dest,
+        max_bytes=MAX_DOWNLOAD_BYTES,
     )
     if proc.returncode != 0:
         raise MediaJobError(
@@ -414,6 +478,121 @@ def download_video_for_frames(
     raise MediaJobError(
         "This link is blocked or unreadable. Paste the recipe text or a screenshot.",
         error="blocked_link",
+    )
+
+
+def probe_media_duration(
+    path: str,
+    *,
+    ffprobe: Optional[str],
+    clock: JobClock,
+    runner: Optional[Callable] = None,
+) -> Optional[float]:
+    if not ffprobe:
+        return None
+    proc = run_media_cmd(
+        [
+            ffprobe,
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "csv=p=0",
+            path,
+        ],
+        timeout=min(10.0, clock.remaining()),
+        cwd=os.path.dirname(path) or None,
+        runner=runner,
+    )
+    if proc.returncode != 0:
+        return None
+    try:
+        seconds = float((_decode_out(proc) or "").strip().splitlines()[0])
+    except (TypeError, ValueError, IndexError):
+        return None
+    return seconds if seconds > 0 else None
+
+
+def trim_audio_to_cap(
+    path: str,
+    dest: str,
+    *,
+    ffmpeg: Optional[str],
+    clock: JobClock,
+    runner: Optional[Callable] = None,
+) -> str:
+    if not ffmpeg:
+        raise MediaJobError(
+            "Video duration is unknown and cannot be checked. Paste the recipe text or a screenshot.",
+            error="media_too_long",
+            status=413,
+        )
+    out = os.path.join(dest, "audio_trim.mp3")
+    proc = run_media_cmd(
+        [
+            ffmpeg,
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-i",
+            path,
+            "-t",
+            str(int(MAX_DURATION_S)),
+            "-ac",
+            "1",
+            out,
+        ],
+        timeout=min(20.0, clock.remaining()),
+        cwd=dest,
+        runner=runner,
+        watch_dir=dest,
+        max_bytes=MAX_DOWNLOAD_BYTES,
+    )
+    if proc.returncode != 0 or not os.path.isfile(out):
+        raise MediaJobError(
+            "Video is longer than the import cap. Paste the recipe text or a screenshot.",
+            error="media_too_long",
+            status=413,
+        )
+    return out
+
+
+def ensure_downloaded_duration(
+    path: str,
+    dest: str,
+    *,
+    known_duration: Optional[float],
+    ffprobe: Optional[str],
+    ffmpeg: Optional[str],
+    clock: JobClock,
+    runner: Optional[Callable] = None,
+    trim_if_unknown: bool = False,
+) -> Tuple[str, float]:
+    if known_duration is not None:
+        if known_duration > MAX_DURATION_S:
+            raise MediaJobError(
+                "Video is longer than the import cap. Paste the recipe text or a screenshot.",
+                error="media_too_long",
+                status=413,
+            )
+        return path, known_duration
+    probed = probe_media_duration(path, ffprobe=ffprobe, clock=clock, runner=runner)
+    if probed is not None:
+        if probed > MAX_DURATION_S:
+            raise MediaJobError(
+                "Video is longer than the import cap. Paste the recipe text or a screenshot.",
+                error="media_too_long",
+                status=413,
+            )
+        return path, probed
+    if trim_if_unknown:
+        trimmed = trim_audio_to_cap(path, dest, ffmpeg=ffmpeg, clock=clock, runner=runner)
+        return trimmed, MAX_DURATION_S
+    raise MediaJobError(
+        "Video duration is unknown. Paste the recipe text or a screenshot.",
+        error="media_too_long",
+        status=413,
     )
 
 
@@ -563,7 +742,10 @@ def transcribe_audio_file(
             error="media_too_large",
             status=413,
         )
-    timeout = 20.0 if clock is None else min(20.0, clock.remaining())
+    if clock is not None:
+        timeout = clock.remaining()
+    else:
+        timeout = 20.0
     ext = os.path.splitext(path)[1].lstrip(".").lower() or "mp3"
     mime = {
         "mp3": "audio/mpeg",
@@ -703,13 +885,23 @@ def parse_recipe_from_images(
             or ["Cook the listed ingredients together until they are one dish."],
         }
 
+    timeout = None if clock is None else clock.remaining()
     if chat is not None:
-        result = chat(messages, max_tokens=1200, temperature=0.1, user_id=user_id or None, model=VISION_MODEL)
+        kwargs = {
+            "max_tokens": 1200,
+            "temperature": 0.1,
+            "user_id": user_id or None,
+            "model": VISION_MODEL,
+        }
+        if timeout is not None:
+            kwargs["timeout"] = timeout
+        result = chat(messages, **kwargs)
         answer = str((result or {}).get("answer") or result or "")
         return _parse_answer(answer)
 
     creds = vision_credentials(user_id)
-    timeout = 25.0 if clock is None else min(25.0, clock.remaining())
+    if timeout is None:
+        timeout = 25.0
     if creds.get("provider") == "xai" and creds.get("token"):
         from .grok_ask import GrokAskError, chat_completions
 
@@ -720,6 +912,7 @@ def parse_recipe_from_images(
                 max_tokens=1200,
                 temperature=0.1,
                 user_id=user_id or None,
+                timeout=timeout,
             )
         except GrokAskError as exc:
             raise MediaJobError(
@@ -770,7 +963,14 @@ def _caption_blob(info: dict, captions: str) -> str:
     return "\n\n".join(p for p in parts if p)
 
 
-def _try_parse_text(text: str, *, user_id: str, chat: Optional[Callable], allow_llm: bool) -> Optional[dict]:
+def _try_parse_text(
+    text: str,
+    *,
+    user_id: str,
+    chat: Optional[Callable],
+    allow_llm: bool,
+    clock: Optional[JobClock] = None,
+) -> Optional[dict]:
     from .recipe_import import RecipeImportError, parse_plain_recipe_text, parse_recipe_with_llm
 
     parsed = parse_plain_recipe_text(text)
@@ -778,9 +978,16 @@ def _try_parse_text(text: str, *, user_id: str, chat: Optional[Callable], allow_
         return parsed
     if not allow_llm or not str(text or "").strip():
         return None
+    timeout = None if clock is None else clock.remaining()
     try:
-        return parse_recipe_with_llm(text, user_id=user_id, chat=chat)
-    except RecipeImportError:
+        return parse_recipe_with_llm(text, user_id=user_id, chat=chat, timeout=timeout)
+    except RecipeImportError as exc:
+        if getattr(exc, "error", "") == "timeout" or getattr(exc, "status", 0) == 504:
+            raise MediaJobError(
+                "Video import timed out. Paste the recipe text or a screenshot.",
+                error="media_timeout",
+                status=504,
+            ) from exc
         return None
 
 
@@ -814,9 +1021,17 @@ def extract_video_recipe(
     tools = media_tools(lookup)
     ytdlp = tools.get("yt-dlp")
     ffmpeg = tools.get("ffmpeg")
+    ffprobe = tools.get("ffprobe")
+    known_duration: Optional[float] = None
     if not ytdlp:
         if html:
-            parsed = _try_parse_text(html_to_text(html), user_id=user_id, chat=chat, allow_llm=True)
+            parsed = _try_parse_text(
+                html_to_text(html),
+                user_id=user_id,
+                chat=chat,
+                allow_llm=True,
+                clock=clock,
+            )
             if parsed:
                 return parsed, "page_text", html_to_text(html)
         raise MediaJobError(TOOLS_MISSING_MESSAGE, error="media_tools_missing", status=503)
@@ -829,9 +1044,12 @@ def extract_video_recipe(
         tmp = tempfile.TemporaryDirectory(prefix="fitdash-recipe-")
         dest = tmp.name
         info = dump_video_info(url, ytdlp=ytdlp, clock=clock, runner=runner, cwd=dest)
+        known_duration = _enforce_duration(info)
         captions = fetch_captions(url, dest, ytdlp=ytdlp, clock=clock, runner=runner)
         caption_text = _caption_blob(info, captions)
-        parsed = _try_parse_text(caption_text, user_id=user_id, chat=chat, allow_llm=True)
+        parsed = _try_parse_text(
+            caption_text, user_id=user_id, chat=chat, allow_llm=True, clock=clock
+        )
         if parsed:
             return parsed, "caption", caption_text
 
@@ -841,6 +1059,16 @@ def extract_video_recipe(
         if can_transcribe:
             try:
                 audio_path = download_audio(url, dest, ytdlp=ytdlp, clock=clock, runner=runner)
+                audio_path, known_duration = ensure_downloaded_duration(
+                    audio_path,
+                    dest,
+                    known_duration=known_duration,
+                    ffprobe=ffprobe,
+                    ffmpeg=ffmpeg,
+                    clock=clock,
+                    runner=runner,
+                    trim_if_unknown=True,
+                )
                 transcript = transcribe_audio_file(
                     audio_path,
                     user_id=user_id,
@@ -858,12 +1086,16 @@ def extract_video_recipe(
                 }:
                     raise
                 transcript = ""
-            parsed = _try_parse_text(transcript, user_id=user_id, chat=chat, allow_llm=True)
+            parsed = _try_parse_text(
+                transcript, user_id=user_id, chat=chat, allow_llm=True, clock=clock
+            )
             if parsed:
                 return parsed, "transcript", transcript
 
         if caption_text and not can_transcribe:
-            parsed = _try_parse_text(caption_text, user_id=user_id, chat=chat, allow_llm=True)
+            parsed = _try_parse_text(
+                caption_text, user_id=user_id, chat=chat, allow_llm=True, clock=clock
+            )
             if parsed:
                 return parsed, "caption", caption_text
 
@@ -874,11 +1106,16 @@ def extract_video_recipe(
                 status=503 if not caption_text else 400,
             )
         video_path = download_video_for_frames(url, dest, ytdlp=ytdlp, clock=clock, runner=runner)
-        duration = 0.0
-        try:
-            duration = float(info.get("duration") or 0.0)
-        except (TypeError, ValueError):
-            duration = 0.0
+        video_path, duration = ensure_downloaded_duration(
+            video_path,
+            dest,
+            known_duration=known_duration,
+            ffprobe=ffprobe,
+            ffmpeg=ffmpeg,
+            clock=clock,
+            runner=runner,
+            trim_if_unknown=False,
+        )
         frame_paths = extract_frames(
             video_path,
             dest,
@@ -932,7 +1169,13 @@ def parse_screenshot_recipe(
     if len(raw) > MAX_SCREENSHOT_BYTES:
         raise MediaJobError("Screenshot is too large.", error="body_too_large", status=413)
     kind = sniff_image_mime(raw, mime)
-    parsed = parse_recipe_from_images([(raw, kind)], user_id=user_id, chat=chat, http=http)
+    parsed = parse_recipe_from_images(
+        [(raw, kind)],
+        user_id=user_id,
+        chat=chat,
+        http=http,
+        clock=JobClock(),
+    )
     return parsed, "screenshot", f"screenshot:{kind}:{len(raw)}"
 
 

@@ -610,6 +610,7 @@ def parse_recipe_with_llm(
     *,
     user_id: str = "",
     chat: Optional[Callable] = None,
+    timeout: Optional[float] = None,
 ) -> dict:
     from .grok_ask import GrokAskError, chat_completions
 
@@ -620,12 +621,17 @@ def parse_recipe_with_llm(
         "Do not invent ingredients.\n\n"
         + (text or "")[:12000]
     )
+    kwargs = {
+        "max_tokens": 1200,
+        "temperature": 0.1,
+        "user_id": user_id or None,
+    }
+    if timeout is not None:
+        kwargs["timeout"] = timeout
     try:
         result = caller(
             [{"role": "user", "content": prompt}],
-            max_tokens=1200,
-            temperature=0.1,
-            user_id=user_id or None,
+            **kwargs,
         )
     except GrokAskError as exc:
         raise RecipeImportError(
@@ -1337,17 +1343,35 @@ def build_preview(
             except MediaJobError as exc:
                 raise RecipeImportError(exc.message, error=exc.error, status=exc.status) from exc
         elif url:
-            from .recipe_import_media import MediaJobError, extract_video_recipe, is_video_url
+            from .recipe_import_media import (
+                JobClock,
+                MediaJobError,
+                extract_video_recipe,
+                is_video_url,
+            )
 
             html = ""
             fetch_error = None
+            video = is_video_url(url)
+            clock = JobClock() if video else None
+            if video:
+                try:
+                    assert_public_http_url(url)
+                except RecipeImportError:
+                    raise
+            fetch_timeout = FETCH_TIMEOUT_S
+            if clock is not None:
+                try:
+                    fetch_timeout = min(FETCH_TIMEOUT_S, clock.remaining())
+                except MediaJobError as exc:
+                    raise RecipeImportError(exc.message, error=exc.error, status=exc.status) from exc
             try:
-                html = fetch_public_url(url, opener=fetch)
+                html = fetch_public_url(url, opener=fetch, timeout=fetch_timeout)
             except RecipeImportError as exc:
                 fetch_error = exc
-                if not is_video_url(url):
+                if not video or exc.error != "blocked_link":
                     raise
-            if is_video_url(url):
+            if video:
                 try:
                     parsed, stage, raw = extract_video_recipe(
                         url,
@@ -1359,6 +1383,7 @@ def build_preview(
                         runner=media_runner,
                         lookup=media_lookup,
                         http=media_http,
+                        clock=clock,
                     )
                 except MediaJobError as exc:
                     raise RecipeImportError(exc.message, error=exc.error, status=exc.status) from exc

@@ -32,6 +32,7 @@ from rt_dashboard.recipe_import_media import (
     is_video_url,
     read_bounded_stream,
     read_import_http_body,
+    run_media_cmd,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -118,7 +119,7 @@ def _public_dns(host, *args, **kwargs):
 
 
 def _lookup_all(name):
-    if name in {"yt-dlp", "ffmpeg"}:
+    if name in {"yt-dlp", "ffmpeg", "ffprobe"}:
         return f"/mock/bin/{name}"
     return None
 
@@ -160,6 +161,8 @@ class VideoUrlDetect(unittest.TestCase):
         self.assertTrue(is_video_url(REEL_URL))
         self.assertTrue(is_video_url("https://youtu.be/abc"))
         self.assertFalse(is_video_url("https://example.com/chicken-rice"))
+        self.assertFalse(is_video_url("ftp://www.youtube.com/watch?v=recipefixture"))
+        self.assertFalse(is_video_url("file://www.youtube.com/watch?v=recipefixture"))
 
 
 class CaptionTranscriptFrames(unittest.TestCase):
@@ -585,6 +588,215 @@ class BindingRulesStillHold(unittest.TestCase):
     def test_download_cap_constant(self):
         self.assertEqual(MAX_DOWNLOAD_BYTES, 25 * 1024 * 1024)
         self.assertEqual(MAX_FRAMES, 6)
+
+
+class ReviewFixes(unittest.TestCase):
+    def test_private_video_url_never_reaches_ytdlp(self):
+        calls = []
+
+        def runner(argv, timeout, cwd):
+            calls.append(list(argv))
+            raise AssertionError("yt-dlp must not run for a private video URL")
+
+        def private_dns(host, *args, **kwargs):
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 0))]
+
+        store = MemoryImportStore()
+        with mock.patch("rt_dashboard.recipe_import.socket.getaddrinfo", side_effect=private_dns):
+            with self.assertRaises(RecipeImportError) as ctx:
+                build_preview(
+                    "chris",
+                    {"url": VIDEO_URL},
+                    inventory=_inv(),
+                    targets_record=TARGETS,
+                    store=store,
+                    nourish_foods=[],
+                    media_runner=runner,
+                    media_lookup=_lookup_all,
+                )
+        self.assertEqual(ctx.exception.error, "blocked_link")
+        self.assertEqual(calls, [])
+
+        with self.assertRaises(RecipeImportError) as ctx2:
+            _preview(
+                {"url": "file://www.youtube.com/watch?v=recipefixture"},
+                media_runner=runner,
+                media_lookup=_lookup_all,
+            )
+        self.assertEqual(ctx2.exception.error, "blocked_link")
+        self.assertEqual(calls, [])
+
+    def test_page_fetch_failure_still_falls_back_to_video(self):
+        def runner(argv, timeout, cwd):
+            if "--dump-json" in argv:
+                info = {"title": "Garlic Chicken Skillet", "description": PLAIN, "duration": 20}
+                return _proc(argv, stdout=json.dumps(info).encode("utf-8"))
+            if "--write-subs" in argv:
+                Path(cwd, "subs.en.vtt").write_text(CAPTION_VTT, encoding="utf-8")
+                return _proc(argv)
+            raise AssertionError(argv)
+
+        out = _preview(
+            {"url": VIDEO_URL},
+            fetch=lambda url, timeout: (403, {}, b"nope", None),
+            media_runner=runner,
+            media_lookup=_lookup_all,
+        )
+        self.assertEqual(out["preview"]["extraction_stage"], "caption")
+
+    def test_model_calls_receive_remaining_wall_time(self):
+        seen = {}
+
+        def runner(argv, timeout, cwd):
+            if "--dump-json" in argv:
+                info = {"title": "reel", "description": "link in bio", "duration": 18}
+                return _proc(argv, stdout=json.dumps(info).encode("utf-8"))
+            if "--write-subs" in argv:
+                return _proc(argv)
+            raise AssertionError(argv)
+
+        def chat(messages, **kwargs):
+            seen["timeout"] = kwargs.get("timeout")
+            return {"answer": RECIPE_JSON}
+
+        with mock.patch(
+            "rt_dashboard.recipe_import_media.transcription_credentials",
+            return_value={"provider": "", "token": "", "source": "none"},
+        ):
+            out = _preview(
+                {"url": VIDEO_URL},
+                media_runner=runner,
+                media_lookup=_lookup_all,
+                chat=chat,
+            )
+        self.assertEqual(out["preview"]["extraction_stage"], "caption")
+        self.assertIsNotNone(seen.get("timeout"))
+        self.assertGreater(seen["timeout"], 0)
+        self.assertLessEqual(seen["timeout"], MAX_MEDIA_WALL_S)
+
+    def test_chat_completions_skips_retry_when_deadline_passed(self):
+        from rt_dashboard.grok_ask import GrokAskError, chat_completions
+
+        calls = []
+
+        def boom(*_a, **_k):
+            calls.append("post")
+            raise GrokAskError("busy", status=429, kind="capacity")
+
+        with mock.patch(
+            "rt_dashboard.grok_ask.resolve_xai_credentials",
+            return_value={"token": "tok", "source": "xai_api_key", "expired": False},
+        ), mock.patch("rt_dashboard.ai_planner.active_block", return_value=None), mock.patch(
+            "rt_dashboard.grok_ask._post_chat", side_effect=boom
+        ), mock.patch("rt_dashboard.grok_ask.time.monotonic", side_effect=[0.0, 0.0, 10.0, 10.0]):
+            with self.assertRaises(GrokAskError) as ctx:
+                chat_completions([{"role": "user", "content": "x"}], timeout=1.0)
+        self.assertEqual(ctx.exception.kind, "timeout")
+        self.assertEqual(calls, ["post"])
+
+    def test_download_watchdog_kills_over_cap(self):
+        with tempfile.TemporaryDirectory(prefix="fitdash-watch-") as dest:
+            script = (
+                "import pathlib, time, sys\n"
+                "p = pathlib.Path(sys.argv[1])\n"
+                "for i in range(40):\n"
+                "    p.write_bytes(b'x' * ((i + 1) * 4000))\n"
+                "    time.sleep(0.05)\n"
+            )
+            with self.assertRaises(Exception) as ctx:
+                run_media_cmd(
+                    ["python3", "-c", script, os.path.join(dest, "audio.mp3")],
+                    timeout=5,
+                    cwd=dest,
+                    watch_dir=dest,
+                    max_bytes=8000,
+                )
+            self.assertEqual(getattr(ctx.exception, "error", ""), "media_too_large")
+            size = 0
+            path = os.path.join(dest, "audio.mp3")
+            if os.path.isfile(path):
+                size = os.path.getsize(path)
+            self.assertLessEqual(size, 20000)
+
+    def test_live_stream_is_rejected(self):
+        def runner(argv, timeout, cwd):
+            if "--dump-json" in argv:
+                info = {
+                    "title": "live cook",
+                    "description": PLAIN,
+                    "duration": 30,
+                    "is_live": True,
+                    "live_status": "is_live",
+                }
+                return _proc(argv, stdout=json.dumps(info).encode("utf-8"))
+            raise AssertionError("live stream must not download")
+
+        with self.assertRaises(RecipeImportError) as ctx:
+            _preview(
+                {"url": VIDEO_URL},
+                media_runner=runner,
+                media_lookup=_lookup_all,
+            )
+        self.assertEqual(ctx.exception.error, "live_stream")
+
+    def test_unknown_duration_probed_and_rejected_when_long(self):
+        def runner(argv, timeout, cwd):
+            if "--dump-json" in argv:
+                info = {"title": "reel", "description": "no recipe here"}
+                return _proc(argv, stdout=json.dumps(info).encode("utf-8"))
+            if "--write-subs" in argv:
+                return _proc(argv)
+            if "bestaudio" in " ".join(argv):
+                Path(cwd, "audio.mp3").write_bytes(b"ID3fake")
+                return _proc(argv)
+            if argv[0].endswith("ffprobe"):
+                return _proc(argv, stdout=b"240.0\n")
+            raise AssertionError(argv)
+
+        with self.assertRaises(RecipeImportError) as ctx:
+            _preview(
+                {"url": VIDEO_URL},
+                media_runner=runner,
+                media_lookup=_lookup_all,
+                transcribe=lambda path: PLAIN,
+                chat=lambda *_a, **_k: {"answer": "nope"},
+            )
+        self.assertEqual(ctx.exception.error, "media_too_long")
+
+    def test_unknown_duration_trims_audio_before_stt(self):
+        seen = {}
+
+        def runner(argv, timeout, cwd):
+            if "--dump-json" in argv:
+                info = {"title": "reel", "description": "no recipe here"}
+                return _proc(argv, stdout=json.dumps(info).encode("utf-8"))
+            if "--write-subs" in argv:
+                return _proc(argv)
+            if "bestaudio" in " ".join(argv):
+                Path(cwd, "audio.mp3").write_bytes(b"ID3fake")
+                return _proc(argv)
+            if argv[0].endswith("ffprobe"):
+                return _proc(argv, code=1, stderr=b"no duration")
+            if argv[0].endswith("ffmpeg") and "-t" in argv:
+                Path(cwd, "audio_trim.mp3").write_bytes(b"ID3trim")
+                seen["trimmed"] = True
+                return _proc(argv)
+            raise AssertionError(argv)
+
+        def transcribe(path):
+            seen["path"] = path
+            return PLAIN
+
+        out = _preview(
+            {"url": VIDEO_URL},
+            media_runner=runner,
+            media_lookup=_lookup_all,
+            transcribe=transcribe,
+            chat=lambda *_a, **_k: {"answer": "nope"},
+        )
+        self.assertEqual(out["preview"]["extraction_stage"], "transcript")
+        self.assertTrue(seen.get("trimmed"))
+        self.assertTrue(str(seen.get("path") or "").endswith("audio_trim.mp3"))
 
 
 if __name__ == "__main__":
