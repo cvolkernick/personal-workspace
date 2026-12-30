@@ -2,7 +2,7 @@
 
 Stdlib HTTP relay on prism. Listens on `127.0.0.1:8799` (user unit `bland-relay.service`). Tailscale Funnel `:8443` is the existing public front. Secret paths stay unguessable. This tree is the source for `~/bin`. The unit keeps running the copy in `~/bin`, not this checkout.
 
-`bland_relay.py` is the import surface (`import bland_relay`, and the `bland-relay.py` wrapper). It loads these parts from the same directory: `relay_config.py`, `relay_audit.py`, `relay_sms.py`, `relay_fc.py`, `relay_send.py`, `relay_rcs.py`, `relay_turo.py`, `relay_helm_sms.py`, `relay_autoreply.py`, `relay_media.py`, `relay_http.py`. `caller_context.py`, `meeting_check.py`, `post_call.py` and `turo_email.py` stay beside them. Each of those source files stays under ~40 KB.
+`bland_relay.py` is the import surface (`import bland_relay`, and the `bland-relay.py` wrapper). It loads these parts from the same directory: `relay_config.py`, `relay_audit.py`, `relay_sms.py`, `relay_fc.py`, `relay_send.py`, `relay_rcs.py`, `relay_turo.py`, `relay_helm_sms.py`, `relay_autoreply.py`, `relay_media.py`, `relay_http.py`, `relay_access.py`. `caller_context.py`, `meeting_check.py`, `post_call.py` and `turo_email.py` stay beside them. Each of those source files stays under ~40 KB.
 
 ## Routes
 
@@ -771,14 +771,14 @@ Not done by this PR. Do not copy these files onto prism, do not restart the unit
 
 `smoke.py` is a local read-only tool. It is not copied.
 
-Deploy files: `bland-relay.py`, `bland_relay.py`, `relay_config.py`, `relay_audit.py`, `relay_sms.py`, `relay_fc.py`, `relay_send.py`, `relay_rcs.py`, `relay_turo.py`, `relay_helm_sms.py`, `relay_autoreply.py`, `relay_media.py`, `relay_http.py`, `caller_context.py`, `meeting_check.py`, `post_call.py`, `turo_email.py`, `bland-relay-setkey`, `send-904`, `send-904-fc`.
+Deploy files: `bland-relay.py`, `bland_relay.py`, `relay_config.py`, `relay_audit.py`, `relay_sms.py`, `relay_fc.py`, `relay_send.py`, `relay_rcs.py`, `relay_turo.py`, `relay_helm_sms.py`, `relay_autoreply.py`, `relay_media.py`, `relay_http.py`, `relay_access.py`, `caller_context.py`, `meeting_check.py`, `post_call.py`, `turo_email.py`, `bland-relay-setkey`, `send-904`, `send-904-fc`.
 
 1. Back up the files already on prism. A name that is not on prism yet (`post_call.py` on the first #1231 deploy) is skipped. `bak-pre1230` was the #1230 stamp; this slice uses `bak-pre1231`.
 
 ```bash
 stamp=bak-pre1231
 for f in bland-relay.py bland_relay.py relay_config.py relay_audit.py relay_sms.py \
-  relay_fc.py relay_send.py relay_rcs.py relay_turo.py relay_helm_sms.py relay_autoreply.py relay_media.py relay_http.py \
+  relay_fc.py relay_send.py relay_rcs.py relay_turo.py relay_helm_sms.py relay_autoreply.py relay_media.py relay_http.py relay_access.py \
   caller_context.py meeting_check.py post_call.py turo_email.py bland-relay-setkey send-904 send-904-fc; do
   if [ -f ~/bin/$f ]; then cp ~/bin/$f ~/bin/$f.$stamp; fi
 done
@@ -799,7 +799,7 @@ cp deploy/bland-relay/bland-relay.py \
   deploy/bland-relay/relay_helm_sms.py \
   deploy/bland-relay/relay_autoreply.py \
   deploy/bland-relay/relay_media.py \
-  deploy/bland-relay/relay_http.py \
+  deploy/bland-relay/relay_http.py relay_access.py \
   deploy/bland-relay/caller_context.py \
   deploy/bland-relay/meeting_check.py \
   deploy/bland-relay/post_call.py \
@@ -808,7 +808,7 @@ cp deploy/bland-relay/bland-relay.py \
 cp deploy/bland-relay/bland-relay-setkey deploy/bland-relay/send-904 deploy/bland-relay/send-904-fc ~/bin/
 chmod 755 ~/bin/bland-relay.py ~/bin/bland-relay-setkey ~/bin/send-904 ~/bin/send-904-fc
 chmod 644 ~/bin/bland_relay.py ~/bin/relay_config.py ~/bin/relay_audit.py ~/bin/relay_sms.py \
-  ~/bin/relay_fc.py ~/bin/relay_send.py ~/bin/relay_rcs.py ~/bin/relay_turo.py ~/bin/relay_helm_sms.py ~/bin/relay_autoreply.py ~/bin/relay_media.py ~/bin/relay_http.py \
+  ~/bin/relay_fc.py ~/bin/relay_send.py ~/bin/relay_rcs.py ~/bin/relay_turo.py ~/bin/relay_helm_sms.py ~/bin/relay_autoreply.py ~/bin/relay_media.py ~/bin/relay_http.py ~/bin/relay_access.py \
   ~/bin/caller_context.py ~/bin/meeting_check.py ~/bin/post_call.py ~/bin/turo_email.py
 ```
 
@@ -856,7 +856,7 @@ Rollback restores the `$stamp` copies over `~/bin`, then removes any `~/bin/rela
 ```bash
 stamp=bak-pre1231
 for f in bland-relay.py bland_relay.py relay_config.py relay_audit.py relay_sms.py \
-  relay_fc.py relay_send.py relay_rcs.py relay_turo.py relay_helm_sms.py relay_autoreply.py relay_media.py relay_http.py \
+  relay_fc.py relay_send.py relay_rcs.py relay_turo.py relay_helm_sms.py relay_autoreply.py relay_media.py relay_http.py relay_access.py \
   caller_context.py meeting_check.py post_call.py turo_email.py bland-relay-setkey send-904 send-904-fc; do
   if [ -f ~/bin/$f.$stamp ]; then cp ~/bin/$f.$stamp ~/bin/$f; fi
 done

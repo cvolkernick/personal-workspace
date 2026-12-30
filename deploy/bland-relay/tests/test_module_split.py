@@ -35,6 +35,7 @@ def test_parts_share_the_bland_relay_namespace():
         "relay_autoreply.py",
         "relay_media.py",
         "relay_http.py",
+        "relay_access.py",
     ):
         assert (ROOT / name).is_file()
         assert name in bland_relay._PARTS
@@ -54,6 +55,7 @@ DEPLOY_PY = (
     "relay_autoreply.py",
     "relay_media.py",
     "relay_http.py",
+    "relay_access.py",
     "caller_context.py",
     "turo_email.py",
     "meeting_check.py",

@@ -144,11 +144,17 @@ class H(BaseHTTPRequestHandler):
         if not token_ok(got, env("CALLER_FORGET_TOKEN")):
             log.warning("caller-context forget: bad/missing token (len %d)", len(got))
             return self._send(401, {"ok": False, "error": "unauthorized"})
+        dry_run = caller_context.forget_dry_run_default()
         try:
-            deleted = caller_context.CallerIndex().forget(pn)
+            deleted = caller_context.CallerIndex().forget(pn, dry_run=dry_run)
+        except caller_context.ForgetBackupError:
+            # Backup failed, so nothing was deleted. 503 tells the caller to retry.
+            return self._send(503, {"ok": False, "deleted": 0, "error": "backup_failed"})
         except Exception as exc:  # noqa: BLE001
             log.error("caller-context forget failed: %s", type(exc).__name__)
             return self._send(200, {"ok": False, "deleted": 0})
+        if dry_run:
+            return self._send(200, {"ok": True, "deleted": 0, "dry_run": True, "would_delete": deleted})
         return self._send(200, {"ok": True, "deleted": deleted})
 
     def _meeting_check(self):
