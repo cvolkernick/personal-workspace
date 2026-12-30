@@ -94,6 +94,18 @@ def _import_leads(db: CrmDB, actor: Any, doc: dict[str, Any]) -> dict[str, Any]:
     return _section(len(leads), present)
 
 
+def _history_args() -> dict:
+    from workflows.crm import followups
+
+    return {"historical": True} if followups.enabled() else {}
+
+
+def _history_purpose(row: dict) -> dict:
+    from workflows.crm import followups
+
+    return {"purpose": row.get("purpose")} if followups.enabled() and "purpose" in row else {}
+
+
 def _import_suppression(db: CrmDB, actor: Any, doc: dict[str, Any]) -> dict[str, Any]:
     rows = doc.get("suppression") if isinstance(doc.get("suppression"), list) else []
     keys: list[str] = []
@@ -152,7 +164,9 @@ def _import_outbox(db: CrmDB, actor: Any, doc: dict[str, Any]) -> dict[str, Any]
                 "outcome": "sent",
                 "occurred_at": row.get("at") or "",
                 "logged_by": "importer",
+                **_history_purpose(row),
             },
+            **_history_args(),
         )
     present = _count_msg_ids(db, msg_ids)
     return _section(len(rows), present)
@@ -281,7 +295,9 @@ def _import_outreach_log(db: CrmDB, actor: Any, path: Path) -> dict[str, Any]:
                 "error_code": str(row.get("error_code") or ""),
                 "occurred_at": row.get("occurred_at") or row.get("at") or "",
                 "logged_by": "importer",
+                **_history_purpose(row),
             },
+            **_history_args(),
         )
     return _section(len(lines), _count_msg_ids(db, msg_ids))
 

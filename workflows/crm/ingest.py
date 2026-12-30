@@ -530,6 +530,13 @@ class Ingestor:
             existing = found[0] if found else None
             if self._blocked(item, existing):
                 return "blocked"
+            from workflows.crm import followups
+
+            enforce_purpose = followups.enabled(self.environ)
+            if enforce_purpose and item["direction"] == "out":
+                item["purpose"], _ = followups.resolve_purpose(
+                    {"direction": "out", "purpose": item["purpose"]}, automatic=True
+                )
             party = self._find_party(item["phone"]) if item["phone"] else None
 
             if existing is not None:
@@ -590,6 +597,10 @@ class Ingestor:
             )
             db._audit(ACTOR, "interaction", iid, "create", None, {"source": "crm-ingest"}, "")
             follow = item["followup"]
+            if follow and enforce_purpose and followups.eligibility(
+                db, pid, [item["phone"]] if item["phone"] else [], self.environ
+            )["blocked"]:
+                follow = None
             if follow:
                 tid = ulid()
                 conn.execute(
