@@ -73,7 +73,7 @@ class HeaderBrand1027(unittest.TestCase):
     def test_cache_busts_stylesheet_only(self):
         self.assertIn("/styles.css?v=ux-overhaul-1", HTML)
         self.assertIn("/styles.css?v=ux-overhaul-1", SW)
-        self.assertIn('const CACHE = "fitdash-shell-v197"', SW)
+        self.assertIn('const CACHE = "fitdash-shell-v198"', SW)
         self.assertIn("/app.js?v=recipe-import-ui-1", HTML)
         self.assertIn("/app.js?v=recipe-import-ui-1", SW)
         self.assertIn("/history-sets.js?v=lift-rx-1", HTML)

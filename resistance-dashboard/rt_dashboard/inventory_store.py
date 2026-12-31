@@ -278,18 +278,29 @@ def _turso_row_empty(raw: Any) -> bool:
     return False
 
 
-def _turso_get_inventory(user_id: str) -> Optional[dict]:
+def _missing_inventory_table(exc: BaseException) -> bool:
+    text = str(exc or "").lower()
+    return "no such table" in text and "nutrition_inventory" in text
+
+
+def _turso_get_inventory(user_id: str, *, ensure: bool = True) -> Optional[dict]:
     from .turso_http import connect, turso_enabled
 
     if not turso_enabled():
         return None
     uid = _inventory_uid(user_id)
     with connect() as conn:
-        conn.execute(ENSURE_INVENTORY_SQL)
-        row = conn.execute(
-            "SELECT payload FROM nutrition_inventory WHERE user_id = ?",
-            (uid,),
-        ).fetchone()
+        if ensure:
+            conn.execute(ENSURE_INVENTORY_SQL)
+        try:
+            row = conn.execute(
+                "SELECT payload FROM nutrition_inventory WHERE user_id = ?",
+                (uid,),
+            ).fetchone()
+        except Exception as exc:
+            if not ensure and _missing_inventory_table(exc):
+                return None
+            raise
     if not row:
         return None
     payload = row["payload"] if isinstance(row, dict) else row[0]
@@ -348,7 +359,7 @@ def load_inventory_readonly(user_id: str = "") -> Tuple[dict, str]:
     if not turso_enabled():
         return file_inv, file_src
     try:
-        existing = _turso_get_inventory(user_id)
+        existing = _turso_get_inventory(user_id, ensure=False)
     except Exception:
         return file_inv, file_src
     if not _turso_row_empty(existing):

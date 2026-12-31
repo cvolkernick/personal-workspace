@@ -22,9 +22,18 @@ assert.deepStrictEqual(ui.matchBadge({ match: "usda" }), { cls: "usda", label: "
 assert.deepStrictEqual(ui.matchBadge({ match: "matched", grams_estimated: true }), { cls: "estimated", label: "estimate" });
 
 assert.strictEqual(
-  ui.errorMessage({ error: "ssrf_blocked", message: "That link is not allowed." }, 400),
-  "ssrf_blocked: That link is not allowed."
+  ui.errorMessage({ error: "blocked_link", message: "This link is blocked or unreadable. Paste the recipe text or a screenshot." }, 400),
+  "That link can't be opened from FitDash."
 );
+assert.strictEqual(
+  ui.errorMessage({ error: "ssrf_blocked", message: "That link is not allowed." }, 400),
+  "That link can't be opened from FitDash."
+);
+assert.ok(!ui.errorMessage({ error: "blocked_link" }, 400).includes("blocked_link"));
+assert.strictEqual(ui.missingReason("serving_g_unknown"), "no serving weight in pantry");
+assert.strictEqual(ui.missingReason("missing_macros"), "no nutrition data");
+assert.strictEqual(ui.missingReason("no_nutrition_match"), "no nutrition data");
+assert.ok(!ui.missingReason("serving_g_unknown").includes("serving_g_unknown"));
 assert.strictEqual(ui.isFallbackError({ error: "blocked_link" }), true);
 assert.strictEqual(ui.isFallbackError({ error: "targets_unavailable" }), false);
 
@@ -48,8 +57,12 @@ assert.ok(ui.MAX_SCREENSHOT_BYTES === 4 * 1024 * 1024);
 
 assert.strictEqual(ui.esc("<img src=x onerror=alert(1)>"), "&lt;img src=x onerror=alert(1)&gt;");
 assert.strictEqual(
-  ui.fallbackCopy("blocked_link: Instagram blocked the read."),
-  "blocked_link: Instagram blocked the read. Paste the recipe text below or add a screenshot instead."
+  ui.fallbackCopy("That link can't be opened from FitDash."),
+  "That link can't be opened from FitDash. Paste the recipe text below or add a screenshot instead."
+);
+assert.strictEqual(
+  (ui.fallbackCopy("That link can't be opened from FitDash.").match(/screenshot/g) || []).length,
+  1
 );
 
 const gate = ui.createRequestGate();
@@ -72,11 +85,13 @@ const html = ui.previewHtml({
     new_ingredient: true,
     source: "usda",
   }],
-  missing_lines: [{ name: xssName, reason: xssName }],
+  missing_lines: [{ name: xssName, reason: "serving_g_unknown" }],
 });
 assert.ok(html.includes("&lt;img src=x onerror=alert(1)&gt;"));
 assert.ok(!html.includes("<img"));
 assert.ok(html.includes("new ingredients (&lt;img src=x onerror=alert(1)&gt;)"));
+assert.ok(html.includes("no serving weight in pantry"));
+assert.ok(!html.includes("serving_g_unknown"));
 
 function elementsFromHtml(markup) {
   const tags = [];
@@ -115,5 +130,24 @@ if (chrome) {
   assert.ok(/data-onerror-count="0"/.test(dumped.stdout), "rendered preview created an onerror handler");
   assert.ok(!/<div id="host"[^>]*>[\s\S]*<img[\s>]/i.test(dumped.stdout), "rendered preview created an img element");
 }
+
+const css = fs.readFileSync(path.join(__dirname, "..", "static", "recipe-import.css"), "utf8");
+assert.ok(css.includes("overflow-wrap:anywhere"));
+assert.ok(css.includes(".ri-missing"));
+assert.ok(css.includes(".ri-method li"));
+const longPreview = ui.previewHtml({
+  name: "A".repeat(105),
+  source_url: "https://example.com/" + "A".repeat(105),
+  yield_servings: 2,
+  instructions: ["A".repeat(105)],
+  ingredients: [
+    { name: "pure vanilla extract", grams_batch: 10, source: "usda" },
+    { name: "A".repeat(105), grams_batch: 20, source: "usda" },
+  ],
+  missing_lines: [{ name: "A".repeat(105), reason: "missing_macros" }],
+});
+assert.ok(longPreview.includes("pure vanilla extract"));
+assert.ok(longPreview.includes("no nutrition data"));
+assert.ok(longPreview.includes("A".repeat(105)));
 
 console.log("recipe_import_ui ok");

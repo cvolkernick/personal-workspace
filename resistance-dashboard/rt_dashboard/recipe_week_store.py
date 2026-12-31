@@ -45,6 +45,12 @@ def _turso():
     return connect, turso_enabled
 
 
+def missing_week_table(exc: BaseException) -> bool:
+    """True only when the weeks table itself is absent."""
+    text = str(exc or "").lower()
+    return "no such table" in text and "nutrition_recipe_weeks" in text
+
+
 def _dumps(value: Any) -> str:
     return json.dumps(value, separators=(",", ":"), default=str)
 
@@ -275,9 +281,13 @@ class TursoWeekStore:
         try:
             with connect() as conn:
                 row = conn.execute(sql, tuple(params)).fetchone()
-        except Exception:
+        except Exception as exc:
             # Missing table is "no saved week". Reads never create schema.
-            return None
+            # Any other database error must raise so a later save cannot
+            # treat the failure as revision 1.
+            if missing_week_table(exc):
+                return None
+            raise
         return row_to_week(row)
 
     def latest_saved(self, user_id: str) -> Optional[dict]:
@@ -296,8 +306,10 @@ class TursoWeekStore:
                     """,
                     (str(user_id or ""), STATUS_SAVED),
                 ).fetchone()
-        except Exception:
-            return None
+        except Exception as exc:
+            if missing_week_table(exc):
+                return None
+            raise
         return row_to_week(row)
 
     def list_weeks(self, user_id: str) -> List[dict]:
@@ -316,8 +328,10 @@ class TursoWeekStore:
                     """,
                     (str(user_id or ""),),
                 ).fetchall()
-        except Exception:
-            return []
+        except Exception as exc:
+            if missing_week_table(exc):
+                return []
+            raise
         latest: Dict[str, dict] = {}
         for row in rows or []:
             parsed = row_to_week(row)

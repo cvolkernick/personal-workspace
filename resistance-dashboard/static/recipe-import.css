@@ -40,7 +40,7 @@
 .ri-ing { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; column-gap:.5rem; row-gap:.4rem; padding:.5rem; background:var(--bg); border:1px solid var(--border); border-radius:10px; }
 .ri-ing.needs-check { border-color:rgba(240,180,41,.6); }
 .ri-panel .ri-ing input { background:var(--bg-card); padding:.4rem .55rem; min-width:0; }
-.ri-ing-name { grid-column:1; grid-row:1; }
+.ri-ing-name { grid-column:1; grid-row:1; min-width:0; }
 .ri-grams { grid-column:2; grid-row:1; display:flex; align-items:center; gap:.3rem; font-size:.85rem; color:var(--muted); }
 .ri-grams input { width:70px; text-align:center; }
 .ri-per { grid-column:1; grid-row:2; font-size:.74rem; overflow-wrap:anywhere; }
@@ -87,7 +87,8 @@
 .ri-panel input[type=number]::-webkit-outer-spin-button { -webkit-appearance:none; margin:0; }
 .ri-meta label { min-width:0; }
 #recipes-section, #recipes-card, .ri-panel, .ri-ing, .ri-meta, .ri-preview-grid, .ri-ingredients, .ri-summary { max-width:100%; min-width:0; }
-.ri-ing-name, .ri-meta input, .ri-url, .ri-alert p, .ri-hint, .ri-ing-note, .ri-pantry, .ri-status { overflow-wrap:anywhere; word-break:break-word; }
+.ri-ing-name, .ri-meta input, .ri-url, .ri-alert p, .ri-hint, .ri-ing-note, .ri-pantry, .ri-status,
+.ri-missing, .ri-missing li, .ri-method, .ri-method li, .ri-method ol, .ri-heading, .ri-subhead { overflow-wrap:anywhere; word-break:break-word; }
 .ri-meta input, .ri-ing-name { width:100%; box-sizing:border-box; }
 .ri-nutrition { table-layout:fixed; }
 .ri-nutrition th, .ri-nutrition td { overflow-wrap:anywhere; }
@@ -97,6 +98,10 @@
  .ri-import-actions>* { flex:1 1 0; }
  .ri-import-actions .ri-upload { padding-left:.5rem; padding-right:.5rem; flex:1.45 1 0; white-space:normal; gap:.3rem; }
  .ri-import-actions .ri-go { order:2; flex:1 1 0; }
+ .ri-ing-name { grid-column:1 / -1; }
+ .ri-grams { grid-column:1; grid-row:2; }
+ .ri-per { grid-column:1; grid-row:3; }
+ .ri-badges { grid-column:2; grid-row:2 / span 2; }
  .ri-servings { grid-template-columns:1fr 1.35fr; align-items:center; }
  .ri-final-actions { display:grid; grid-template-columns:1fr 2fr; }
  .ri-heading>span { white-space:normal; }

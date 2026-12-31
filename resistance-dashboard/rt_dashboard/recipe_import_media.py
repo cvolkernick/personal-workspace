@@ -882,7 +882,7 @@ def parse_recipe_from_images(
     clock: Optional[JobClock] = None,
 ) -> dict:
     """One vision call. Returns the same parsed recipe shape as PR 1."""
-    from .recipe_import import _text_list, _yield_servings, parse_plain_recipe_text
+    from .recipe_import import _text_list, _yield_servings, clean_recipe_name, parse_plain_recipe_text
 
     if not images:
         raise MediaJobError(
@@ -934,7 +934,7 @@ def parse_recipe_from_images(
                 error="unreadable",
             )
         return {
-            "name": str(data.get("name") or "").strip() or "Imported recipe",
+            "name": clean_recipe_name(data.get("name")),
             "yield_servings": _yield_servings(data.get("yield_servings") or data.get("servings")),
             "ingredient_lines": ingredients,
             "instructions": steps
