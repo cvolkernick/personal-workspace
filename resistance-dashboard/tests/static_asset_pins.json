@@ -60,11 +60,11 @@
     "v": "steps-2"
   },
   "recipe-import.js": {
-    "sha256": "2c368a6b32988113f8b64fc5aa62a4b0215ef61d9ca6af2b3712441f98155b76",
-    "v": "recipe-import-ui-2"
+    "sha256": "c1b0875610e3be39a213d4a8cd0a6c53d469d59302c483d8900c067c7c90deed",
+    "v": "recipe-import-ui-3"
   },
   "recipe-import.css": {
-    "sha256": "b7666ceb5c325354d44c9074517a43854bbf1cb4c57fc93e37ffd085c1cb72a5",
-    "v": "recipe-import-ui-2"
+    "sha256": "20387f0e5bff118710a32700aa594b87a37ac00a8a4233774a6b5ab10e0d358c",
+    "v": "recipe-import-ui-3"
   }
 }

@@ -520,6 +520,44 @@ class ReadWithoutTable(unittest.TestCase):
         self.assertTrue(statements)
         self.assertTrue(all("SELECT" in sql.upper() for sql in statements))
 
+    def test_db_error_is_not_treated_as_missing_week(self):
+        from rt_dashboard.recipe_week import respond_week
+        from rt_dashboard.recipe_week_store import TursoWeekStore
+
+        class _Conn:
+            def execute(self, sql, params=()):
+                raise RuntimeError("database is locked")
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        store = TursoWeekStore()
+        with mock.patch(
+            "rt_dashboard.recipe_week_store._turso",
+            return_value=(lambda: _Conn(), lambda: True),
+        ):
+            with self.assertRaises(RuntimeError):
+                store.get("chris", "2026-12-28")
+            with self.assertRaises(RuntimeError):
+                store.latest_saved("chris")
+            with self.assertRaises(RuntimeError):
+                store.list_weeks("chris")
+            with self.assertRaises(RuntimeError):
+                store.next_revision("chris", "2026-12-28")
+            status, body = respond_week(
+                "chris",
+                method="GET",
+                query="week=2026-12-28",
+                store=store,
+            )
+        self.assertEqual(status, 500)
+        self.assertEqual(body["ok"], False)
+        self.assertEqual(body["error"], "week_store_error")
+        self.assertNotEqual(status, 404)
+
 
 if __name__ == "__main__":
     unittest.main()

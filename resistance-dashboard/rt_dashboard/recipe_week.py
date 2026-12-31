@@ -285,6 +285,12 @@ def respond_week(user_id: str, payload: Optional[dict] = None, *, method: str = 
         raise WeekPlanError("action must be generate, edit, or save", error="invalid_action", status=400)
     except WeekPlanError as exc:
         return exc.status, {"ok": False, "error": exc.error, "message": exc.message}
+    except Exception:
+        return 500, {
+            "ok": False,
+            "error": "week_store_error",
+            "message": "Could not read the saved week.",
+        }
 
 
 def respond_week_list(user_id: str, **kwargs) -> Tuple[int, dict]:
@@ -292,6 +298,12 @@ def respond_week_list(user_id: str, **kwargs) -> Tuple[int, dict]:
         return 200, list_weeks(user_id, store=kwargs.get("store"))
     except WeekPlanError as exc:
         return exc.status, {"ok": False, "error": exc.error, "message": exc.message}
+    except Exception:
+        return 500, {
+            "ok": False,
+            "error": "week_store_error",
+            "message": "Could not read the saved week.",
+        }
 
 
 def agent_grocery_uid() -> str:

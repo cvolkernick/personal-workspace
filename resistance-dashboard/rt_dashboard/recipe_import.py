@@ -152,6 +152,17 @@ _USDA_NUTRIENT = {
     1079: "fiber_g",
     2000: "sugar_g",
 }
+# Search payloads sometimes omit nutrientId and only send the nutrient number.
+_USDA_NUMBER = {
+    "208": "calories",
+    "203": "protein_g",
+    "205": "carbs_g",
+    "204": "fat_g",
+    "291": "fiber_g",
+    "269": "sugar_g",
+}
+_USDA_MACRO_KEYS = ("calories", "protein_g", "carbs_g", "fat_g")
+_USDA_PREFERRED_TYPES = ("Foundation", "SR Legacy", "Survey (FNDDS)")
 
 
 class RecipeImportError(ValueError):
@@ -503,7 +514,7 @@ def _recipe_from_jsonld(node: dict) -> dict:
     ingredients = _text_list(node.get("recipeIngredient") or node.get("ingredients"))
     steps = _text_list(node.get("recipeInstructions") or node.get("instructions"))
     return {
-        "name": str(node.get("name") or "").strip() or "Imported recipe",
+        "name": clean_recipe_name(node.get("name")),
         "yield_servings": _yield_servings(node.get("recipeYield") or node.get("yield")),
         "ingredient_lines": ingredients,
         "instructions": steps,
@@ -574,6 +585,9 @@ def grams_from_amount(qty: Optional[float], unit: str, name: str) -> Tuple[Optio
                     break
         return round(grams, 1), estimated
     if not token:
+        # Count × piece weight once. A pantry serving_g is the macro basis,
+        # not a second grams multiplier, and "large" is already in the piece
+        # weight rather than an extra factor on top of serving_g.
         for keys, each_g in _PIECE_GRAMS:
             if any(k in food for k in keys):
                 return round(qty * each_g, 1), True
@@ -606,6 +620,16 @@ def _looks_like_ingredient_line(line: str) -> bool:
 def line_is_optional(text: str) -> bool:
     blob = str(text or "").lower()
     return any(cue in blob for cue in _OPTIONAL_CUES)
+
+
+_HASHTAG_RE = re.compile(r"(?<!\w)#\w+", re.UNICODE)
+
+
+def clean_recipe_name(name: Any) -> str:
+    """Drop hashtags and collapse whitespace. Empty names become the import fallback."""
+    text = _HASHTAG_RE.sub(" ", str(name or ""))
+    text = re.sub(r"\s+", " ", text).strip()
+    return text or "Imported recipe"
 
 
 def parse_ingredient_line(line: str) -> dict:
@@ -653,7 +677,7 @@ def parse_plain_recipe_text(text: str) -> Optional[dict]:
             yield_servings = float(yld.group(1)) or 1.0
             continue
         if not name and mode == "" and not _looks_like_ingredient_line(ln):
-            name = ln[:80]
+            name = clean_recipe_name(ln)
             continue
         if mode == "steps" or (mode == "" and re.match(r"^\d+[\).]", ln)):
             steps.append(re.sub(r"^\d+[\).]\s*", "", ln))
@@ -666,7 +690,7 @@ def parse_plain_recipe_text(text: str) -> Optional[dict]:
     if not steps:
         steps = ["Cook the listed ingredients together until they are one dish."]
     return {
-        "name": name or "Imported recipe",
+        "name": clean_recipe_name(name),
         "yield_servings": yield_servings if yield_servings > 0 else 1.0,
         "ingredient_lines": ingredients,
         "instructions": steps,
@@ -739,7 +763,7 @@ def parse_recipe_with_llm(
             error="unreadable",
         )
     return {
-        "name": str(data.get("name") or "").strip() or "Imported recipe",
+        "name": clean_recipe_name(data.get("name")),
         "yield_servings": _yield_servings(data.get("yield_servings") or data.get("servings")),
         "ingredient_lines": ingredients,
         "instructions": steps
@@ -902,12 +926,14 @@ def usda_food_to_ingredient(food: dict, name: str) -> dict:
     for item in food.get("foodNutrients") or []:
         if not isinstance(item, dict):
             continue
-        nid = item.get("nutrientId") or item.get("nutrientNumber") or item.get("id")
+        nid = item.get("nutrientId") or item.get("id")
+        key = None
         try:
-            nid = int(nid)
+            key = _USDA_NUTRIENT.get(int(nid)) if nid not in (None, "") else None
         except (TypeError, ValueError):
-            continue
-        key = _USDA_NUTRIENT.get(nid)
+            key = None
+        if not key:
+            key = _USDA_NUMBER.get(str(item.get("nutrientNumber") or "").strip())
         if not key:
             continue
         val = _as_float(item.get("value") if "value" in item else item.get("amount"))
@@ -939,20 +965,50 @@ def lookup_usda(
         return None
     if search is not None:
         food = search(name)
+        if isinstance(food, list):
+            return _best_usda_food(food, name)
         return food if isinstance(food, dict) else None
     from urllib.parse import urlencode
     from urllib.request import urlopen
 
-    qs = urlencode({"query": name, "pageSize": 1, "api_key": key})
+    qs = urlencode({"query": name, "pageSize": 8, "api_key": key})
     try:
         with urlopen(f"{USDA_SEARCH_URL}?{qs}", timeout=8) as resp:
             payload = json.loads(resp.read().decode("utf-8"))
     except Exception:
         return None
     foods = payload.get("foods") if isinstance(payload, dict) else None
-    if not isinstance(foods, list) or not foods or not isinstance(foods[0], dict):
+    if not isinstance(foods, list) or not foods:
         return None
-    return foods[0]
+    return _best_usda_food(foods, name)
+
+
+def _usda_macro_count(food: dict) -> int:
+    row = usda_food_to_ingredient(food, str(food.get("description") or "food"))
+    return sum(1 for key in _USDA_MACRO_KEYS if _macro_value(row, key) is not None)
+
+
+def _best_usda_food(foods: Sequence[Any], name: str) -> Optional[dict]:
+    """Prefer a Foundation or SR Legacy hit that actually has the four macros.
+
+    USDA search ranks branded labels first. "pure vanilla extract" can return a
+    branded row with only calories and fat, which left protein and carbs missing.
+    """
+    want = set(normalize_match_name(name).split())
+    ranked = []
+    for food in foods:
+        if not isinstance(food, dict):
+            continue
+        desc = str(food.get("description") or "")
+        have = set(normalize_match_name(desc).split())
+        overlap = len(want & have) if want else 0
+        macros = _usda_macro_count(food)
+        preferred = 1 if str(food.get("dataType") or "") in _USDA_PREFERRED_TYPES else 0
+        ranked.append((macros == len(_USDA_MACRO_KEYS), preferred, overlap, macros, food))
+    if not ranked:
+        return None
+    ranked.sort(key=lambda item: item[:4], reverse=True)
+    return ranked[0][4]
 
 
 def _line_needs_nutrition(line: dict) -> bool:
@@ -1112,7 +1168,8 @@ def resolve_ingredient_line(
         "match": source_flag,
         "new_ingredient": pantry_row is None,
         "nutrition": {
-            k: _macro_value(nutrition, k) for k in list(FIT_KEYS) + ["serving_g", "sodium_mg"]
+            k: (nutrition or {}).get(k) if k == "serving_label" else _macro_value(nutrition, k)
+            for k in list(FIT_KEYS) + ["serving_g", "serving_label", "sodium_mg"]
         },
     }
     if pantry_row is not None:
@@ -1169,6 +1226,21 @@ def pantry_check_line(ing: dict, grams_needed: Optional[float]) -> dict:
 
 
 # ---------------------------------------------------------------- macros / fit
+def macro_basis_g(nutrition: Optional[dict]) -> Optional[float]:
+    """Gram basis the stored macros are per.
+
+    A pantry row can gain a piece serving_g such as banana 118 while its macros
+    and serving_label are still per 100 g. Scaling those macros by 118 understates
+    the food and makes target fitting inflate the recipe grams.
+    """
+    if not isinstance(nutrition, dict):
+        return None
+    label = str(nutrition.get("serving_label") or "").lower().replace(" ", "")
+    if label.startswith("100g"):
+        return 100.0
+    return _as_float(nutrition.get("serving_g"))
+
+
 def _scale_nutrient(per_serving_g: Optional[float], grams: Optional[float], serving_g: Optional[float]) -> Optional[float]:
     if per_serving_g is None or grams is None or not serving_g:
         return None
@@ -1195,7 +1267,7 @@ def compute_preview_macros(lines: Sequence[dict], yield_servings: float) -> dict
     incomplete = False
     for line in lines:
         nutrition = line.get("nutrition") if isinstance(line.get("nutrition"), dict) else {}
-        serving_g = _as_float(nutrition.get("serving_g"))
+        serving_g = macro_basis_g(nutrition) or _as_float(nutrition.get("serving_g"))
         grams_batch = _as_float(line.get("grams_batch"))
         optional = bool(line.get("optional"))
         grams_serving = round(grams_batch / yld, 1) if grams_batch else None
@@ -1329,7 +1401,11 @@ def fit_lines_to_targets(
     protein = preview["macros_per_serving"].get("protein_g")
     kcal = preview["macros_per_serving"].get("calories")
     factor = 1.0
-    if protein and budget.get("protein_g"):
+    # Incomplete totals must not be scaled. A partial USDA hit can leave protein
+    # missing while calories exist, and calorie-only fitting then rewrites grams.
+    if preview.get("incomplete"):
+        factor = 1.0
+    elif protein and budget.get("protein_g"):
         factor = float(budget["protein_g"]) / float(protein)
     elif kcal and budget.get("calories"):
         factor = float(budget["calories"]) / float(kcal)
@@ -1780,7 +1856,7 @@ def build_preview(
         import_id = _new_id()
     preview = {
         "import_id": import_id,
-        "name": parsed.get("name") or "Imported recipe",
+        "name": clean_recipe_name(parsed.get("name")),
         "yield_servings": yld,
         "instructions": list(parsed.get("instructions") or []),
         "ingredients": macros["ingredients"],

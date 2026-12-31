@@ -73,13 +73,52 @@
     return { cls: "estimated", label: "estimate" };
   }
 
+  var ERROR_COPY = {
+    blocked_link: "That link can't be opened from FitDash.",
+    ssrf_blocked: "That link can't be opened from FitDash.",
+    unreadable: "FitDash couldn't read a recipe from that source.",
+    media_too_long: "That video is too long to import.",
+    captions_only: "FitDash could only read captions from that link.",
+    nothing_found: "No recipe was found in that source.",
+    media_tools_missing: "Video import isn't available right now.",
+    targets_unavailable: "Daily targets aren't available, so this recipe can't be fitted.",
+    body_too_large: "That upload is too large.",
+    bad_request: "That recipe couldn't be saved as edited.",
+    auth_required: "Sign in to import a recipe.",
+  };
+
+  var MISSING_REASONS = {
+    serving_g_unknown: "no serving weight in pantry",
+    missing_macros: "no nutrition data",
+    no_nutrition_match: "no nutrition data",
+    grams_unknown: "grams are missing",
+    incomplete_totals: "totals are incomplete",
+  };
+
+  function stripPasteHint(text) {
+    return String(text || "")
+      .replace(/\s*Paste the recipe text(?: below)? or (?:add )?a screenshot(?: instead)?\.?/ig, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function looksLikeCode(text) {
+    return /^[a-z][a-z0-9_]*$/.test(String(text || ""));
+  }
+
   function errorMessage(data, status) {
-    var code = (data && (data.error || data.error_code)) || "";
-    var message = (data && (data.message || data.error)) || "";
-    if (code && message && message !== code) return code + ": " + message;
-    if (message) return String(message);
-    if (code) return String(code);
-    return "Import failed (" + status + ").";
+    var code = String((data && (data.error || data.error_code)) || "");
+    if (ERROR_COPY[code]) return ERROR_COPY[code];
+    var message = stripPasteHint((data && data.message) || "");
+    if (message && message !== code && !looksLikeCode(message)) return message;
+    return "Import failed.";
+  }
+
+  function missingReason(reason) {
+    var code = String(reason || "").trim();
+    if (MISSING_REASONS[code]) return MISSING_REASONS[code];
+    if (!code || looksLikeCode(code)) return "incomplete";
+    return code;
   }
 
   function isFallbackError(data) {
@@ -138,6 +177,7 @@
     lineNeedsCheck: lineNeedsCheck,
     matchBadge: matchBadge,
     errorMessage: errorMessage,
+    missingReason: missingReason,
     isFallbackError: isFallbackError,
     buildPreviewBody: buildPreviewBody,
     previewEditBody: previewEditBody,
@@ -424,7 +464,7 @@
     var missingHtml = "";
     if (missing.length) {
       missingHtml = '<div class="ri-missing"><h4>Missing lines</h4><ul>' + missing.map(function (row) {
-        return "<li>" + esc(row.name || row.raw || "Ingredient") + " — " + esc(row.reason || "incomplete") + "</li>";
+        return "<li>" + esc(row.name || row.raw || "Ingredient") + " — " + esc(missingReason(row.reason)) + "</li>";
       }).join("") + "</ul></div>";
     }
     var per = preview.macros_per_serving || {};

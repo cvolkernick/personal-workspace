@@ -97,7 +97,7 @@ class ClubPassCacheAndHobby(unittest.TestCase):
         self.assertIn("/app.js?v=recipe-import-ui-1", SW)
         self.assertIn("/styles.css?v=ux-overhaul-1", HTML)
         self.assertIn("/styles.css?v=ux-overhaul-1", SW)
-        self.assertIn('const CACHE = "fitdash-shell-v197"', SW)
+        self.assertIn('const CACHE = "fitdash-shell-v198"', SW)
         self.assertNotIn("/app.js?v=pf-applink-582-1", HTML)
         self.assertNotIn("/app.js?v=pf-applink-582-1", SW)
         self.assertNotIn("/app.js?v=log-date-771-1", HTML)

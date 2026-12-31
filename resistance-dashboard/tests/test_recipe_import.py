@@ -139,6 +139,33 @@ class ExtractFixtures(unittest.TestCase):
         self.assertEqual(len(rec["ingredient_lines"]), 3)
         self.assertTrue(rec["instructions"])
 
+    def test_imported_name_strips_hashtags_and_extra_whitespace(self):
+        from rt_dashboard.recipe_import import clean_recipe_name
+
+        self.assertEqual(clean_recipe_name("Banana   Egg  Pancakes  #breakfast #easy"), "Banana Egg Pancakes")
+        rec = parse_plain_recipe_text(
+            "Banana Egg Pancakes   #mealprep\nServes 2\nIngredients\n2 eggs\n1 banana\nMethod\nCook."
+        )
+        self.assertEqual(rec["name"], "Banana Egg Pancakes")
+
+    def test_edit_keeps_the_users_recipe_name(self):
+        store = MemoryImportStore()
+        edited = build_preview(
+            "chris",
+            {
+                "import_id": "imp-edit",
+                "name": "Chris's pancakes #keep",
+                "yield_servings": 2,
+                "ingredients": [{"name": "2 eggs", "grams_batch": 100}],
+            },
+            inventory=_inv(CHICKEN),
+            targets_record=TARGETS,
+            store=store,
+            usda_search=lambda name: None,
+            nourish_foods=[],
+        )
+        self.assertEqual(edited["preview"]["name"], "Chris's pancakes #keep")
+
     def test_jsonld_preview_uses_fixture_not_network(self):
         store = MemoryImportStore()
         writes = []
@@ -257,6 +284,95 @@ VANILLA = {
 
 
 class CaptionIngredientGrams(unittest.TestCase):
+    def test_pancake_lines_keep_piece_weights_when_banana_serving_is_118(self):
+        banana = dict(BANANA, serving_g=118, serving_label="100g")
+        banana.pop("sugar_g", None)
+        eggs = {
+            "id": "eggs-whole",
+            "name": "Whole eggs",
+            "serving_g": 150,
+            "serving_label": "150g (~3 large)",
+            "calories": 210,
+            "protein_g": 18,
+            "carbs_g": 2,
+            "fat_g": 15,
+            "fiber_g": 0,
+            "sugar_g": 1.2,
+        }
+        branded = {
+            "fdcId": 2060504,
+            "description": "PURE VANILLA EXTRACT",
+            "dataType": "Branded",
+            "foodNutrients": [
+                {"nutrientId": 1008, "value": 0.0},
+                {"nutrientId": 1004, "value": 0.0},
+            ],
+        }
+        sr = {
+            "fdcId": 173471,
+            "description": "Vanilla extract",
+            "dataType": "SR Legacy",
+            "foodNutrients": [
+                {"nutrientNumber": "208", "value": 288},
+                {"nutrientNumber": "203", "value": 0.06},
+                {"nutrientNumber": "205", "value": 12.6},
+                {"nutrientNumber": "204", "value": 0.06},
+                {"nutrientId": 1079, "value": 0.0},
+                {"nutrientId": 2000, "value": 12.6},
+            ],
+        }
+
+        def usda(name):
+            if "vanilla" in str(name).lower():
+                return [branded, sr]
+            return None
+
+        parsed_banana = parse_ingredient_line(CAPTION_LINES[0])
+        parsed_eggs = parse_ingredient_line(CAPTION_LINES[1])
+        parsed_vanilla = parse_ingredient_line(CAPTION_LINES[2])
+        self.assertGreaterEqual(parsed_banana["grams"], 2 * 118)
+        self.assertLessEqual(parsed_banana["grams"], 2 * 136)
+        self.assertEqual(parsed_eggs["grams"], 100.0)
+        self.assertGreaterEqual(parsed_vanilla["grams"], 4.0)
+        self.assertLessEqual(parsed_vanilla["grams"], 5.0)
+        self.assertTrue(parsed_banana["grams_estimated"])
+        self.assertTrue(parsed_eggs["grams_estimated"])
+        self.assertTrue(parsed_vanilla["grams_estimated"])
+
+        text = "Banana Egg Pancakes\nServes 2\nIngredients\n" + "\n".join(CAPTION_LINES)
+        store = MemoryImportStore()
+        with mock.patch.dict(os.environ, {"USDA_FDC_API_KEY": "test-key"}, clear=False):
+            out = build_preview(
+                "chris",
+                {"text": text, "slot": "breakfast"},
+                inventory=_inv(banana, eggs),
+                targets_record=TARGETS,
+                store=store,
+                usda_search=usda,
+                nourish_foods=[],
+                chat=lambda *a, **k: {"answer": "{}"},
+            )
+        by_raw = {ln["raw"]: ln for ln in out["preview"]["ingredients"]}
+        banana_g = by_raw[CAPTION_LINES[0]]["grams_batch"]
+        egg_g = by_raw[CAPTION_LINES[1]]["grams_batch"]
+        vanilla = by_raw[CAPTION_LINES[2]]
+        self.assertGreaterEqual(banana_g, 2 * 118)
+        self.assertLessEqual(banana_g, 2 * 136)
+        self.assertNotAlmostEqual(banana_g, 2 * 2 * 118, places=0)
+        self.assertEqual(egg_g, 100.0)
+        self.assertGreaterEqual(vanilla["grams_batch"], 4.0)
+        self.assertLessEqual(vanilla["grams_batch"], 5.0)
+        self.assertEqual(vanilla["match"], "usda")
+        for key in ("calories", "protein_g", "carbs_g", "fat_g"):
+            self.assertIsNotNone(vanilla["nutrition"][key], key)
+            self.assertIsNotNone(vanilla["macros_per_serving"][key], key)
+        self.assertEqual(vanilla["nutrition"]["calories"], 288)
+        self.assertEqual(vanilla["nutrition"]["protein_g"], 0.06)
+        self.assertEqual(vanilla["nutrition"]["carbs_g"], 12.6)
+        self.assertEqual(vanilla["nutrition"]["fat_g"], 0.06)
+        self.assertNotEqual(vanilla["nutrition"]["protein_g"], 0)
+        self.assertTrue(vanilla["grams_estimated"])
+
     def test_checkbox_caption_lines_get_grams(self):
         banana = parse_ingredient_line(CAPTION_LINES[0])
         eggs = parse_ingredient_line(CAPTION_LINES[1])
@@ -1079,6 +1195,33 @@ class ImportRoutes(unittest.TestCase):
             inv, src = load_inventory_readonly("chris")
         self.assertEqual(inv["ingredients"][0]["id"], "chicken-breast")
         self.assertEqual(puts, [])
+
+    def test_readonly_inventory_does_not_create_table(self):
+        statements = []
+
+        class _Conn:
+            def execute(self, sql, params=()):
+                statements.append(str(sql))
+                raise RuntimeError("no such table: nutrition_inventory")
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        with mock.patch("rt_dashboard.turso_http.turso_enabled", return_value=True), mock.patch(
+            "rt_dashboard.turso_http.connect", return_value=_Conn()
+        ), mock.patch(
+            "rt_dashboard.inventory_store.load_workspace_inventory",
+            return_value=(_inv(CHICKEN), "fitness/nutrition/inventory.json"),
+        ):
+            inv, src = load_inventory_readonly("chris")
+        self.assertEqual(inv["ingredients"][0]["id"], "chicken-breast")
+        joined = "\n".join(statements).upper()
+        self.assertNotIn("CREATE TABLE", joined)
+        self.assertTrue(statements)
+        self.assertTrue(all("SELECT" in sql.upper() for sql in statements))
 
     def test_read_json_rejects_negative_or_invalid_content_length(self):
         import io
