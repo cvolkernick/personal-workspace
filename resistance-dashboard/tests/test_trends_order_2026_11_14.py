@@ -107,7 +107,7 @@ class TrendsMuscleSetsPlacement(unittest.TestCase):
     def test_cache_bumped(self):
         self.assertIn("/app.js?v=recipe-import-ui-1", HTML)
         self.assertIn("/app.js?v=recipe-import-ui-1", SW)
-        self.assertIn('const CACHE = "fitdash-shell-v196"', SW)
+        self.assertIn('const CACHE = "fitdash-shell-v197"', SW)
         self.assertNotIn("/app.js?v=recipe-import-ui-1399", HTML)
         self.assertNotIn("/app.js?v=recipe-import-ui-1399", SW)
         self.assertIn("/styles.css?v=ux-overhaul-1", HTML)

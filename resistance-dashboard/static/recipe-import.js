@@ -16,7 +16,27 @@
     return String(value == null ? "" : value)
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
-      .replace(/"/g, "&quot;");
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  var FALLBACK_INSTRUCTION = "Paste the recipe text below or add a screenshot instead.";
+
+  function fallbackCopy(message) {
+    var plain = String(message || "").trim();
+    if (!plain) return FALLBACK_INSTRUCTION;
+    return plain + " " + FALLBACK_INSTRUCTION;
+  }
+
+  function createRequestGate() {
+    var seq = 0;
+    return {
+      next: function () { seq += 1; return seq; },
+      current: function () { return seq; },
+      isCurrent: function (id) { return id === seq; },
+      cancel: function () { seq += 1; return seq; },
+    };
   }
 
   function looksLikeUrl(text) {
@@ -121,6 +141,10 @@
     isFallbackError: isFallbackError,
     buildPreviewBody: buildPreviewBody,
     previewEditBody: previewEditBody,
+    esc: esc,
+    fallbackCopy: fallbackCopy,
+    createRequestGate: createRequestGate,
+    previewHtml: previewHtml,
   };
   root.FitDashRecipeImport = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
@@ -133,7 +157,15 @@
     preview: null,
     screenshot: null,
     timers: [],
+    seq: 0,
+    refreshing: false,
+    pendingRefresh: false,
   };
+
+  function bumpSeq() {
+    state.seq += 1;
+    return state.seq;
+  }
 
   function $(id) {
     return document.getElementById(id);
@@ -190,9 +222,11 @@
     var alert = $("ri-alert");
     if (!alert) return;
     alert.hidden = false;
+    var errLine = $("ri-alert-error");
     var detail = $("ri-alert-detail");
     var shown = $("ri-alert-url");
-    if (detail) detail.textContent = message;
+    if (errLine) errLine.textContent = String(message || "");
+    if (detail) detail.textContent = "Paste the recipe text below or add a screenshot instead.";
     if (shown) shown.textContent = url || "";
     var input = $("ri-input");
     if (input) {
@@ -204,6 +238,8 @@
   function hideFallback() {
     var alert = $("ri-alert");
     if (alert) alert.hidden = true;
+    var errLine = $("ri-alert-error");
+    if (errLine) errLine.textContent = "";
   }
 
   function readFile(file) {
@@ -258,6 +294,7 @@
     var statusEl = $("ri-status");
     if (statusEl) statusEl.textContent = "";
     state.abort = typeof AbortController !== "undefined" ? new AbortController() : null;
+    var seq = bumpSeq();
     setBusy(true);
     startProgress(isVideoUrl(text));
     try {
@@ -267,6 +304,7 @@
         body,
         state.abort ? state.abort.signal : undefined
       );
+      if (seq !== state.seq) return;
       if (!out.res.ok || !out.data.ok) {
         var msg = errorMessage(out.data, out.res.status);
         if (isFallbackError(out.data) || looksLikeUrl(text)) showFallback(looksLikeUrl(text) ? text.trim() : "", msg);
@@ -277,16 +315,21 @@
       renderPreview();
       showPreview();
     } catch (err) {
+      if (seq !== state.seq) return;
       if (err && err.name === "AbortError") return;
       if (statusEl) statusEl.textContent = (err && err.message) || String(err);
     } finally {
-      clearTimers();
-      setBusy(false);
-      state.abort = null;
+      if (seq === state.seq) {
+        clearTimers();
+        setBusy(false);
+        state.abort = null;
+      }
     }
   }
 
   function cancelImport() {
+    bumpSeq();
+    state.pendingRefresh = false;
     if (state.abort) state.abort.abort();
     clearTimers();
     setBusy(false);
@@ -318,30 +361,39 @@
   }
 
   async function refreshPreview() {
-    if (!state.preview || state.busy) return;
-    var preview = collectPreviewFromDom();
-    state.busy = true;
+    if (!state.preview) return;
+    state.pendingRefresh = true;
+    if (state.refreshing) return;
+    state.refreshing = true;
     try {
-      var out = await postJson("/api/recipes/import/preview", previewEditBody(preview));
-      if (!out.res.ok || !out.data.ok) {
-        var status = $("ri-preview-status");
-        if (status) status.textContent = errorMessage(out.data, out.res.status);
-        return;
+      while (state.pendingRefresh && state.preview) {
+        state.pendingRefresh = false;
+        var seq = bumpSeq();
+        var preview = collectPreviewFromDom();
+        var out = await postJson("/api/recipes/import/preview", previewEditBody(preview));
+        if (seq !== state.seq || !state.preview) continue;
+        if (state.pendingRefresh) continue;
+        if (!out.res.ok || !out.data.ok) {
+          var status = $("ri-preview-status");
+          if (status) status.textContent = errorMessage(out.data, out.res.status);
+          continue;
+        }
+        state.preview = out.data.preview || preview;
+        renderPreview();
       }
-      state.preview = out.data.preview || preview;
-      renderPreview();
     } catch (err) {
-      var st = $("ri-preview-status");
-      if (st) st.textContent = (err && err.message) || String(err);
+      if (state.preview && !state.pendingRefresh) {
+        var st = $("ri-preview-status");
+        if (st) st.textContent = (err && err.message) || String(err);
+      }
     } finally {
-      state.busy = false;
+      state.refreshing = false;
+      if (state.pendingRefresh && state.preview) refreshPreview();
     }
   }
 
-  function renderPreview() {
-    var preview = state.preview || {};
-    var host = $("recipe-import-preview");
-    if (!host) return;
+  function previewHtml(preview) {
+    preview = preview || {};
     var servings = Number(preview.yield_servings) || 1;
     var lines = preview.ingredients || [];
     var rows = lines.map(function (line, idx) {
@@ -408,9 +460,9 @@
       return line.name;
     }).filter(Boolean);
     var pantryNote = newcomers.length
-      ? "When you save, new ingredients (" + newcomers.join(" and ") + ") get added to the pantry as <strong>out of stock</strong>. Nothing is saved until you tap Save."
+      ? "When you save, new ingredients (" + newcomers.map(esc).join(" and ") + ") get added to the pantry as <strong>out of stock</strong>. Nothing is saved until you tap Save."
       : "Nothing is saved until you tap Save.";
-    host.innerHTML =
+    return (
       '<div class="ri-heading"><h3 id="ri-preview-title">Review recipe</h3><span class="muted">Tap any field to edit</span></div>' +
       '<div class="ri-meta">' +
       '<label>Recipe name<input id="ri-name" type="text" value="' + esc(preview.name || "") + '"/></label>' +
@@ -441,7 +493,14 @@
       '<div class="ri-footer"><p class="ri-pantry">' + pantryNote + "</p>" +
       '<div class="ri-final-actions"><button type="button" data-ri="cancel">Cancel</button>' +
       '<button class="primary" type="button" data-ri="save">Save</button></div></div>' +
-      '<p class="ri-status muted" id="ri-preview-status"></p>';
+      '<p class="ri-status muted" id="ri-preview-status"></p>'
+    );
+  }
+
+  function renderPreview() {
+    var host = $("recipe-import-preview");
+    if (!host) return;
+    host.innerHTML = previewHtml(state.preview || {});
   }
 
   async function savePreview() {
@@ -455,6 +514,8 @@
       if (status) status.textContent = "Enter grams for every line marked check before save.";
       return;
     }
+    bumpSeq();
+    state.pendingRefresh = false;
     state.busy = true;
     try {
       var out = await postJson("/api/recipes/import", { preview: preview });
@@ -517,15 +578,19 @@
         if (!btn) return;
         var action = btn.getAttribute("data-ri");
         if (action === "cancel") {
+          bumpSeq();
+          state.pendingRefresh = false;
           state.preview = null;
           showImport();
         } else if (action === "save") {
           savePreview();
         } else if (action === "add") {
+          bumpSeq();
           var current = collectPreviewFromDom();
           current.ingredients = (current.ingredients || []).concat([{ name: "", grams_batch: null, match: "estimated" }]);
           state.preview = current;
           renderPreview();
+          if (state.refreshing) state.pendingRefresh = true;
         } else if (action === "serv-minus" || action === "serv-plus") {
           var input = $("ri-servings");
           var next = Number(input && input.value) || 1;

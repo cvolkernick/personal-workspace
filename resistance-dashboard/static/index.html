@@ -14,7 +14,7 @@
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <title>FitDash</title>
     <link rel="stylesheet" href="/styles.css?v=ux-overhaul-1" />
-    <link rel="stylesheet" href="/recipe-import.css?v=recipe-import-ui-1" />
+    <link rel="stylesheet" href="/recipe-import.css?v=recipe-import-ui-2" />
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js" defer></script>
     <script src="/meal-snapshot.js?v=recipe-planner-1288-2" defer></script>
@@ -30,7 +30,7 @@
     <script src="/body-fat-series.js?v=bf-band-75-125-1" defer></script>
     <script src="/phase-check.js?v=phase-check-1" defer></script>
     <script src="/training-days.js?v=td-lean-palette-1" defer></script>
-    <script src="/recipe-import.js?v=recipe-import-ui-1" defer></script>
+    <script src="/recipe-import.js?v=recipe-import-ui-2" defer></script>
     <script src="/app.js?v=recipe-import-ui-1" defer></script>
   </head>
   <body>
@@ -514,6 +514,7 @@
             </div>
             <div class="ri-alert" id="ri-alert" role="alert" hidden>
               <strong>Couldn't read this link</strong>
+              <p id="ri-alert-error"></p>
               <p id="ri-alert-detail">Paste the recipe text below or add a screenshot instead.</p>
               <span class="ri-url" id="ri-alert-url"></span>
             </div>

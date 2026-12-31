@@ -282,7 +282,7 @@ class BodyFatChart(unittest.TestCase):
             HTML.find("/app.js?v=recipe-import-ui-1"),
         )
         self.assertIn('"/body-fat-series.js?v=bf-band-75-125-1"', SW)
-        self.assertIn('const CACHE = "fitdash-shell-v196"', SW)
+        self.assertIn('const CACHE = "fitdash-shell-v197"', SW)
         self.assertIn("FitDashBodyFat", APP_JS)
         self.assertIn('label: "Body fat (%)"', APP_JS)
         self.assertIn('label: "Body fat 14-day avg"', APP_JS)
