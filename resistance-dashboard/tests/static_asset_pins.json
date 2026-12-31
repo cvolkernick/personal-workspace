@@ -1,7 +1,7 @@
 {
   "app.js": {
-    "sha256": "d3a6c19307643a5bbb638bcb3fb6ad0d6cf8c9e9e851c281b78d01ae36024991",
-    "v": "smith-row-1444-1"
+    "sha256": "a240b6b691573ff40d45a8d68a668567884e770769c99747b6cf622b3a433efd",
+    "v": "recipe-import-ui-1"
   },
   "biomarkers.js": {
     "sha256": "bc0a2bdc40ffc45fab4e8a0716754e67397fa8c0cef1481590b4243fd41a133e",
@@ -58,5 +58,13 @@
   "trends-steps.js": {
     "sha256": "cb067def206304044e382a4fed66dc1b6c5d6c30adbfc2d4b2a78a70521836e9",
     "v": "steps-2"
+  },
+  "recipe-import.js": {
+    "sha256": "2c368a6b32988113f8b64fc5aa62a4b0215ef61d9ca6af2b3712441f98155b76",
+    "v": "recipe-import-ui-2"
+  },
+  "recipe-import.css": {
+    "sha256": "b7666ceb5c325354d44c9074517a43854bbf1cb4c57fc93e37ffd085c1cb72a5",
+    "v": "recipe-import-ui-2"
   }
 }

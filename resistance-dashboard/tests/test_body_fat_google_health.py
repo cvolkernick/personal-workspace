@@ -279,10 +279,10 @@ class BodyFatChart(unittest.TestCase):
         self.assertIn("/body-fat-series.js?v=bf-band-75-125-1", HTML)
         self.assertLess(
             HTML.find("/body-fat-series.js?v=bf-band-75-125-1"),
-            HTML.find("/app.js?v=smith-row-1444-1"),
+            HTML.find("/app.js?v=recipe-import-ui-1"),
         )
         self.assertIn('"/body-fat-series.js?v=bf-band-75-125-1"', SW)
-        self.assertIn('const CACHE = "fitdash-shell-v195"', SW)
+        self.assertIn('const CACHE = "fitdash-shell-v197"', SW)
         self.assertIn("FitDashBodyFat", APP_JS)
         self.assertIn('label: "Body fat (%)"', APP_JS)
         self.assertIn('label: "Body fat 14-day avg"', APP_JS)

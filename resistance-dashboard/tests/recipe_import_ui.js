@@ -1,0 +1,119 @@
+#!/usr/bin/env node
+"use strict";
+
+const assert = require("assert");
+const ui = require("../static/recipe-import.js");
+
+assert.strictEqual(ui.looksLikeUrl("https://example.com/recipes/chicken-burrito-bowls"), true);
+assert.strictEqual(ui.looksLikeUrl("2 bananas"), false);
+assert.strictEqual(ui.isVideoUrl("https://www.instagram.com/reel/example/"), true);
+assert.strictEqual(ui.formatMacro(null, " g"), "—");
+assert.strictEqual(ui.formatMacro(undefined, ""), "—");
+assert.notStrictEqual(ui.formatMacro(null, " g"), "0 g");
+assert.strictEqual(ui.formatMacro(53.9, " g"), "53.9 g");
+
+assert.strictEqual(ui.lineNeedsCheck({ grams_batch: null }), true);
+assert.strictEqual(ui.lineNeedsCheck({ grams_batch: 680, pantry: { status: "check" } }), true);
+assert.strictEqual(ui.lineNeedsCheck({ grams_batch: 320, pantry: { status: "ok" } }), false);
+assert.strictEqual(ui.lineNeedsCheck({ optional: true, grams_batch: null }), false);
+
+assert.deepStrictEqual(ui.matchBadge({ source: "llm_estimate" }), { cls: "estimated", label: "estimate" });
+assert.deepStrictEqual(ui.matchBadge({ match: "usda" }), { cls: "usda", label: "USDA" });
+assert.deepStrictEqual(ui.matchBadge({ match: "matched", grams_estimated: true }), { cls: "estimated", label: "estimate" });
+
+assert.strictEqual(
+  ui.errorMessage({ error: "ssrf_blocked", message: "That link is not allowed." }, 400),
+  "ssrf_blocked: That link is not allowed."
+);
+assert.strictEqual(ui.isFallbackError({ error: "blocked_link" }), true);
+assert.strictEqual(ui.isFallbackError({ error: "targets_unavailable" }), false);
+
+assert.deepStrictEqual(ui.buildPreviewBody("https://youtu.be/abc", null), { url: "https://youtu.be/abc" });
+assert.deepStrictEqual(ui.buildPreviewBody("2 eggs", null), { text: "2 eggs" });
+assert.deepStrictEqual(
+  ui.buildPreviewBody("", { base64: "abc", mime: "image/png" }),
+  { screenshot_base64: "abc", screenshot_mime: "image/png" }
+);
+
+const edit = ui.previewEditBody({
+  import_id: "imp1",
+  name: "Bowls",
+  yield_servings: 4,
+  instructions: ["Cook."],
+  ingredients: [{ ingredient_id: "chicken", name: "Chicken", grams_batch: 680 }],
+});
+assert.strictEqual(edit.import_id, "imp1");
+assert.strictEqual(edit.ingredients[0].grams_batch, 680);
+assert.ok(ui.MAX_SCREENSHOT_BYTES === 4 * 1024 * 1024);
+
+assert.strictEqual(ui.esc("<img src=x onerror=alert(1)>"), "&lt;img src=x onerror=alert(1)&gt;");
+assert.strictEqual(
+  ui.fallbackCopy("blocked_link: Instagram blocked the read."),
+  "blocked_link: Instagram blocked the read. Paste the recipe text below or add a screenshot instead."
+);
+
+const gate = ui.createRequestGate();
+const first = gate.next();
+assert.strictEqual(gate.isCurrent(first), true);
+gate.cancel();
+assert.strictEqual(gate.isCurrent(first), false);
+const second = gate.next();
+assert.strictEqual(gate.isCurrent(second), true);
+
+const xssName = "<img src=x onerror=alert(1)>";
+const html = ui.previewHtml({
+  name: xssName,
+  source_url: "https://example.com/" + xssName,
+  yield_servings: 2,
+  instructions: [xssName],
+  ingredients: [{
+    name: xssName,
+    grams_batch: 100,
+    new_ingredient: true,
+    source: "usda",
+  }],
+  missing_lines: [{ name: xssName, reason: xssName }],
+});
+assert.ok(html.includes("&lt;img src=x onerror=alert(1)&gt;"));
+assert.ok(!html.includes("<img"));
+assert.ok(html.includes("new ingredients (&lt;img src=x onerror=alert(1)&gt;)"));
+
+function elementsFromHtml(markup) {
+  const tags = [];
+  const re = /<\/?([a-zA-Z][a-zA-Z0-9:-]*)\b/g;
+  let match;
+  while ((match = re.exec(markup))) tags.push(match[1].toLowerCase());
+  return tags;
+}
+const tags = elementsFromHtml(html);
+assert.ok(!tags.includes("img"), "escaped recipe text must not create an img element");
+assert.ok(!tags.includes("script"));
+
+const { spawnSync } = require("child_process");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const chrome = ["/usr/local/bin/google-chrome", "/usr/bin/google-chrome", "/usr/bin/chromium"].find((bin) => fs.existsSync(bin));
+if (chrome) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ri-xss-"));
+  const page = path.join(dir, "preview.html");
+  fs.writeFileSync(
+    page,
+    "<!doctype html><html><body><div id=\"host\"></div><script>" +
+      "var host = document.getElementById('host');" +
+      "host.innerHTML = " + JSON.stringify(html) + ";" +
+      "host.setAttribute('data-img-count', String(host.querySelectorAll('img').length));" +
+      "host.setAttribute('data-onerror-count', String(host.querySelectorAll('[onerror]').length));" +
+      "</script></body></html>"
+  );
+  const dumped = spawnSync(chrome, ["--headless=new", "--disable-gpu", "--no-sandbox", "--dump-dom", "file://" + page], {
+    encoding: "utf8",
+    timeout: 20000,
+  });
+  assert.strictEqual(dumped.status, 0, dumped.stderr || "chrome render failed");
+  assert.ok(/data-img-count="0"/.test(dumped.stdout), "rendered preview created an img element");
+  assert.ok(/data-onerror-count="0"/.test(dumped.stdout), "rendered preview created an onerror handler");
+  assert.ok(!/<div id="host"[^>]*>[\s\S]*<img[\s>]/i.test(dumped.stdout), "rendered preview created an img element");
+}
+
+console.log("recipe_import_ui ok");
