@@ -11559,6 +11559,18 @@
       $("ingredient-form").addEventListener("submit", submitIngredient);
     }
     bindRecipesOnce();
+    document.addEventListener("fitdash-recipes-saved", async () => {
+      try {
+        const res = await fetch("/api/recipes");
+        const data = await res.json().catch(() => ({}));
+        if (data && data.ok && state && state.nutrition_store) {
+          state.nutrition_store.recipes = data.recipes || [];
+          renderRecipes(state.nutrition_store);
+        }
+      } catch (err) {
+        /* Saved recipe stays stored even if the list refresh fails. */
+      }
+    });
     resetRecipeForm();
     if ($("targets-form")) {
       $("targets-form").addEventListener("submit", submitTargets);

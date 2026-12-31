@@ -1,0 +1,547 @@
+/* Kitchen recipe import. Preview and save use the live import endpoints only. */
+(function (root) {
+  "use strict";
+
+  var MAX_SCREENSHOT_BYTES = 4 * 1024 * 1024;
+  var NUTRIENTS = [
+    ["calories", "kcal", "kcal", ""],
+    ["protein_g", "Protein", "protein", " g"],
+    ["carbs_g", "Carbs", "carbs", " g"],
+    ["fat_g", "Fat", "fat", " g"],
+    ["fiber_g", "Fiber", "fiber", " g"],
+    ["sugar_g", "Sugar", "sugar", " g"],
+  ];
+
+  function esc(value) {
+    return String(value == null ? "" : value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function looksLikeUrl(text) {
+    return /^https?:\/\/\S+$/i.test(String(text || "").trim());
+  }
+
+  function isVideoUrl(text) {
+    return /(?:youtube\.com|youtu\.be|tiktok\.com|instagram\.com)\//i.test(String(text || ""));
+  }
+
+  function formatMacro(value, suffix) {
+    if (value == null || value === "") return "—";
+    var n = Number(value);
+    if (!isFinite(n)) return "—";
+    var shown = Math.abs(n - Math.round(n)) < 0.05 ? String(Math.round(n)) : n.toFixed(1);
+    return shown + (suffix || "");
+  }
+
+  function lineNeedsCheck(line) {
+    if (!line || line.optional) return false;
+    var grams = line.grams_batch;
+    if (grams == null || grams === "" || Number(grams) <= 0) return true;
+    var pantry = line.pantry || {};
+    return pantry.status === "check";
+  }
+
+  function matchBadge(line) {
+    var source = String((line && (line.source || line.match)) || "");
+    if (source === "llm_estimate" || source === "estimated" || (line && line.grams_estimated)) {
+      return { cls: "estimated", label: "estimate" };
+    }
+    if (source === "usda") return { cls: "usda", label: "USDA" };
+    if (source === "matched") return { cls: "matched", label: "matched" };
+    return { cls: "estimated", label: "estimate" };
+  }
+
+  function errorMessage(data, status) {
+    var code = (data && (data.error || data.error_code)) || "";
+    var message = (data && (data.message || data.error)) || "";
+    if (code && message && message !== code) return code + ": " + message;
+    if (message) return String(message);
+    if (code) return String(code);
+    return "Import failed (" + status + ").";
+  }
+
+  function isFallbackError(data) {
+    var code = String((data && data.error) || "");
+    return (
+      code === "blocked_link" ||
+      code === "unreadable" ||
+      code === "ssrf_blocked" ||
+      code === "media_too_long" ||
+      code === "captions_only" ||
+      code === "nothing_found"
+    );
+  }
+
+  function buildPreviewBody(input, screenshot) {
+    var body = {};
+    if (screenshot && screenshot.base64) {
+      body.screenshot_base64 = screenshot.base64;
+      body.screenshot_mime = screenshot.mime || "";
+      return body;
+    }
+    var text = String(input || "").trim();
+    if (looksLikeUrl(text)) body.url = text;
+    else body.text = text;
+    return body;
+  }
+
+  function previewEditBody(preview) {
+    return {
+      import_id: preview.import_id,
+      name: preview.name,
+      yield_servings: preview.yield_servings,
+      instructions: preview.instructions || [],
+      source_url: preview.source_url || "",
+      ingredients: (preview.ingredients || []).map(function (line) {
+        return {
+          ingredient_id: line.ingredient_id,
+          name: line.name,
+          raw: line.raw,
+          grams_batch: line.grams_batch,
+          optional: !!line.optional,
+          match: line.match,
+          source: line.source,
+          nutrition: line.nutrition || {},
+          grams_estimated: !!line.grams_estimated,
+        };
+      }),
+    };
+  }
+
+  var api = {
+    MAX_SCREENSHOT_BYTES: MAX_SCREENSHOT_BYTES,
+    looksLikeUrl: looksLikeUrl,
+    isVideoUrl: isVideoUrl,
+    formatMacro: formatMacro,
+    lineNeedsCheck: lineNeedsCheck,
+    matchBadge: matchBadge,
+    errorMessage: errorMessage,
+    isFallbackError: isFallbackError,
+    buildPreviewBody: buildPreviewBody,
+    previewEditBody: previewEditBody,
+  };
+  root.FitDashRecipeImport = api;
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+
+  if (typeof document === "undefined") return;
+
+  var state = {
+    busy: false,
+    abort: null,
+    preview: null,
+    screenshot: null,
+    timers: [],
+  };
+
+  function $(id) {
+    return document.getElementById(id);
+  }
+
+  function clearTimers() {
+    state.timers.forEach(function (id) { clearTimeout(id); });
+    state.timers = [];
+  }
+
+  function setProgress(step, title) {
+    var head = $("ri-progress-title");
+    var label = $("ri-progress-step");
+    if (head) head.textContent = title;
+    if (label) label.textContent = "Step " + step + " of 3";
+    var items = document.querySelectorAll("#ri-steps li");
+    items.forEach(function (li, idx) {
+      li.classList.toggle("current", idx === step - 1);
+    });
+  }
+
+  function showImport() {
+    var form = $("recipe-import");
+    var preview = $("recipe-import-preview");
+    if (form) form.hidden = false;
+    if (preview) preview.hidden = true;
+  }
+
+  function showPreview() {
+    var form = $("recipe-import");
+    var preview = $("recipe-import-preview");
+    if (form) form.hidden = true;
+    if (preview) preview.hidden = false;
+  }
+
+  function setBusy(busy) {
+    state.busy = busy;
+    var input = $("ri-input");
+    var file = $("ri-screenshot");
+    var go = $("ri-go");
+    var upload = $("ri-upload");
+    if (input) input.disabled = busy;
+    if (file) file.disabled = busy;
+    if (go) {
+      go.disabled = busy;
+      go.textContent = busy ? "Importing…" : "Import";
+    }
+    if (upload) upload.classList.toggle("is-disabled", busy);
+    var progress = $("ri-progress");
+    if (progress) progress.hidden = !busy;
+  }
+
+  function showFallback(url, message) {
+    var alert = $("ri-alert");
+    if (!alert) return;
+    alert.hidden = false;
+    var detail = $("ri-alert-detail");
+    var shown = $("ri-alert-url");
+    if (detail) detail.textContent = message;
+    if (shown) shown.textContent = url || "";
+    var input = $("ri-input");
+    if (input) {
+      input.value = "";
+      input.placeholder = "Paste ingredients and method…";
+    }
+  }
+
+  function hideFallback() {
+    var alert = $("ri-alert");
+    if (alert) alert.hidden = true;
+  }
+
+  function readFile(file) {
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onload = function () {
+        var result = String(reader.result || "");
+        var comma = result.indexOf(",");
+        resolve({
+          base64: comma >= 0 ? result.slice(comma + 1) : result,
+          mime: file.type || "",
+          size: file.size || 0,
+        });
+      };
+      reader.onerror = function () { reject(new Error("Could not read the screenshot.")); };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function postJson(url, body, signal) {
+    var res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: signal,
+    });
+    var data = await res.json().catch(function () { return {}; });
+    return { res: res, data: data };
+  }
+
+  function startProgress(video) {
+    clearTimers();
+    setProgress(1, video ? "Reading video…" : "Reading page…");
+    state.timers.push(setTimeout(function () {
+      setProgress(2, "Matching ingredients…");
+    }, video ? 8000 : 1200));
+    state.timers.push(setTimeout(function () {
+      setProgress(3, "Fitting to your daily targets…");
+    }, video ? 20000 : 2800));
+  }
+
+  async function runImport() {
+    if (state.busy) return;
+    var input = $("ri-input");
+    var text = input ? input.value : "";
+    if (!state.screenshot && !String(text || "").trim()) {
+      var status = $("ri-status");
+      if (status) status.textContent = "Paste a link or recipe text, or add a screenshot.";
+      return;
+    }
+    hideFallback();
+    var statusEl = $("ri-status");
+    if (statusEl) statusEl.textContent = "";
+    state.abort = typeof AbortController !== "undefined" ? new AbortController() : null;
+    setBusy(true);
+    startProgress(isVideoUrl(text));
+    try {
+      var body = buildPreviewBody(text, state.screenshot);
+      var out = await postJson(
+        "/api/recipes/import/preview",
+        body,
+        state.abort ? state.abort.signal : undefined
+      );
+      if (!out.res.ok || !out.data.ok) {
+        var msg = errorMessage(out.data, out.res.status);
+        if (isFallbackError(out.data) || looksLikeUrl(text)) showFallback(looksLikeUrl(text) ? text.trim() : "", msg);
+        else if (statusEl) statusEl.textContent = msg;
+        return;
+      }
+      state.preview = out.data.preview || {};
+      renderPreview();
+      showPreview();
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+      if (statusEl) statusEl.textContent = (err && err.message) || String(err);
+    } finally {
+      clearTimers();
+      setBusy(false);
+      state.abort = null;
+    }
+  }
+
+  function cancelImport() {
+    if (state.abort) state.abort.abort();
+    clearTimers();
+    setBusy(false);
+  }
+
+  function collectPreviewFromDom() {
+    var preview = state.preview || {};
+    var name = $("ri-name");
+    var source = $("ri-source");
+    var servings = $("ri-servings");
+    if (name) preview.name = name.value;
+    if (source) preview.source_url = source.value;
+    if (servings) preview.yield_servings = Number(servings.value) || 1;
+    var rows = document.querySelectorAll("#ri-ing-list .ri-ing");
+    var lines = [];
+    rows.forEach(function (row, idx) {
+      var prev = (preview.ingredients || [])[idx] || {};
+      var nameInput = row.querySelector(".ri-ing-name");
+      var gramInput = row.querySelector(".ri-grams input");
+      var grams = gramInput && gramInput.value !== "" ? Number(gramInput.value) : null;
+      lines.push(Object.assign({}, prev, {
+        name: nameInput ? nameInput.value : prev.name,
+        grams_batch: grams,
+      }));
+    });
+    preview.ingredients = lines;
+    state.preview = preview;
+    return preview;
+  }
+
+  async function refreshPreview() {
+    if (!state.preview || state.busy) return;
+    var preview = collectPreviewFromDom();
+    state.busy = true;
+    try {
+      var out = await postJson("/api/recipes/import/preview", previewEditBody(preview));
+      if (!out.res.ok || !out.data.ok) {
+        var status = $("ri-preview-status");
+        if (status) status.textContent = errorMessage(out.data, out.res.status);
+        return;
+      }
+      state.preview = out.data.preview || preview;
+      renderPreview();
+    } catch (err) {
+      var st = $("ri-preview-status");
+      if (st) st.textContent = (err && err.message) || String(err);
+    } finally {
+      state.busy = false;
+    }
+  }
+
+  function renderPreview() {
+    var preview = state.preview || {};
+    var host = $("recipe-import-preview");
+    if (!host) return;
+    var servings = Number(preview.yield_servings) || 1;
+    var lines = preview.ingredients || [];
+    var rows = lines.map(function (line, idx) {
+      var check = lineNeedsCheck(line);
+      var badge = matchBadge(line);
+      var grams = line.grams_batch == null ? "" : line.grams_batch;
+      var per = line.grams_per_serving == null ? "— g / serving" : line.grams_per_serving + " g / serving";
+      var note = "";
+      if (check) {
+        note = '<p class="ri-ing-note ri-warn-text">Pantry amount has no unit, or grams are missing. Confirm the batch grams before save.</p>';
+      } else if (badge.label === "estimate") {
+        note = '<p class="ri-ing-note ri-warn-text">Estimate. Check the amount.</p>';
+      }
+      var badges = '<span class="ri-badge ' + badge.cls + '">' + esc(badge.label) + "</span>";
+      if (check) badges += '<span class="ri-badge check">check</span>';
+      if (line.new_ingredient) badges = '<span class="ri-new">New to pantry</span>' + badges;
+      return (
+        '<div class="ri-ing' + (check ? " needs-check" : "") + '">' +
+        '<input aria-label="Ingredient ' + (idx + 1) + ' name" class="ri-ing-name" type="text" value="' + esc(line.name || "") + '"/>' +
+        '<div class="ri-grams"><input aria-label="' + esc(line.name || "Ingredient") + ' batch grams" min="0" step="1" type="number" value="' + esc(grams) + '"/><span>g</span></div>' +
+        '<span class="ri-per muted">' + esc(per) + "</span>" +
+        '<div class="ri-badges">' + badges + "</div>" +
+        note +
+        "</div>"
+      );
+    }).join("");
+    var missing = preview.missing_lines || [];
+    var missingHtml = "";
+    if (missing.length) {
+      missingHtml = '<div class="ri-missing"><h4>Missing lines</h4><ul>' + missing.map(function (row) {
+        return "<li>" + esc(row.name || row.raw || "Ingredient") + " — " + esc(row.reason || "incomplete") + "</li>";
+      }).join("") + "</ul></div>";
+    }
+    var per = preview.macros_per_serving || {};
+    var batch = preview.macros_batch || {};
+    var nutRows = NUTRIENTS.map(function (item) {
+      return "<tr><th scope=\"row\"><i class=\"ri-dot " + item[2] + "\"></i>" + item[1] + "</th><td>" +
+        esc(formatMacro(per[item[0]], item[3])) + "</td><td>" +
+        esc(formatMacro(batch[item[0]], item[3])) + "</td></tr>";
+    }).join("");
+    var targets = preview.targets || {};
+    var fit = [
+      ["calories", "kcal", "fill-kcal", ""],
+      ["protein_g", "Protein", "fill-protein", " g"],
+      ["carbs_g", "Carbs", "fill-carbs", " g"],
+      ["fat_g", "Fat", "fill-fat", " g"],
+    ].map(function (item) {
+      var got = per[item[0]];
+      var target = targets[item[0]];
+      var pct = got != null && target ? Math.round((Number(got) / Number(target)) * 100) : null;
+      var width = pct == null ? 0 : Math.max(0, Math.min(100, pct));
+      var label = got == null || target == null
+        ? "—"
+        : formatMacro(got, item[3]) + " / " + formatMacro(target, item[3]) + " (" + pct + "%)";
+      return '<div class="ri-target"><div class="ri-target-label"><span>' + item[1] +
+        "</span><span>" + esc(label) + '</span></div><div class="ri-track" role="progressbar"><span class="' +
+        item[2] + '" style="width:' + width + '%"></span></div></div>';
+    }).join("");
+    var steps = preview.instructions || [];
+    var incomplete = preview.incomplete
+      ? '<p class="ri-incomplete">Totals are incomplete. Missing macros are shown as —.</p>'
+      : "";
+    var newcomers = lines.filter(function (line) { return line.new_ingredient; }).map(function (line) {
+      return line.name;
+    }).filter(Boolean);
+    var pantryNote = newcomers.length
+      ? "When you save, new ingredients (" + newcomers.join(" and ") + ") get added to the pantry as <strong>out of stock</strong>. Nothing is saved until you tap Save."
+      : "Nothing is saved until you tap Save.";
+    host.innerHTML =
+      '<div class="ri-heading"><h3 id="ri-preview-title">Review recipe</h3><span class="muted">Tap any field to edit</span></div>' +
+      '<div class="ri-meta">' +
+      '<label>Recipe name<input id="ri-name" type="text" value="' + esc(preview.name || "") + '"/></label>' +
+      '<label>Source<input id="ri-source" type="text" value="' + esc(preview.source_url || "") + '"/></label>' +
+      '<div class="ri-servings"><label for="ri-servings">Makes (servings)</label><div class="ri-stepper">' +
+      '<button aria-label="Fewer servings" type="button" data-ri="serv-minus">−</button>' +
+      '<input id="ri-servings" min="1" step="1" type="number" value="' + esc(servings) + '"/>' +
+      '<button aria-label="More servings" type="button" data-ri="serv-plus">+</button>' +
+      "</div></div></div>" +
+      '<p class="muted ri-hint ri-serving-note">Servings divide this batch. Changing them updates the amount per serving.</p>' +
+      '<div class="ri-preview-grid"><div class="ri-ingredients">' +
+      '<div class="ri-subhead"><h4>Ingredients</h4><span class="muted">Grams for the whole batch</span></div>' +
+      '<div class="ri-ing-list" id="ri-ing-list">' + rows + "</div>" +
+      '<button class="ri-add" type="button" data-ri="add">Add ingredient</button>' +
+      missingHtml +
+      '<p class="muted ri-legend"><strong>matched</strong> your saved foods · <strong>USDA</strong> food database · <strong>estimate</strong> check the amount</p>' +
+      '<details class="ri-method"><summary>Method <span class="muted">· ' + steps.length + " steps</span></summary><ol>" +
+      steps.map(function (step) { return "<li>" + esc(step) + "</li>"; }).join("") +
+      "</ol></details></div>" +
+      '<div class="ri-summary"><div class="ri-subhead"><h4>Nutrition</h4><span class="muted">' +
+      (preview.estimated ? "Includes estimates" : "Per serving and batch") +
+      "</span></div>" +
+      '<table class="ri-nutrition"><thead><tr><th scope="col">Nutrient</th><th scope="col">Per serving</th><th scope="col">Per batch <span class="ri-batch-label">(' +
+      esc(servings) + ")</span></th></tr></thead><tbody>" + nutRows + "</tbody></table>" +
+      incomplete +
+      '<div class="ri-fit"><div class="ri-subhead"><h4>fits your targets</h4><span class="muted">Live targets</span></div>' +
+      '<p class="muted ri-hint">One serving compared with daily targets.</p>' + fit + "</div></div></div>" +
+      '<div class="ri-footer"><p class="ri-pantry">' + pantryNote + "</p>" +
+      '<div class="ri-final-actions"><button type="button" data-ri="cancel">Cancel</button>' +
+      '<button class="primary" type="button" data-ri="save">Save</button></div></div>' +
+      '<p class="ri-status muted" id="ri-preview-status"></p>';
+  }
+
+  async function savePreview() {
+    if (state.busy || !state.preview) return;
+    var preview = collectPreviewFromDom();
+    var blocked = (preview.ingredients || []).some(function (line) {
+      return !line.optional && (line.grams_batch == null || Number(line.grams_batch) <= 0);
+    });
+    var status = $("ri-preview-status");
+    if (blocked) {
+      if (status) status.textContent = "Enter grams for every line marked check before save.";
+      return;
+    }
+    state.busy = true;
+    try {
+      var out = await postJson("/api/recipes/import", { preview: preview });
+      if (!out.res.ok || !out.data.ok) {
+        if (status) status.textContent = errorMessage(out.data, out.res.status);
+        return;
+      }
+      state.preview = null;
+      state.screenshot = null;
+      showImport();
+      var input = $("ri-input");
+      if (input) input.value = "";
+      if (status) status.textContent = "";
+      try {
+        var listed = await fetch("/api/recipes");
+        var data = await listed.json().catch(function () { return {}; });
+        document.dispatchEvent(new CustomEvent("fitdash-recipes-saved", { detail: data }));
+      } catch (e) { /* list refresh is best-effort */ }
+      var formStatus = document.getElementById("recipe-form-status");
+      if (formStatus) formStatus.textContent = "Saved " + ((out.data.recipe && out.data.recipe.name) || "recipe");
+    } catch (err) {
+      if (status) status.textContent = (err && err.message) || String(err);
+    } finally {
+      state.busy = false;
+    }
+  }
+
+  function bind() {
+    var form = $("recipe-import");
+    if (!form || form.dataset.bound === "1") return;
+    form.dataset.bound = "1";
+    var go = $("ri-go");
+    if (go) go.addEventListener("click", function (ev) { ev.preventDefault(); runImport(); });
+    var cancel = $("ri-cancel");
+    if (cancel) cancel.addEventListener("click", function (ev) { ev.preventDefault(); cancelImport(); });
+    var file = $("ri-screenshot");
+    if (file) {
+      file.addEventListener("change", async function () {
+        var picked = file.files && file.files[0];
+        var status = $("ri-status");
+        if (!picked) { state.screenshot = null; return; }
+        if (picked.size > MAX_SCREENSHOT_BYTES) {
+          state.screenshot = null;
+          file.value = "";
+          if (status) status.textContent = "body_too_large: Screenshot is too large.";
+          return;
+        }
+        try {
+          state.screenshot = await readFile(picked);
+          if (status) status.textContent = "Screenshot ready. Tap Import.";
+        } catch (err) {
+          if (status) status.textContent = (err && err.message) || String(err);
+        }
+      });
+    }
+    var preview = $("recipe-import-preview");
+    if (preview) {
+      preview.addEventListener("click", function (ev) {
+        var btn = ev.target.closest("[data-ri]");
+        if (!btn) return;
+        var action = btn.getAttribute("data-ri");
+        if (action === "cancel") {
+          state.preview = null;
+          showImport();
+        } else if (action === "save") {
+          savePreview();
+        } else if (action === "add") {
+          var current = collectPreviewFromDom();
+          current.ingredients = (current.ingredients || []).concat([{ name: "", grams_batch: null, match: "estimated" }]);
+          state.preview = current;
+          renderPreview();
+        } else if (action === "serv-minus" || action === "serv-plus") {
+          var input = $("ri-servings");
+          var next = Number(input && input.value) || 1;
+          next = action === "serv-plus" ? next + 1 : Math.max(1, next - 1);
+          if (input) input.value = String(next);
+          refreshPreview();
+        }
+      });
+      preview.addEventListener("change", function (ev) {
+        if (ev.target.closest(".ri-ing") || ev.target.id === "ri-servings" || ev.target.id === "ri-name") {
+          refreshPreview();
+        }
+      });
+    }
+  }
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", bind);
+  else bind();
+})(typeof window !== "undefined" ? window : globalThis);

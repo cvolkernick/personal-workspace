@@ -34,6 +34,11 @@ class RecipesSurface(unittest.TestCase):
         self.assertIn("/api/recipes/log", VERCEL)
         self.assertIn("/api/recipes/import/preview", VERCEL)
         self.assertIn("/api/recipes/import", VERCEL)
+        self.assertIn('id="recipe-import"', HTML)
+        self.assertIn("Import a recipe", HTML)
+        self.assertIn("/api/recipes/import/preview", JS + (ROOT / "static" / "recipe-import.js").read_text(encoding="utf-8"))
+        self.assertIn("/api/recipes/import", (ROOT / "static" / "recipe-import.js").read_text(encoding="utf-8"))
+        self.assertNotIn("/api/recipes/log", (ROOT / "static" / "recipe-import.js").read_text(encoding="utf-8"))
         self.assertFalse((ROOT / "api" / "recipes.py").exists())
 
     def test_recipe_is_a_dish_not_a_grouping(self):

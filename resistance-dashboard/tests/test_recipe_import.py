@@ -1103,13 +1103,15 @@ class ImportRoutes(unittest.TestCase):
         self.assertNotIn("DROP TABLE", ENSURE_RECIPE_IMPORTS_SQL)
         self.assertNotIn("ALTER TABLE", ENSURE_RECIPE_IMPORTS_SQL)
 
-    def test_vercel_rewrites_exist_without_ui(self):
+    def test_vercel_rewrites_exist_with_import_ui(self):
         vercel = (ROOT / "vercel.json").read_text(encoding="utf-8")
         self.assertIn("/api/recipes/import/preview", vercel)
         self.assertIn("/api/dashboard?_r=recipes_import_preview", vercel)
         self.assertIn("/api/recipes/import", vercel)
         html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
-        self.assertNotIn("recipe-import", html)
+        self.assertIn('id="recipe-import"', html)
+        self.assertIn('id="recipe-form"', html)
+        self.assertLess(html.find('id="recipe-import"'), html.find('id="recipe-form"'))
 
 
 class UsdaMapping(unittest.TestCase):

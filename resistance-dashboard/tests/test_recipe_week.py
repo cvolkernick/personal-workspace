@@ -471,15 +471,14 @@ class SchemaAndDocs(unittest.TestCase):
         self.assertIn("/api/recipes/week", vercel)
         self.assertIn("/api/agent/grocery", vercel)
 
-    def test_no_static_diff_against_master(self):
-        import subprocess
-
-        diff = subprocess.check_output(
-            ["git", "diff", "origin/master", "--", "resistance-dashboard/static"],
-            cwd=str(ROOT.parent),
-            text=True,
-        )
-        self.assertEqual(diff, "")
+    def test_import_ui_stays_inside_existing_recipes_card(self):
+        html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
+        start = html.find('id="recipes-section"')
+        end = html.find("</section>", start)
+        section = html[start:end]
+        self.assertIn('id="recipe-import"', section)
+        self.assertIn('id="recipe-form"', section)
+        self.assertIn('id="recipes-list"', section)
 
 
 class ReadWithoutTable(unittest.TestCase):

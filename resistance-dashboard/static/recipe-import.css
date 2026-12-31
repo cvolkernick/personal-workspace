@@ -1,0 +1,110 @@
+/* Recipe import inside the existing Kitchen recipes card. Tokens match FitDash. */
+#recipes-section .ri-panel { min-width:0; margin:0 0 1.25rem; padding:.85rem; border:1px solid var(--border); border-radius:12px; background:var(--bg-card); gap:.6rem; }
+#recipe-import[hidden], #recipe-import-preview[hidden], #ri-progress[hidden], #ri-alert[hidden] { display:none !important; }
+#recipes-section .ri-preview { border-color:var(--accent); }
+.ri-heading,.ri-subhead { display:flex; align-items:center; justify-content:space-between; gap:.6rem; }
+.ri-heading h3 { margin:0; font-size:1rem; font-weight:700; white-space:nowrap; }
+.ri-heading>span,.ri-subhead>span.muted { font-size:.76rem; text-align:right; }
+.ri-subhead h4 { margin:0; font-size:.92rem; font-weight:650; }
+.ri-import textarea { font-family:inherit; min-height:84px; line-height:1.4; width:100%; box-sizing:border-box; }
+.ri-import>label[for="ri-input"] { margin-bottom:-.35rem; }
+.ri-hint { margin:0; font-size:.8rem; line-height:1.45; }
+.ri-import-actions { display:flex; gap:.5rem; justify-content:flex-end; }
+.ri-upload { display:inline-flex; align-items:center; justify-content:center; gap:.4rem; cursor:pointer; font-size:.95rem; position:relative; }
+.ri-upload input { position:absolute; inset:0; width:100%; opacity:0; cursor:pointer; }
+.ri-upload:focus-within { outline:2px solid var(--accent); outline-offset:2px; }
+.ri-upload.is-disabled { opacity:.55; cursor:not-allowed; }
+.ri-alert { border:1px solid rgba(240,180,41,.55); background:rgba(240,180,41,.09); border-radius:10px; padding:.75rem; }
+.ri-alert strong { color:var(--warn); font-size:.95rem; }
+.ri-alert p { margin:.3rem 0 .4rem; font-size:.88rem; }
+.ri-url { color:var(--muted); font-size:.76rem; overflow-wrap:anywhere; }
+.ri-progress { border-top:1px solid var(--border); padding-top:.85rem; margin-top:.2rem; }
+.ri-progress-head { display:flex; align-items:center; gap:.7rem; }
+.ri-progress-head strong { display:block; font-size:1rem; }
+.ri-progress-head .muted { font-size:.78rem; }
+.ri-spinner { width:1.4rem; height:1.4rem; flex:none; }
+.ri-steps { list-style:none; padding:0; margin:.85rem 0 0; display:grid; gap:.55rem; }
+.ri-steps li { display:flex; align-items:center; gap:.55rem; color:var(--muted); font-size:.85rem; }
+.ri-steps li span { display:inline-flex; justify-content:center; align-items:center; width:22px; height:22px; border:1px solid var(--border); border-radius:50%; font-size:.72rem; flex:none; }
+.ri-steps .current { color:var(--text); }
+.ri-steps .current span { color:var(--accent); border-color:var(--accent); background:rgba(61,156,240,.1); }
+.ri-meta { display:grid; grid-template-columns:1fr; gap:.65rem; }
+.ri-servings { display:grid; gap:.3rem; }
+.ri-stepper { display:flex; gap:.4rem; }
+.ri-stepper button { width:44px; padding:0; font-size:1.2rem; flex:none; }
+.ri-stepper input { text-align:center; min-width:0; }
+.ri-preview-grid { display:grid; gap:1.15rem; margin-top:.5rem; }
+.ri-ingredients,.ri-summary { min-width:0; }
+.ri-subhead { margin-bottom:.5rem; }
+.ri-ing-list { display:flex; flex-direction:column; gap:.45rem; }
+.ri-ing { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; column-gap:.5rem; row-gap:.4rem; padding:.5rem; background:var(--bg); border:1px solid var(--border); border-radius:10px; }
+.ri-ing.needs-check { border-color:rgba(240,180,41,.6); }
+.ri-panel .ri-ing input { background:var(--bg-card); padding:.4rem .55rem; min-width:0; }
+.ri-ing-name { grid-column:1; grid-row:1; }
+.ri-grams { grid-column:2; grid-row:1; display:flex; align-items:center; gap:.3rem; font-size:.85rem; color:var(--muted); }
+.ri-grams input { width:70px; text-align:center; }
+.ri-per { grid-column:1; grid-row:2; font-size:.74rem; white-space:nowrap; }
+.ri-badges { grid-column:2; grid-row:2; display:flex; align-items:center; justify-content:flex-end; gap:.3rem; margin-left:auto; flex-wrap:wrap; }
+.ri-badge { display:inline-flex; align-items:center; border:1px solid; border-radius:999px; padding:.12rem .43rem; font-size:.7rem; line-height:1.3; font-weight:650; white-space:nowrap; }
+.ri-badge.matched { color:var(--accent-2); border-color:rgba(92,225,168,.45); background:rgba(92,225,168,.08); }
+.ri-badge.usda { color:#6db7f5; border-color:rgba(61,156,240,.5); background:rgba(61,156,240,.08); }
+.ri-badge.estimated,.ri-badge.check { color:var(--warn); border-color:rgba(240,180,41,.55); background:rgba(240,180,41,.1); }
+.ri-new { font-size:.7rem; color:var(--muted); }
+.ri-ing-note { grid-column:1 / -1; margin:0; font-size:.75rem; line-height:1.35; }
+.ri-warn-text { color:var(--warn); }
+.ri-add { margin-top:.5rem; font-size:.85rem; }
+.ri-legend { margin:.55rem 0 .75rem; font-size:.74rem; line-height:1.5; }
+.ri-legend strong { font-weight:600; color:var(--text); }
+.ri-method { border:1px solid var(--border); border-radius:10px; padding:.65rem .7rem; background:var(--bg); }
+.ri-method summary { cursor:pointer; font-size:.88rem; font-weight:650; }
+.ri-method summary span { font-weight:400; }
+.ri-nutrition { width:100%; border-collapse:collapse; font-size:.85rem; font-variant-numeric:tabular-nums; background:var(--bg); border:1px solid var(--border); border-radius:10px; overflow:hidden; }
+.ri-nutrition th,.ri-nutrition td { padding:.48rem .55rem; text-align:right; border-bottom:1px solid var(--border); }
+.ri-nutrition thead th { color:var(--muted); font-size:.74rem; font-weight:600; background:var(--bg-elevated); }
+.ri-nutrition th:first-child { text-align:left; font-weight:500; }
+.ri-nutrition tbody tr:last-child>* { border-bottom:0; }
+.ri-dot { display:inline-block; width:7px; height:7px; border-radius:50%; margin-right:.45rem; }
+.ri-dot.kcal { background:var(--accent-2); } .ri-dot.protein { background:#f0c14d; } .ri-dot.carbs { background:#6db7f5; } .ri-dot.fat { background:#d0a4ff; } .ri-dot.fiber { background:#7dce91; } .ri-dot.sugar { background:#f0b27a; }
+.ri-fit { margin-top:1rem; padding:.75rem; border:1px solid var(--border); border-radius:10px; background:var(--bg); }
+.ri-fit .ri-hint { margin-bottom:.85rem; }
+.ri-target+.ri-target { margin-top:.7rem; }
+.ri-target-label { display:flex; justify-content:space-between; gap:.4rem; font-size:.8rem; margin-bottom:.3rem; font-variant-numeric:tabular-nums; }
+.ri-track { height:8px; border-radius:999px; background:var(--bg-elevated); overflow:hidden; }
+.ri-track>span { display:block; height:100%; border-radius:inherit; }
+.fill-kcal { background:var(--accent-2); } .fill-protein { background:#f0c14d; } .fill-carbs { background:#6db7f5; } .fill-fat { background:#d0a4ff; }
+.ri-footer { border-top:1px solid var(--border); margin-top:.4rem; padding-top:.85rem; display:grid; gap:.75rem; }
+.ri-pantry { margin:0; font-size:.8rem; color:var(--muted); }
+.ri-pantry strong { color:var(--text); }
+.ri-final-actions { display:flex; justify-content:flex-end; gap:.5rem; }
+.ri-existing-divider { border-top:1px solid var(--border); padding-top:1rem; margin:1rem 0 .75rem; font-size:.95rem; font-weight:650; }
+.ri-missing { margin:.6rem 0 0; padding:.65rem .7rem; border:1px solid rgba(240,180,41,.55); border-radius:10px; }
+.ri-missing h4 { margin:0 0 .35rem; font-size:.88rem; }
+.ri-missing ul { margin:0; padding-left:1.1rem; font-size:.8rem; }
+.ri-incomplete { color:var(--warn); font-size:.78rem; margin:.35rem 0 0; }
+.ri-status { margin:.4rem 0 0; font-size:.82rem; }
+.ri-loading-cancel { width:100%; margin-top:.8rem; }
+.ri-panel input[type=number]::-webkit-inner-spin-button,
+.ri-panel input[type=number]::-webkit-outer-spin-button { -webkit-appearance:none; margin:0; }
+.ri-meta label { min-width:0; }
+#recipes-section, #recipes-card, .ri-panel { max-width:100%; overflow-x:hidden; }
+@media(max-width:720px) {
+ #recipes-section .ri-panel { padding:.65rem; }
+ .ri-import-actions { justify-content:stretch; }
+ .ri-import-actions>* { flex:1 1 0; }
+ .ri-import-actions .ri-upload { padding-left:.5rem; padding-right:.5rem; flex:1.45 1 0; white-space:nowrap; gap:.3rem; }
+ .ri-import-actions .ri-go { order:2; flex:1 1 0; }
+ .ri-servings { grid-template-columns:1fr 1.35fr; align-items:center; }
+ .ri-final-actions { display:grid; grid-template-columns:1fr 2fr; }
+ .ri-heading>span { white-space:nowrap; }
+ .ri-upload-icon { width:16px; flex:none; }
+}
+@media(min-width:721px) {
+ .ri-meta { grid-template-columns:1fr 1.35fr 190px; }
+ .ri-preview-grid { grid-template-columns:1.15fr 1fr; align-items:start; }
+ .ri-footer { grid-template-columns:1fr auto; align-items:center; }
+ .ri-final-actions button { min-width:100px; }
+}
+@media(max-width:360px) {
+ .ri-per { font-size:.68rem; }
+ .ri-badges { width:100%; }
+}

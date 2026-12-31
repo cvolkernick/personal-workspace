@@ -14,6 +14,7 @@
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <title>FitDash</title>
     <link rel="stylesheet" href="/styles.css?v=ux-overhaul-1" />
+    <link rel="stylesheet" href="/recipe-import.css?v=recipe-import-ui-1" />
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js" defer></script>
     <script src="/meal-snapshot.js?v=recipe-planner-1288-2" defer></script>
@@ -29,7 +30,8 @@
     <script src="/body-fat-series.js?v=bf-band-75-125-1" defer></script>
     <script src="/phase-check.js?v=phase-check-1" defer></script>
     <script src="/training-days.js?v=td-lean-palette-1" defer></script>
-    <script src="/app.js?v=smith-row-1444-1" defer></script>
+    <script src="/recipe-import.js?v=recipe-import-ui-1" defer></script>
+    <script src="/app.js?v=recipe-import-ui-1" defer></script>
   </head>
   <body>
     <!-- Default visible: signed-out first paint. JS hides this only after auth/status OK. -->
@@ -505,6 +507,43 @@
             servings of the finished dish. Banana + yogurt eaten side by side stays
             on the meal-plan quick-add — that is not a recipe.
           </p>
+          <form aria-labelledby="ri-import-title" class="ri-panel log-form ri-import" id="recipe-import">
+            <div class="ri-heading">
+              <h3 id="ri-import-title">Import a recipe</h3>
+              <span class="muted">Review before saving</span>
+            </div>
+            <div class="ri-alert" id="ri-alert" role="alert" hidden>
+              <strong>Couldn't read this link</strong>
+              <p id="ri-alert-detail">Paste the recipe text below or add a screenshot instead.</p>
+              <span class="ri-url" id="ri-alert-url"></span>
+            </div>
+            <label for="ri-input">Recipe link or text</label>
+            <textarea aria-describedby="ri-hint" id="ri-input" placeholder="Paste a link or recipe text…" rows="3"></textarea>
+            <p class="muted ri-hint" id="ri-hint">Supports Instagram Reels, TikTok, YouTube, recipe pages and blogs. You can also paste text or add a screenshot.</p>
+            <div class="ri-import-actions">
+              <label class="btn ri-upload" id="ri-upload" for="ri-screenshot">
+                <svg aria-hidden="true" class="ri-upload-icon" fill="none" height="18" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" width="18"><rect height="16" rx="2" width="18" x="3" y="4"></rect><circle cx="8.5" cy="9.5" r="1.5"></circle><path d="m21 16-5-5-9 9"></path></svg>
+                Add screenshot
+                <input accept="image/*" id="ri-screenshot" type="file"/>
+              </label>
+              <button class="primary ri-go" id="ri-go" type="button">Import</button>
+            </div>
+            <div aria-live="polite" class="ri-progress" id="ri-progress" role="status" hidden>
+              <div class="ri-progress-head">
+                <span aria-hidden="true" class="today-first-load-spinner ri-spinner"></span>
+                <div><strong id="ri-progress-title">Reading page…</strong><span class="muted" id="ri-progress-step">Step 1 of 3</span></div>
+              </div>
+              <ol class="ri-steps" id="ri-steps">
+                <li class="current"><span>1</span>Read the recipe</li>
+                <li><span>2</span>Match ingredients and look up nutrition</li>
+                <li><span>3</span>Fit to your daily targets</li>
+              </ol>
+              <button class="ri-loading-cancel" id="ri-cancel" type="button">Cancel</button>
+            </div>
+            <p class="ri-status muted" id="ri-status"></p>
+          </form>
+          <form aria-labelledby="ri-preview-title" class="ri-panel log-form ri-preview" id="recipe-import-preview" hidden></form>
+          <div class="ri-existing-divider">Add a dish manually</div>
           <form class="log-form" id="recipe-form">
             <div class="row cols-3">
               <label>

@@ -110,9 +110,9 @@ class TrendsLayout1070(unittest.TestCase):
         self.assertNotIn("#azm-rhr-row", CSS)
 
     def test_cache_bumped(self):
-        self.assertIn('const CACHE = "fitdash-shell-v195"', SW)
-        self.assertIn("/app.js?v=smith-row-1444-1", HTML)
-        self.assertIn("/app.js?v=smith-row-1444-1", SW)
+        self.assertIn('const CACHE = "fitdash-shell-v196"', SW)
+        self.assertIn("/app.js?v=recipe-import-ui-1", HTML)
+        self.assertIn("/app.js?v=recipe-import-ui-1", SW)
         self.assertNotIn("/app.js?v=recipe-dishes-1069-1", HTML)
         self.assertNotIn("/app.js?v=recipe-dishes-1069-1", SW)
         self.assertNotIn("fitdash-shell-v134", SW)
