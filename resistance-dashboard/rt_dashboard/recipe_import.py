@@ -18,10 +18,10 @@ import ipaddress
 import json
 import os
 import re
-from decimal import Decimal, ROUND_HALF_UP
 import socket
 import uuid
 from datetime import datetime, timezone
+from decimal import Decimal, ROUND_HALF_UP
 from html.parser import HTMLParser
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from urllib.error import HTTPError, URLError
