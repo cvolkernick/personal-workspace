@@ -4,6 +4,8 @@
 Default is --dry-run: print a per-item diff and write nothing.
 Pass --apply to write only the missing fields. A second run is a no-op.
 Unknown USDA values stay absent. This script never writes 0 for unknown.
+USDA values are per 100 g and are scaled to the item's serving_g.
+A weak name match is skipped and listed as no confident match.
 
 Do not run this against the Pi until a Turso backup exists.
 
@@ -23,7 +25,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from rt_dashboard.recipe_import import fill_missing_fiber_sugar  # noqa: E402
+from rt_dashboard.recipe_import import (  # noqa: E402
+    fiber_sugar_usda_match,
+    usda_lookup_name,
+)
 
 
 def _present(row: dict, key: str) -> bool:
@@ -58,12 +63,16 @@ def plan_backfill(
         if not need:
             continue
         name = str(row.get("name") or row.get("id") or "").strip()
-        filled = fill_missing_fiber_sugar(
-            row, name, usda_search=usda_search, api_key=api_key
+        lookup_name = usda_lookup_name(name, row)
+        match = fiber_sugar_usda_match(
+            lookup_name,
+            row.get("serving_g"),
+            usda_search=usda_search,
+            api_key=api_key,
         )
         changes = {}
         for key in need:
-            new = filled.get(key) if _present(filled, key) else None
+            new = match["scaled"].get(key)
             if new is None:
                 changes[key] = {"from": None, "to": None}
                 continue
@@ -73,20 +82,48 @@ def plan_backfill(
             {
                 "id": row.get("id"),
                 "name": name,
+                "serving_g": match.get("serving_g"),
+                "description": match.get("description"),
+                "data_type": match.get("data_type"),
+                "fdc_id": match.get("fdc_id"),
+                "per_100": match.get("per_100") or {},
+                "scaled": match.get("scaled") or {},
+                "reason": match.get("reason") or "",
                 "changes": changes,
             }
         )
     return updated, diffs
 
 
+def _fmt_num(value) -> str:
+    return "unknown" if value is None else str(value)
+
+
 def format_diff(diffs: List[dict]) -> str:
     lines = []
     for item in diffs:
+        head = f"{item.get('id') or '?'} {item.get('name') or ''}"
+        reason = item.get("reason") or ""
+        if reason:
+            lines.append(f"{head}: {reason}")
+            continue
+        per_100 = item.get("per_100") or {}
+        scaled = item.get("scaled") or {}
+        lines.append(
+            f"{head}: matched {item.get('description')!s} "
+            f"{item.get('data_type') or '?'} fdcId {item.get('fdc_id')}; "
+            f"serving_g {item.get('serving_g')}; "
+            f"per 100g fiber_g {_fmt_num(per_100.get('fiber_g'))} "
+            f"sugar_g {_fmt_num(per_100.get('sugar_g'))}; "
+            f"scaled fiber_g {_fmt_num(scaled.get('fiber_g'))} "
+            f"sugar_g {_fmt_num(scaled.get('sugar_g'))}"
+        )
         bits = []
         for key, change in (item.get("changes") or {}).items():
             dest = "unknown" if change.get("to") is None else change.get("to")
             bits.append(f"{key}: {change.get('from')} -> {dest}")
-        lines.append(f"{item.get('id') or '?'} {item.get('name') or ''}: " + "; ".join(bits))
+        if bits:
+            lines.append("  " + "; ".join(bits))
     return "\n".join(lines)
 
 
