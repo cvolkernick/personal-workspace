@@ -31,7 +31,11 @@ assert.strictEqual(
 );
 assert.ok(!ui.errorMessage({ error: "blocked_link" }, 400).includes("blocked_link"));
 assert.strictEqual(ui.missingReason("serving_g_unknown"), "no serving weight in pantry");
-assert.strictEqual(ui.missingReason("missing_macros"), "no nutrition data");
+assert.strictEqual(ui.missingReason("missing_macros"), "partial nutrition");
+assert.strictEqual(
+  ui.missingReason("missing_macros", { missing_macros: ["fiber_g", "sugar_g"] }),
+  "partial: missing fiber, sugar"
+);
 assert.strictEqual(ui.missingReason("no_nutrition_match"), "no nutrition data");
 assert.ok(!ui.missingReason("serving_g_unknown").includes("serving_g_unknown"));
 assert.strictEqual(ui.isFallbackError({ error: "blocked_link" }), true);
@@ -147,7 +151,7 @@ const longPreview = ui.previewHtml({
   missing_lines: [{ name: "A".repeat(105), reason: "missing_macros" }],
 });
 assert.ok(longPreview.includes("pure vanilla extract"));
-assert.ok(longPreview.includes("no nutrition data"));
+assert.ok(longPreview.includes("partial nutrition"));
 assert.ok(longPreview.includes("A".repeat(105)));
 
 console.log("recipe_import_ui ok");

@@ -537,6 +537,10 @@ def normalize_recipe(raw: dict, *, existing: Optional[dict] = None) -> dict:
             row["name"] = str(line.get("name")).strip()
         if line.get("match"):
             row["match"] = str(line.get("match")).strip()
+        for micro in ("fiber_g", "sugar_g"):
+            if micro in line:
+                raw_micro = line.get(micro)
+                row[micro] = None if raw_micro is None or raw_micro == "" else _as_float(raw_micro)
         lines.append(row)
     _reject_bad_recipe_lines(lines)
     raw_steps = data.get("instructions")

@@ -5398,9 +5398,23 @@
           ? "carbs"
           : id === "stat-protein"
             ? "protein"
-            : "fat";
+            : id === "stat-fiber"
+              ? "fiber"
+              : id === "stat-sugar"
+                ? "sugar"
+                : "fat";
     const name =
-      kind === "cals" ? "Calories" : kind === "carbs" ? "Carbs" : kind === "protein" ? "Protein" : "Fat";
+      kind === "cals"
+        ? "Calories"
+        : kind === "carbs"
+          ? "Carbs"
+          : kind === "protein"
+            ? "Protein"
+            : kind === "fiber"
+              ? "Fiber"
+              : kind === "sugar"
+                ? "Sugar"
+                : "Fat";
     const unitWord = unit === "g" ? " grams" : "";
     const pctOk = (pct) => pct != null && !Number.isNaN(Number(pct));
     // Calories: target-hit %. Protein / carbs / fat: logged share vs target share.
@@ -5484,6 +5498,20 @@
       tgtPct.p
     );
     fillMacroSplit($("stat-fat"), c.fat_g, t.fat_g, "g", soFarPct.f, tgtPct.f);
+    const fiberTarget = t.fiber_g != null && t.fiber_g !== "" ? t.fiber_g : 35;
+    const sugarTarget = t.sugar_g != null && t.sugar_g !== "" ? t.sugar_g : 50;
+    const fiberLogged = c.fiber_g != null ? c.fiber_g : (c.micros && c.micros.fiber_g);
+    const sugarLogged = c.sugar_g != null ? c.sugar_g : (c.micros && c.micros.sugar_g);
+    fillMacroSplit($("stat-fiber"), fiberLogged, fiberTarget, "g", null, null);
+    fillMacroSplit($("stat-sugar"), sugarLogged, sugarTarget, "g", null, null);
+    const fiberPartial = !!(c.fiber_partial || (c.micros && c.micros.fiber_partial));
+    const sugarPartial = !!(c.sugar_partial || (c.micros && c.micros.sugar_partial));
+    if (fiberPartial && $("stat-fiber")) {
+      $("stat-fiber").insertAdjacentHTML("beforeend", '<div class="macro-split-delta under">partial</div>');
+    }
+    if (sugarPartial && $("stat-sugar")) {
+      $("stat-sugar").insertAdjacentHTML("beforeend", '<div class="macro-split-delta under">partial</div>');
+    }
     updateMacroStrip(c, t, state && state.recovery);
     renderNutritionMicros(store);
   }

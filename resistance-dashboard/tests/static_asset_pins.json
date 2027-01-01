@@ -1,7 +1,7 @@
 {
   "app.js": {
-    "sha256": "a240b6b691573ff40d45a8d68a668567884e770769c99747b6cf622b3a433efd",
-    "v": "recipe-import-ui-1"
+    "sha256": "b8a151975a5e76c09bee525cb00f2a21ee045b7ec6eda868f1b6ad4739da9866",
+    "v": "fiber-sugar-1"
   },
   "biomarkers.js": {
     "sha256": "bc0a2bdc40ffc45fab4e8a0716754e67397fa8c0cef1481590b4243fd41a133e",
@@ -36,8 +36,8 @@
     "v": "phase-check-1"
   },
   "styles.css": {
-    "sha256": "b456ab0e32b3f9c940c9b1aca4932d3d48b6fca0c6718764f0ff317e76494a06",
-    "v": "ux-overhaul-1"
+    "sha256": "37202225491f262898328e6ac2365f5af04ef5a56892acd9aa6c7516ada2287d",
+    "v": "fiber-sugar-1"
   },
   "supergrok.js": {
     "sha256": "a8305965e54ca1659362eb7169fe7b0a61cd9579f4ccbf746ae3f0f2f4018139",
@@ -60,11 +60,11 @@
     "v": "steps-2"
   },
   "recipe-import.js": {
-    "sha256": "c1b0875610e3be39a213d4a8cd0a6c53d469d59302c483d8900c067c7c90deed",
-    "v": "recipe-import-ui-3"
+    "sha256": "32412567442126904f57ee3575fad410eb0e1cd5bbd7c7916dd715cc232d80ce",
+    "v": "recipe-import-ui-4"
   },
   "recipe-import.css": {
-    "sha256": "20387f0e5bff118710a32700aa594b87a37ac00a8a4233774a6b5ab10e0d358c",
-    "v": "recipe-import-ui-3"
+    "sha256": "44904317446718cf3f9e001bf2dde4a4b18b5b85835e99fe518a358d59cecae6",
+    "v": "recipe-import-ui-4"
   }
 }
