@@ -162,7 +162,22 @@ _USDA_NUMBER = {
     "269": "sugar_g",
 }
 _USDA_MACRO_KEYS = ("calories", "protein_g", "carbs_g", "fat_g")
-_USDA_PREFERRED_TYPES = ("Foundation", "SR Legacy", "Survey (FNDDS)")
+_USDA_PREFERRED_TYPES = ("Foundation", "SR Legacy")
+_USDA_PENALTY_WORDS = (
+    "dried",
+    "dehydrated",
+    "powder",
+    "chips",
+    "frozen",
+    "canned",
+    "sweetened",
+    "candied",
+    "syrup",
+    "cooked",
+    "boiled",
+    "fried",
+    "scrambled",
+)
 
 
 class RecipeImportError(ValueError):
@@ -971,7 +986,7 @@ def lookup_usda(
     from urllib.parse import urlencode
     from urllib.request import urlopen
 
-    qs = urlencode({"query": name, "pageSize": 8, "api_key": key})
+    qs = urlencode({"query": name, "pageSize": 25, "api_key": key})
     try:
         with urlopen(f"{USDA_SEARCH_URL}?{qs}", timeout=8) as resp:
             payload = json.loads(resp.read().decode("utf-8"))
@@ -988,27 +1003,72 @@ def _usda_macro_count(food: dict) -> int:
     return sum(1 for key in _USDA_MACRO_KEYS if _macro_value(row, key) is not None)
 
 
-def _best_usda_food(foods: Sequence[Any], name: str) -> Optional[dict]:
-    """Prefer a Foundation or SR Legacy hit that actually has the four macros.
+def _usda_tokens(text: str) -> set:
+    return {tok for tok in re.findall(r"[a-z0-9]+", str(text or "").lower()) if tok}
 
-    USDA search ranks branded labels first. "pure vanilla extract" can return a
-    branded row with only calories and fat, which left protein and carbs missing.
+
+def _best_usda_food(foods: Sequence[Any], name: str) -> Optional[dict]:
+    """Prefer Foundation or SR Legacy raw foods, and penalize unasked descriptors.
+
+    USDA search ranks branded and processed rows first. "banana" must not land
+    on dried banana, and "whole eggs" must land on egg, whole, raw, fresh.
     """
+    query_tokens = _usda_tokens(name)
     want = set(normalize_match_name(name).split())
     ranked = []
     for food in foods:
         if not isinstance(food, dict):
             continue
         desc = str(food.get("description") or "")
+        desc_tokens = _usda_tokens(desc)
         have = set(normalize_match_name(desc).split())
         overlap = len(want & have) if want else 0
         macros = _usda_macro_count(food)
         preferred = 1 if str(food.get("dataType") or "") in _USDA_PREFERRED_TYPES else 0
-        ranked.append((macros == len(_USDA_MACRO_KEYS), preferred, overlap, macros, food))
+        penalty = sum(
+            1
+            for word in _USDA_PENALTY_WORDS
+            if word in desc_tokens and word not in query_tokens
+        )
+        raw_bonus = 1 if (("raw" in desc_tokens or "fresh" in desc_tokens) and penalty == 0) else 0
+        ranked.append(
+            (
+                -penalty,
+                preferred,
+                raw_bonus,
+                overlap,
+                macros == len(_USDA_MACRO_KEYS),
+                macros,
+                food,
+            )
+        )
     if not ranked:
         return None
-    ranked.sort(key=lambda item: item[:4], reverse=True)
-    return ranked[0][4]
+    ranked.sort(key=lambda item: item[:6], reverse=True)
+    return ranked[0][6]
+
+
+def fill_missing_fiber_sugar(
+    nutrition: Optional[dict],
+    name: str,
+    *,
+    usda_search: Optional[Callable] = None,
+    api_key: str = "",
+) -> dict:
+    """Fill only missing fiber_g and sugar_g from USDA. Never overwrite a value."""
+    out = dict(nutrition) if isinstance(nutrition, dict) else {}
+    missing = [key for key in ("fiber_g", "sugar_g") if _macro_value(out, key) is None]
+    if not missing:
+        return out
+    food = lookup_usda(name, api_key=api_key, search=usda_search)
+    if not food:
+        return out
+    mapped = usda_food_to_ingredient(food, name)
+    for key in missing:
+        val = _macro_value(mapped, key)
+        if val is not None:
+            out[key] = val
+    return out
 
 
 def _line_needs_nutrition(line: dict) -> bool:
@@ -1150,6 +1210,11 @@ def resolve_ingredient_line(
         else:
             nutrition = {"id": _slug(name), "name": name}
             source_flag = "estimated"
+    else:
+        lookup_name = str(nutrition.get("name") or name)
+        nutrition = fill_missing_fiber_sugar(
+            nutrition, lookup_name, usda_search=usda_search, api_key=api_key
+        )
     iid = str((nutrition or {}).get("id") or _slug(name)).strip()
     pantry_row = None
     for row in _inventory_rows(inventory):
@@ -1934,6 +1999,16 @@ def _preview_from_edits(uid, payload, inv, targets, store, foods, usda_search) -
                     break
             grams = _as_float(line.get("grams_batch") or line.get("grams"))
             line["grams_batch"] = grams
+            nutrition = line.get("nutrition") if isinstance(line.get("nutrition"), dict) else {}
+            if pantry_row is not None:
+                merged = dict(pantry_row)
+                merged.update({k: v for k, v in nutrition.items() if v is not None})
+                nutrition = merged
+            line["nutrition"] = fill_missing_fiber_sugar(
+                nutrition,
+                str(line.get("name") or (pantry_row or {}).get("name") or ""),
+                usda_search=usda_search,
+            )
             line["pantry"] = (
                 pantry_check_line(pantry_row, grams)
                 if pantry_row is not None
