@@ -21,6 +21,7 @@ import re
 import socket
 import uuid
 from datetime import datetime, timezone
+from decimal import Decimal, ROUND_HALF_UP
 from html.parser import HTMLParser
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from urllib.error import HTTPError, URLError
@@ -177,6 +178,48 @@ _USDA_PENALTY_WORDS = (
     "boiled",
     "fried",
     "scrambled",
+)
+_USDA_STATE_WORDS = frozenset(
+    {
+        "raw",
+        "fresh",
+        "cooked",
+        "boiled",
+        "fried",
+        "baked",
+        "roasted",
+        "grilled",
+        "steamed",
+        "ground",
+        "mixed",
+        "dried",
+        "frozen",
+        "canned",
+        "large",
+        "medium",
+        "small",
+        "pure",
+        "organic",
+        "ripe",
+        "whole",
+        "boneless",
+        "skinless",
+        "unsalted",
+        "salted",
+        "chopped",
+        "sliced",
+        "diced",
+        "and",
+        "or",
+        "of",
+        "with",
+        "the",
+        "a",
+    }
+)
+_USDA_PART_WORDS = frozenset({"leaf", "leaves", "bran", "bar", "bars", "snack", "snacks"})
+_USDA_COOKED_WORDS = frozenset(
+    {"cooked", "boiled", "fried", "baked", "roasted", "grilled", "steamed", "scrambled"}
 )
 
 
@@ -982,7 +1025,11 @@ def lookup_usda(
         food = search(name)
         if isinstance(food, list):
             return _best_usda_food(food, name)
-        return food if isinstance(food, dict) else None
+        if isinstance(food, dict):
+            if food.get("description") and not _usda_food_confident(food, name):
+                return None
+            return food
+        return None
     from urllib.parse import urlencode
     from urllib.request import urlopen
 
@@ -1007,17 +1054,76 @@ def _usda_tokens(text: str) -> set:
     return {tok for tok in re.findall(r"[a-z0-9]+", str(text or "").lower()) if tok}
 
 
+def _usda_singular_tokens(text: str) -> set:
+    return {_singular_token(tok) for tok in _usda_tokens(text)}
+
+
+def _usda_head_nouns(name: str) -> List[str]:
+    heads = []
+    for tok in _usda_singular_tokens(name):
+        if tok in _USDA_STATE_WORDS or tok in heads:
+            continue
+        heads.append(tok)
+    return heads
+
+
+def _usda_query_wants_cooked(name: str) -> bool:
+    return bool(_usda_tokens(name) & _USDA_COOKED_WORDS)
+
+
+def usda_lookup_name(name: str, nutrition: Optional[dict] = None) -> str:
+    """Include a cooked serving label so a cooked pantry row does not take raw USDA."""
+    label = str((nutrition or {}).get("serving_label") or "")
+    if _usda_query_wants_cooked(label) and not _usda_query_wants_cooked(name):
+        return f"cooked {name}".strip()
+    return name
+
+
+def _usda_food_confident(food: dict, name: str) -> bool:
+    """True when the USDA row is a confident match for this query."""
+    if not isinstance(food, dict):
+        return False
+    desc = str(food.get("description") or "")
+    if not desc:
+        return False
+    desc_tokens = _usda_singular_tokens(desc)
+    desc_raw = _usda_tokens(desc)
+    query_tokens = _usda_singular_tokens(name)
+    query_raw = _usda_tokens(name)
+    heads = _usda_head_nouns(name)
+    if not heads or any(head not in desc_tokens for head in heads):
+        return False
+    for part in _USDA_PART_WORDS:
+        if (part in desc_tokens or part in desc_raw) and part not in query_tokens and part not in query_raw:
+            return False
+    if _usda_query_wants_cooked(name):
+        if not (desc_tokens & _USDA_COOKED_WORDS):
+            return False
+        if "raw" in desc_tokens and not (desc_tokens & _USDA_COOKED_WORDS):
+            return False
+    if str(food.get("dataType") or "") == "Branded":
+        if any(tok not in desc_tokens for tok in query_tokens):
+            return False
+        extra = desc_tokens - query_tokens - _USDA_STATE_WORDS
+        if extra:
+            return False
+    return True
+
+
 def _best_usda_food(foods: Sequence[Any], name: str) -> Optional[dict]:
-    """Prefer Foundation or SR Legacy raw foods, and penalize unasked descriptors.
+    """Prefer a confident Foundation or SR Legacy hit.
 
     USDA search ranks branded and processed rows first. "banana" must not land
-    on dried banana, and "whole eggs" must land on egg, whole, raw, fresh.
+    on dried banana, and a weak branded or wrong-part hit is skipped.
     """
     query_tokens = _usda_tokens(name)
     want = set(normalize_match_name(name).split())
+    wants_cooked = _usda_query_wants_cooked(name)
     ranked = []
     for food in foods:
         if not isinstance(food, dict):
+            continue
+        if food.get("description") and not _usda_food_confident(food, name):
             continue
         desc = str(food.get("description") or "")
         desc_tokens = _usda_tokens(desc)
@@ -1030,12 +1136,17 @@ def _best_usda_food(foods: Sequence[Any], name: str) -> Optional[dict]:
             for word in _USDA_PENALTY_WORDS
             if word in desc_tokens and word not in query_tokens
         )
-        raw_bonus = 1 if (("raw" in desc_tokens or "fresh" in desc_tokens) and penalty == 0) else 0
+        extra = len(_usda_singular_tokens(desc) - _usda_singular_tokens(name) - _USDA_STATE_WORDS)
+        if wants_cooked:
+            state_bonus = 1 if desc_tokens & _USDA_COOKED_WORDS else 0
+        else:
+            state_bonus = 1 if (("raw" in desc_tokens or "fresh" in desc_tokens) and penalty == 0) else 0
         ranked.append(
             (
-                -penalty,
                 preferred,
-                raw_bonus,
+                -penalty,
+                state_bonus,
+                -extra,
                 overlap,
                 macros == len(_USDA_MACRO_KEYS),
                 macros,
@@ -1044,8 +1155,54 @@ def _best_usda_food(foods: Sequence[Any], name: str) -> Optional[dict]:
         )
     if not ranked:
         return None
-    ranked.sort(key=lambda item: item[:6], reverse=True)
-    return ranked[0][6]
+    ranked.sort(key=lambda item: item[:7], reverse=True)
+    return ranked[0][7]
+
+
+def _scale_usda_to_serving(per_100: Optional[float], serving_g: Optional[float]) -> Optional[float]:
+    if per_100 is None or serving_g is None or serving_g <= 0:
+        return None
+    scaled = Decimal(str(per_100)) * Decimal(str(serving_g)) / Decimal("100")
+    return float(scaled.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+
+def fiber_sugar_usda_match(
+    name: str,
+    serving_g: Optional[float],
+    *,
+    usda_search: Optional[Callable] = None,
+    api_key: str = "",
+) -> dict:
+    """Look up USDA fiber/sugar and scale them to serving_g. No gram serving skips."""
+    serving = _as_float(serving_g)
+    info = {
+        "name": name,
+        "serving_g": serving,
+        "food": None,
+        "description": None,
+        "data_type": None,
+        "fdc_id": None,
+        "per_100": {"fiber_g": None, "sugar_g": None},
+        "scaled": {"fiber_g": None, "sugar_g": None},
+        "reason": "",
+    }
+    if serving is None or serving <= 0:
+        info["reason"] = "no gram serving"
+        return info
+    food = lookup_usda(name, api_key=api_key, search=usda_search)
+    if not food:
+        info["reason"] = "no confident match"
+        return info
+    mapped = usda_food_to_ingredient(food, name)
+    info["food"] = food
+    info["description"] = food.get("description")
+    info["data_type"] = food.get("dataType")
+    info["fdc_id"] = food.get("fdcId") or food.get("fdc_id")
+    for key in ("fiber_g", "sugar_g"):
+        per_100 = _macro_value(mapped, key)
+        info["per_100"][key] = per_100
+        info["scaled"][key] = _scale_usda_to_serving(per_100, serving)
+    return info
 
 
 def fill_missing_fiber_sugar(
@@ -1055,17 +1212,24 @@ def fill_missing_fiber_sugar(
     usda_search: Optional[Callable] = None,
     api_key: str = "",
 ) -> dict:
-    """Fill only missing fiber_g and sugar_g from USDA. Never overwrite a value."""
+    """Fill only missing fiber_g and sugar_g from USDA, scaled to serving_g.
+
+    Never overwrite a stored value. No gram serving, or no confident USDA match,
+    leaves the field unknown.
+    """
     out = dict(nutrition) if isinstance(nutrition, dict) else {}
     missing = [key for key in ("fiber_g", "sugar_g") if _macro_value(out, key) is None]
     if not missing:
         return out
-    food = lookup_usda(name, api_key=api_key, search=usda_search)
-    if not food:
-        return out
-    mapped = usda_food_to_ingredient(food, name)
+    lookup_name = usda_lookup_name(name, out)
+    match = fiber_sugar_usda_match(
+        lookup_name,
+        out.get("serving_g"),
+        usda_search=usda_search,
+        api_key=api_key,
+    )
     for key in missing:
-        val = _macro_value(mapped, key)
+        val = match["scaled"].get(key)
         if val is not None:
             out[key] = val
     return out
@@ -1211,7 +1375,7 @@ def resolve_ingredient_line(
             nutrition = {"id": _slug(name), "name": name}
             source_flag = "estimated"
     else:
-        lookup_name = str(nutrition.get("name") or name)
+        lookup_name = usda_lookup_name(str(nutrition.get("name") or name), nutrition)
         nutrition = fill_missing_fiber_sugar(
             nutrition, lookup_name, usda_search=usda_search, api_key=api_key
         )

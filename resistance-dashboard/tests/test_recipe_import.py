@@ -1484,6 +1484,50 @@ class PantryFiberSugarFill(unittest.TestCase):
         self.assertEqual(filled["fiber_g"], 0)
         self.assertEqual(filled["sugar_g"], 0.37)
 
+    def test_scales_usda_per_100g_to_serving_and_skips_without_grams(self):
+        banana = fill_missing_fiber_sugar(
+            {"id": "banana", "name": "Banana", "serving_g": 118, "calories": 105},
+            "Banana",
+            usda_search=lambda name: RAW_BANANA,
+        )
+        self.assertAlmostEqual(banana["fiber_g"], 3.07, places=2)
+        self.assertAlmostEqual(banana["sugar_g"], 14.4, places=2)
+        self.assertAlmostEqual(banana["fiber_g"], 2.6 * 118 / 100, places=2)
+        eggs = fill_missing_fiber_sugar(
+            {"id": "eggs-whole", "name": "Whole eggs", "serving_g": 150, "calories": 210},
+            "Whole eggs",
+            usda_search=lambda name: RAW_EGG,
+        )
+        self.assertEqual(eggs["fiber_g"], 0)
+        self.assertEqual(eggs["sugar_g"], 0.56)
+        skipped = fill_missing_fiber_sugar(
+            {"id": "banana", "name": "Banana", "calories": 89},
+            "Banana",
+            usda_search=lambda name: RAW_BANANA,
+        )
+        self.assertIsNone(skipped.get("fiber_g"))
+        self.assertIsNone(skipped.get("sugar_g"))
+        line = resolve_ingredient_line(
+            {"name": "banana", "raw": "1 banana", "grams": 118, "grams_estimated": False},
+            _inv(
+                {
+                    "id": "banana",
+                    "name": "Banana",
+                    "serving_g": 118,
+                    "serving_label": "100g",
+                    "calories": 89,
+                    "protein_g": 1.1,
+                    "carbs_g": 22.8,
+                    "fat_g": 0.3,
+                }
+            ),
+            nourish_foods=[],
+            usda_search=lambda name: [RAW_BANANA],
+        )
+        self.assertEqual(line["match"], "matched")
+        self.assertAlmostEqual(line["nutrition"]["fiber_g"], 3.07, places=2)
+        self.assertAlmostEqual(line["nutrition"]["sugar_g"], 14.4, places=2)
+
 
 class UsdaRanking(unittest.TestCase):
     def test_banana_prefers_raw_over_dried(self):
@@ -1512,6 +1556,152 @@ class UsdaRanking(unittest.TestCase):
         self.assertEqual(row["protein_g"], 0.06)
 
 
+GROUND_CHICKEN = _fdc(
+    "Chicken, ground, raw",
+    "SR Legacy",
+    ((1008, 143), (1003, 17.4), (1005, 0), (1004, 8.1), (1079, 0), (2000, 0)),
+    171116,
+)
+FLAXSEED = _fdc(
+    "Seeds, flaxseed",
+    "SR Legacy",
+    ((1008, 534), (1003, 18.3), (1005, 28.9), (1004, 42.2), (1079, 27.3), (2000, 1.55)),
+    169414,
+)
+BERRY_BAR = _fdc(
+    "Snack bar, berry",
+    "Branded",
+    ((1008, 400), (1003, 6), (1005, 70), (1004, 12), (1079, 4), (2000, 30)),
+    900001,
+)
+MIXED_BERRIES = _fdc(
+    "Berries, mixed, raw",
+    "SR Legacy",
+    ((1008, 57), (1003, 0.7), (1005, 14.5), (1004, 0.3), (1079, 2.4), (2000, 4.9)),
+    900002,
+)
+SWEET_POTATO_LEAVES = _fdc(
+    "Sweet potato leaves, raw",
+    "SR Legacy",
+    ((1008, 42), (1003, 2.5), (1005, 8.8), (1004, 0.3), (1079, 5.3), (2000, 0.8)),
+    168482,
+)
+SWEET_POTATO = _fdc(
+    "Sweet potato, raw, unprepared",
+    "SR Legacy",
+    ((1008, 86), (1003, 1.6), (1005, 20.1), (1004, 0.1), (1079, 3.0), (2000, 4.2)),
+    1684821,
+)
+OAT_BRAN = _fdc(
+    "Oat bran, raw",
+    "SR Legacy",
+    ((1008, 246), (1003, 17.3), (1005, 66.2), (1004, 7.0), (1079, 15.4), (2000, 1.5)),
+    168872,
+)
+OATS = _fdc(
+    "Oats",
+    "Foundation",
+    ((1008, 379), (1003, 13.2), (1005, 67.7), (1004, 6.5), (1079, 10.1), (2000, 0.99)),
+    173904,
+)
+RAW_TILAPIA = _fdc(
+    "Fish, tilapia, raw",
+    "SR Legacy",
+    ((1008, 96), (1003, 20.1), (1005, 0), (1004, 1.7), (1079, 0), (2000, 0)),
+    175176,
+)
+COOKED_TILAPIA = _fdc(
+    "Fish, tilapia, cooked, dry heat",
+    "SR Legacy",
+    ((1008, 128), (1003, 26.2), (1005, 0), (1004, 2.7), (1079, 0), (2000, 0)),
+    175177,
+)
+BRANDED_RICE_SNACK = _fdc(
+    "Rice snack crisps",
+    "Branded",
+    ((1008, 380), (1003, 7), (1005, 82), (1004, 2), (1079, 2), (2000, 1)),
+    900010,
+)
+BROWN_RICE = _fdc(
+    "Rice, brown, long-grain, raw",
+    "SR Legacy",
+    ((1008, 367), (1003, 7.5), (1005, 76.2), (1004, 3.2), (1079, 3.6), (2000, 0.7)),
+    168877,
+)
+BRANDED_BEAN_DIP = _fdc(
+    "Black bean dip",
+    "Branded",
+    ((1008, 110), (1003, 6), (1005, 14), (1004, 3), (1079, 5), (2000, 1)),
+    900011,
+)
+BLACK_BEANS = _fdc(
+    "Beans, black, mature seeds, raw",
+    "SR Legacy",
+    ((1008, 341), (1003, 21.6), (1005, 62.4), (1004, 1.4), (1079, 15.5), (2000, 2.1)),
+    173734,
+)
+BRANDED_STIR_FRY = _fdc(
+    "Vegetable stir fry sauce",
+    "Branded",
+    ((1008, 50), (1003, 1), (1005, 10), (1004, 0), (1079, 0), (2000, 8)),
+    900012,
+)
+BRANDED_BROWN_RICE = _fdc(
+    "Brown rice",
+    "Branded",
+    ((1008, 360), (1003, 7), (1005, 76), (1004, 3), (1079, 3.5), (2000, 0.7)),
+    900013,
+)
+
+
+class UsdaMatchGate(unittest.TestCase):
+    def test_ground_flaxseed_does_not_match_ground_chicken(self):
+        self.assertIsNone(lookup_usda("ground flaxseed", search=lambda name: [GROUND_CHICKEN]))
+        hit = lookup_usda("ground flaxseed", search=lambda name: [GROUND_CHICKEN, FLAXSEED])
+        self.assertEqual(hit["description"], "Seeds, flaxseed")
+
+    def test_mixed_berries_does_not_match_berry_snack_bar(self):
+        self.assertIsNone(lookup_usda("mixed berries", search=lambda name: [BERRY_BAR]))
+        hit = lookup_usda("mixed berries", search=lambda name: [BERRY_BAR, MIXED_BERRIES])
+        self.assertEqual(hit["description"], "Berries, mixed, raw")
+
+    def test_sweet_potato_does_not_match_leaves(self):
+        self.assertIsNone(lookup_usda("sweet potato", search=lambda name: [SWEET_POTATO_LEAVES]))
+        hit = lookup_usda("sweet potato", search=lambda name: [SWEET_POTATO_LEAVES, SWEET_POTATO])
+        self.assertEqual(hit["description"], "Sweet potato, raw, unprepared")
+
+    def test_oats_does_not_match_oat_bran(self):
+        self.assertIsNone(lookup_usda("oats", search=lambda name: [OAT_BRAN]))
+        hit = lookup_usda("oats", search=lambda name: [OAT_BRAN, OATS])
+        self.assertEqual(hit["description"], "Oats")
+
+    def test_cooked_tilapia_does_not_match_raw(self):
+        self.assertIsNone(lookup_usda("cooked tilapia", search=lambda name: [RAW_TILAPIA]))
+        hit = lookup_usda("cooked tilapia", search=lambda name: [RAW_TILAPIA, COOKED_TILAPIA])
+        self.assertEqual(hit["description"], "Fish, tilapia, cooked, dry heat")
+
+    def test_unrelated_branded_rows_are_skipped(self):
+        self.assertIsNone(lookup_usda("brown rice", search=lambda name: [BRANDED_RICE_SNACK]))
+        self.assertIsNone(lookup_usda("black beans", search=lambda name: [BRANDED_BEAN_DIP]))
+        self.assertIsNone(
+            lookup_usda("Kirkland stir-fry veg", search=lambda name: [BRANDED_STIR_FRY])
+        )
+        hit = lookup_usda("brown rice", search=lambda name: [BRANDED_RICE_SNACK, BROWN_RICE])
+        self.assertEqual(hit["description"], "Rice, brown, long-grain, raw")
+        beans = lookup_usda("black beans", search=lambda name: [BRANDED_BEAN_DIP, BLACK_BEANS])
+        self.assertEqual(beans["description"], "Beans, black, mature seeds, raw")
+
+    def test_branded_allowed_only_when_description_has_all_query_tokens(self):
+        self.assertIsNone(lookup_usda("brown rice", search=lambda name: [BRANDED_RICE_SNACK]))
+        hit = lookup_usda("brown rice", search=lambda name: [BRANDED_BROWN_RICE])
+        self.assertEqual(hit["description"], "Brown rice")
+        self.assertEqual(hit["dataType"], "Branded")
+        preferred = lookup_usda(
+            "brown rice", search=lambda name: [BRANDED_BROWN_RICE, BROWN_RICE]
+        )
+        self.assertEqual(preferred["dataType"], "SR Legacy")
+
+
 class FiberSugarBackfill(unittest.TestCase):
     def _load(self):
         import importlib.util
@@ -1529,6 +1719,7 @@ class FiberSugarBackfill(unittest.TestCase):
                 {
                     "id": "banana",
                     "name": "Banana",
+                    "serving_g": 100,
                     "calories": 89,
                     "protein_g": 1.1,
                     "carbs_g": 22.8,
@@ -1554,7 +1745,10 @@ class FiberSugarBackfill(unittest.TestCase):
 
         updated, diffs = backfill.plan_backfill(inventory, usda_search=search)
         text = backfill.format_diff(diffs)
-        self.assertIn("banana Banana: fiber_g: None -> 2.6; sugar_g: None -> 12.2", text)
+        self.assertIn('matched Bananas, raw Foundation fdcId 173944', text)
+        self.assertIn("per 100g fiber_g 2.6 sugar_g 12.2", text)
+        self.assertIn("scaled fiber_g 2.6 sugar_g 12.2", text)
+        self.assertIn("fiber_g: None -> 2.6; sugar_g: None -> 12.2", text)
         self.assertNotIn("eggs-whole", text)
         self.assertNotIn("fiber_g", inventory["ingredients"][0])
         self.assertEqual(updated["ingredients"][0]["fiber_g"], 2.6)
@@ -1566,7 +1760,9 @@ class FiberSugarBackfill(unittest.TestCase):
 
     def test_unknown_usda_fields_are_not_written_as_zero(self):
         backfill = self._load()
-        inventory = {"ingredients": [{"id": "banana", "name": "Banana", "calories": 89}]}
+        inventory = {
+            "ingredients": [{"id": "banana", "name": "Banana", "serving_g": 100, "calories": 89}]
+        }
         updated, diffs = backfill.plan_backfill(
             inventory,
             usda_search=lambda name: {"foodNutrients": [{"nutrientId": 1008, "value": 89}]},
@@ -1576,12 +1772,37 @@ class FiberSugarBackfill(unittest.TestCase):
         self.assertIn("fiber_g: None -> unknown", backfill.format_diff(diffs))
         self.assertNotIn("-> 0", backfill.format_diff(diffs))
 
+    def test_dry_run_scales_and_lists_no_confident_match(self):
+        backfill = self._load()
+        inventory = {
+            "ingredients": [
+                {"id": "banana", "name": "Banana", "serving_g": 118, "calories": 105},
+                {"id": "flax", "name": "Ground flaxseed", "serving_g": 15, "calories": 80},
+            ]
+        }
+
+        def search(name):
+            if "flax" in str(name).lower():
+                return [GROUND_CHICKEN]
+            return [RAW_BANANA]
+
+        updated, diffs = backfill.plan_backfill(inventory, usda_search=search)
+        text = backfill.format_diff(diffs)
+        self.assertIn("serving_g 118", text)
+        self.assertIn("per 100g fiber_g 2.6 sugar_g 12.2", text)
+        self.assertIn("scaled fiber_g 3.07 sugar_g 14.4", text)
+        self.assertIn("flax Ground flaxseed: no confident match", text)
+        self.assertAlmostEqual(updated["ingredients"][0]["fiber_g"], 3.07, places=2)
+        self.assertNotIn("fiber_g", updated["ingredients"][1])
+
     def test_main_dry_run_prints_diff_and_skips_write(self):
         import io
         from contextlib import redirect_stdout
 
         backfill = self._load()
-        inventory = {"ingredients": [{"id": "banana", "name": "Banana", "calories": 89}]}
+        inventory = {
+            "ingredients": [{"id": "banana", "name": "Banana", "serving_g": 100, "calories": 89}]
+        }
         writes = []
         buf = io.StringIO()
         with mock.patch.dict(os.environ, {"USDA_FDC_API_KEY": "test-key"}, clear=False), mock.patch(
@@ -1596,6 +1817,11 @@ class FiberSugarBackfill(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(writes, [])
         out = buf.getvalue()
+        self.assertIn("Bananas, raw", out)
+        self.assertIn("Foundation", out)
+        self.assertIn("fdcId 173944", out)
+        self.assertIn("per 100g fiber_g 2.6 sugar_g 12.2", out)
+        self.assertIn("scaled fiber_g 2.6 sugar_g 12.2", out)
         self.assertIn("fiber_g: None -> 2.6", out)
         self.assertIn("sugar_g: None -> 12.2", out)
         self.assertIn("dry-run: no write", out)
