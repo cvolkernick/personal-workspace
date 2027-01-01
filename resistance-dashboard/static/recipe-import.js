@@ -89,7 +89,7 @@
 
   var MISSING_REASONS = {
     serving_g_unknown: "no serving weight in pantry",
-    missing_macros: "no nutrition data",
+    missing_macros: "partial nutrition",
     no_nutrition_match: "no nutrition data",
     grams_unknown: "grams are missing",
     incomplete_totals: "totals are incomplete",
@@ -114,8 +114,16 @@
     return "Import failed.";
   }
 
-  function missingReason(reason) {
+  function missingReason(reason, row) {
     var code = String(reason || "").trim();
+    if (code === "missing_macros") {
+      var fields = (row && (row.missing_macros || row.missing_fields)) || [];
+      var labels = fields.map(function (key) {
+        return String(key || "").replace(/_g$/, "").replace(/_/g, " ");
+      }).filter(Boolean);
+      if (labels.length) return "partial: missing " + labels.join(", ");
+      return "partial nutrition";
+    }
     if (MISSING_REASONS[code]) return MISSING_REASONS[code];
     if (!code || looksLikeCode(code)) return "incomplete";
     return code;
@@ -441,6 +449,10 @@
       var badge = matchBadge(line);
       var grams = line.grams_batch == null ? "" : line.grams_batch;
       var per = line.grams_per_serving == null ? "— g / serving" : line.grams_per_serving + " g / serving";
+      var lineMacros = line.macros_per_serving || {};
+      var fiberText = lineMacros.fiber_g == null ? "—" : formatMacro(lineMacros.fiber_g, " g");
+      var sugarText = lineMacros.sugar_g == null ? "—" : formatMacro(lineMacros.sugar_g, " g");
+      var microLine = '<span class="ri-micros muted">Fiber ' + esc(fiberText) + " · Sugar " + esc(sugarText) + "</span>";
       var note = "";
       if (check) {
         note = '<p class="ri-ing-note ri-warn-text">Pantry amount has no unit, or grams are missing. Confirm the batch grams before save.</p>';
@@ -455,6 +467,7 @@
         '<input aria-label="Ingredient ' + (idx + 1) + ' name" class="ri-ing-name" type="text" value="' + esc(line.name || "") + '"/>' +
         '<div class="ri-grams"><input aria-label="' + esc(line.name || "Ingredient") + ' batch grams" min="0" step="1" type="number" value="' + esc(grams) + '"/><span>g</span></div>' +
         '<span class="ri-per muted">' + esc(per) + "</span>" +
+        microLine +
         '<div class="ri-badges">' + badges + "</div>" +
         note +
         "</div>"
@@ -464,7 +477,7 @@
     var missingHtml = "";
     if (missing.length) {
       missingHtml = '<div class="ri-missing"><h4>Missing lines</h4><ul>' + missing.map(function (row) {
-        return "<li>" + esc(row.name || row.raw || "Ingredient") + " — " + esc(missingReason(row.reason)) + "</li>";
+        return "<li>" + esc(row.name || row.raw || "Ingredient") + " — " + esc(missingReason(row.reason, row)) + "</li>";
       }).join("") + "</ul></div>";
     }
     var per = preview.macros_per_serving || {};
@@ -494,7 +507,7 @@
     }).join("");
     var steps = preview.instructions || [];
     var incomplete = preview.incomplete
-      ? '<p class="ri-incomplete">Totals are incomplete. Missing macros are shown as —.</p>'
+      ? '<p class="ri-incomplete">Totals are partial. Missing macros are shown as —.</p>'
       : "";
     var newcomers = lines.filter(function (line) { return line.new_ingredient; }).map(function (line) {
       return line.name;

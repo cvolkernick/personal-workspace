@@ -688,6 +688,11 @@ def sum_intake_for_span(
     }
     if micros:
         out["micros"] = micros
+    from .nutrition_micros import day_micro_status
+
+    status = day_micro_status(nutrient_maps)
+    for key in ("fiber_g", "sugar_g", "fiber_partial", "sugar_partial"):
+        out[key] = status.get(key)
     out["logs"] = rows
     return out
 
@@ -1164,6 +1169,11 @@ def compose_civil_today(
     }
     if micros:
         consumed["micros"] = micros
+    from .nutrition_micros import day_micro_status
+
+    status = day_micro_status(nutrient_maps)
+    for key in ("fiber_g", "sugar_g", "fiber_partial", "sugar_partial"):
+        consumed[key] = status.get(key)
     return {
         "date": totals["date"],
         "today_consumed": consumed,
@@ -1416,6 +1426,9 @@ def _compose_nutrition_today_uncached(
     }
     if intake.get("micros"):
         consumed["micros"] = intake["micros"]
+    for key in ("fiber_g", "sugar_g", "fiber_partial", "sugar_partial"):
+        if key in intake:
+            consumed[key] = intake.get(key)
     return {
         "nutrition_day": span.as_dict(),
         "span": span,

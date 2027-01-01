@@ -80,11 +80,11 @@ class KitchenInventoryCollapse(unittest.TestCase):
 
     def test_cache_bumped(self):
         self.assertNotIn("/app.js?v=hsa-834-1", SW)
-        self.assertIn("/app.js?v=recipe-import-ui-1", HTML)
-        self.assertIn("/app.js?v=recipe-import-ui-1", SW)
-        self.assertIn("/styles.css?v=ux-overhaul-1", HTML)
-        self.assertIn("/styles.css?v=ux-overhaul-1", SW)
-        self.assertIn('const CACHE = "fitdash-shell-v198"', SW)
+        self.assertIn("/app.js?v=fiber-sugar-1", HTML)
+        self.assertIn("/app.js?v=fiber-sugar-1", SW)
+        self.assertIn("/styles.css?v=fiber-sugar-1", HTML)
+        self.assertIn("/styles.css?v=fiber-sugar-1", SW)
+        self.assertIn('const CACHE = "fitdash-shell-v199"', SW)
         self.assertNotIn("fitdash-shell-v104", SW)
         self.assertNotIn("fitdash-shell-v103", SW)
         self.assertNotIn("fitdash-shell-v102", SW)

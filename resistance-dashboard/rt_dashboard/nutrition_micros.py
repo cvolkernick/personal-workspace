@@ -133,6 +133,35 @@ def sum_micros(nutrient_maps: Iterable[NutrientsIn]) -> Dict[str, float]:
     return out
 
 
+def day_micro_status(nutrient_maps: Iterable[NutrientsIn]) -> Dict[str, Any]:
+    """Day fiber and sugar. Any meal missing the key makes that total partial.
+
+    A missing value is not counted as 0. The known sum is returned with a
+    partial flag so the day total can say the number is incomplete.
+    """
+    maps = list(nutrient_maps or [])
+    sums = {"fiber_g": 0.0, "sugar_g": 0.0}
+    seen = {"fiber_g": 0, "sugar_g": 0}
+    missing = {"fiber_g": 0, "sugar_g": 0}
+    for raw in maps:
+        present = micros_from_nutrients(raw)
+        for key in ("fiber_g", "sugar_g"):
+            if key in present:
+                sums[key] += float(present[key])
+                seen[key] += 1
+            else:
+                missing[key] += 1
+    out: Dict[str, Any] = {}
+    for key in ("fiber_g", "sugar_g"):
+        if not maps or seen[key] == 0:
+            out[key] = None
+            out[key.replace("_g", "") + "_partial"] = bool(maps)
+        else:
+            out[key] = round(sums[key], 2)
+            out[key.replace("_g", "") + "_partial"] = missing[key] > 0
+    return out
+
+
 def merge_day_micros(
     day_nutrients: NutrientsIn,
     log_nutrient_maps: Iterable[NutrientsIn],

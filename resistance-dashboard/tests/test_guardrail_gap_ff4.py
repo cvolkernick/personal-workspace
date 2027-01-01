@@ -51,9 +51,9 @@ class GuardrailEqualWidthTest(unittest.TestCase):
         self.assertRegex(CSS, r"\.guardrail-tile\.phase-check-tile \{\s*grid-column: 1 / -1;")
 
     def test_pins(self):
-        self.assertIn('const CACHE = "fitdash-shell-v198"', SW)
-        self.assertIn("/styles.css?v=ux-overhaul-1", HTML)
-        self.assertIn("/styles.css?v=ux-overhaul-1", SW)
+        self.assertIn('const CACHE = "fitdash-shell-v199"', SW)
+        self.assertIn("/styles.css?v=fiber-sugar-1", HTML)
+        self.assertIn("/styles.css?v=fiber-sugar-1", SW)
 
 
 if __name__ == "__main__":

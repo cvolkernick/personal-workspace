@@ -280,7 +280,7 @@ button:disabled {
     grid-template-columns: 1fr 1fr;
   }
   .grid.stats {
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(3, 1fr);
   }
 }
 
@@ -499,6 +499,26 @@ button:disabled {
 }
 #nutrition-stats .macro-stat.macro-fat .bar-logged {
   color: #f09098;
+}
+#nutrition-stats .macro-stat.macro-fiber {
+  border-left-color: #7dce91;
+}
+#nutrition-stats .macro-stat.macro-fiber .label,
+#nutrition-stats .macro-stat.macro-fiber .bar-logged {
+  color: #7dce91;
+}
+#nutrition-stats .macro-stat.macro-fiber .macro-progress-fill {
+  background: #7dce91;
+}
+#nutrition-stats .macro-stat.macro-sugar {
+  border-left-color: #f0b27a;
+}
+#nutrition-stats .macro-stat.macro-sugar .label,
+#nutrition-stats .macro-stat.macro-sugar .bar-logged {
+  color: #f0b27a;
+}
+#nutrition-stats .macro-stat.macro-sugar .macro-progress-fill {
+  background: #f0b27a;
 }
 
 @media (max-width: 520px) {

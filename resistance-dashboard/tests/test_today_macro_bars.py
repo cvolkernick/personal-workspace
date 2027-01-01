@@ -55,7 +55,11 @@ class TodayMacroBarTests(unittest.TestCase):
         phone = CSS[CSS.find("@media (max-width: 720px)") :]
         self.assertIn("grid-template-columns: 1fr 1fr !important", phone)
         desktop = CSS[CSS.find("@media (min-width: 800px)") : CSS.find("@media (max-width: 720px)")]
-        self.assertIn("grid-template-columns: repeat(4, 1fr)", desktop)
+        self.assertIn("grid-template-columns: repeat(3, 1fr)", desktop)
+        self.assertIn('id="stat-fiber"', HTML)
+        self.assertIn('id="stat-sugar"', HTML)
+        self.assertIn("Fiber · floor 35 g", HTML)
+        self.assertIn("Sugar · limit 50 g", HTML)
 
     def test_bar_fills_use_trends_colors(self):
         self.assertIn("#5ce1a8", rule_body(CSS, "#nutrition-stats .macro-stat.macro-cals .macro-progress-fill"))
@@ -92,11 +96,11 @@ class TodayMacroBarTests(unittest.TestCase):
         self.assertNotIn("macro-progress-fill", render)
 
     def test_shell_cache_and_pins(self):
-        self.assertIn('const CACHE = "fitdash-shell-v198"', SW)
-        self.assertIn("/styles.css?v=ux-overhaul-1", HTML)
-        self.assertIn("/styles.css?v=ux-overhaul-1", SW)
-        self.assertIn("/app.js?v=recipe-import-ui-1", HTML)
-        self.assertIn("/app.js?v=recipe-import-ui-1", SW)
+        self.assertIn('const CACHE = "fitdash-shell-v199"', SW)
+        self.assertIn("/styles.css?v=fiber-sugar-1", HTML)
+        self.assertIn("/styles.css?v=fiber-sugar-1", SW)
+        self.assertIn("/app.js?v=fiber-sugar-1", HTML)
+        self.assertIn("/app.js?v=fiber-sugar-1", SW)
         self.assertIn("/body-fat-series.js?v=bf-band-75-125-1", HTML)
         self.assertIn("/body-fat-series.js?v=bf-band-75-125-1", SW)
         self.assertIn("/phase-check.js?v=phase-check-1", HTML)

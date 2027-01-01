@@ -1333,6 +1333,7 @@ def compute_preview_macros(lines: Sequence[dict], yield_servings: float) -> dict
                             "name": line.get("name"),
                             "raw": line.get("raw"),
                             "reason": "missing_macros",
+                            "missing_macros": list(line_missing),
                         }
                     )
         if (
@@ -1429,6 +1430,10 @@ def fit_lines_to_targets(
             row["grams_batch"] = new_g
         fitted.append(row)
     preview = compute_preview_macros(fitted, yield_servings)
+    # Incomplete totals stay incomplete. Do not trim or drop a line to make
+    # a partial recipe look fitted.
+    if preview.get("incomplete"):
+        return fitted, changes
     fat = preview["macros_per_serving"].get("fat_g")
     if fat and budget.get("fat_g") and fat > float(budget["fat_g"]) * 1.05:
         fitted, extra = _trim_component(fitted, "fat_g", yield_servings)
@@ -2096,7 +2101,13 @@ def save_import(
         "yield_servings": _as_float(preview.get("yield_servings") or payload.get("yield_servings"))
         or 1.0,
         "ingredients": [
-            {"ingredient_id": ln["ingredient_id"], "grams_batch": ln["grams_batch"], "name": ln["name"]}
+            {
+                "ingredient_id": ln["ingredient_id"],
+                "grams_batch": ln["grams_batch"],
+                "name": ln["name"],
+                "fiber_g": _macro_value(ln.get("nutrition") if isinstance(ln.get("nutrition"), dict) else {}, "fiber_g"),
+                "sugar_g": _macro_value(ln.get("nutrition") if isinstance(ln.get("nutrition"), dict) else {}, "sugar_g"),
+            }
             for ln in lines
         ],
         "instructions": [str(s).strip() for s in instructions if str(s).strip()],

@@ -1257,12 +1257,95 @@ class ImportRoutes(unittest.TestCase):
         self.assertLess(html.find('id="recipe-import"'), html.find('id="recipe-form"'))
 
 
+class DayFiberSugar(unittest.TestCase):
+    def test_partial_day_totals_do_not_treat_missing_as_zero(self):
+        from rt_dashboard.nutrition_micros import day_micro_status
+
+        status = day_micro_status(
+            [
+                {"DIETARY_FIBER": 4, "SUGAR": 2},
+                {"SUGAR": 1},
+            ]
+        )
+        self.assertEqual(status["fiber_g"], 4)
+        self.assertTrue(status["fiber_partial"])
+        self.assertEqual(status["sugar_g"], 3)
+        self.assertFalse(status["sugar_partial"])
+        empty = day_micro_status([{}])
+        self.assertIsNone(empty["fiber_g"])
+        self.assertTrue(empty["fiber_partial"])
+        zero = day_micro_status([{"DIETARY_FIBER": 0, "SUGAR": 0}])
+        self.assertEqual(zero["fiber_g"], 0)
+        self.assertFalse(zero["fiber_partial"])
+
+
 class UsdaMapping(unittest.TestCase):
     def test_maps_fdc_nutrients(self):
         row = usda_food_to_ingredient(USDA_CHICKEN, "chicken breast")
         self.assertEqual(row["calories"], 165)
         self.assertEqual(row["protein_g"], 31.0)
         self.assertNotIn("sugar_g", row)
+        self.assertEqual(row["fiber_g"], 0.0)
+        self.assertNotEqual(row.get("fiber_g"), None)
+
+    def test_usda_fiber_and_sugar_present_absent_and_zero(self):
+        present = usda_food_to_ingredient(
+            {
+                "foodNutrients": [
+                    {"nutrientId": 1008, "value": 288},
+                    {"nutrientId": 1003, "value": 0.06},
+                    {"nutrientId": 1005, "value": 12.6},
+                    {"nutrientId": 1004, "value": 0.06},
+                    {"nutrientId": 1079, "value": 0.0},
+                    {"nutrientId": 2000, "value": 12.6},
+                ]
+            },
+            "vanilla extract",
+        )
+        self.assertEqual(present["fiber_g"], 0.0)
+        self.assertEqual(present["sugar_g"], 12.6)
+        absent = usda_food_to_ingredient(
+            {"foodNutrients": [{"nutrientId": 1008, "value": 10}]},
+            "mystery",
+        )
+        self.assertNotIn("fiber_g", absent)
+        self.assertNotIn("sugar_g", absent)
+        zero = usda_food_to_ingredient(
+            {"foodNutrients": [{"nutrientNumber": "291", "value": 0}, {"nutrientNumber": "269", "value": 0}]},
+            "zero",
+        )
+        self.assertEqual(zero["fiber_g"], 0.0)
+        self.assertEqual(zero["sugar_g"], 0.0)
+        self.assertIsNotNone(zero["fiber_g"])
+
+    def test_incomplete_fit_keeps_every_ingredient(self):
+        from rt_dashboard.recipe_import import fit_lines_to_targets
+
+        lines = [
+            {
+                "ingredient_id": "banana",
+                "name": "Banana",
+                "grams_batch": 272,
+                "nutrition": {"serving_g": 100, "calories": 89, "protein_g": 1.1, "carbs_g": 22.8, "fat_g": 0.3},
+            },
+            {
+                "ingredient_id": "eggs-whole",
+                "name": "Whole eggs",
+                "grams_batch": 100,
+                "nutrition": {"serving_g": 150, "calories": 210, "protein_g": 18, "carbs_g": 2, "fat_g": 15, "fiber_g": 0, "sugar_g": 1.2},
+            },
+        ]
+        fitted, changes = fit_lines_to_targets(
+            lines, applied_targets_from_record(TARGETS), yield_servings=2, slot="breakfast"
+        )
+        self.assertEqual(len(fitted), 2)
+        self.assertEqual([row["ingredient_id"] for row in fitted], ["banana", "eggs-whole"])
+        self.assertFalse(any("lower " in str(change.get("reason") or "") for change in changes))
+        preview = compute_preview_macros(fitted, 2)
+        self.assertTrue(preview["incomplete"])
+        banana = next(row for row in preview["ingredients"] if row["ingredient_id"] == "banana")
+        self.assertIn("fiber_g", banana["missing_macros"])
+        self.assertIsNone(banana["macros_per_serving"]["fiber_g"])
 
 
 if __name__ == "__main__":

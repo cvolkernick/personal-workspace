@@ -830,6 +830,15 @@ def _today_consumed_civil(
         total["nutrients"] = dict(day_nutrients)
     if micros:
         total["micros"] = micros
+    from .nutrition_micros import day_micro_status
+
+    status = day_micro_status(log_maps)
+    for key in ("fiber_g", "sugar_g", "fiber_partial", "sugar_partial"):
+        total[key] = status.get(key)
+    if isinstance(total.get("micros"), dict):
+        total["micros"] = dict(total["micros"])
+        total["micros"]["fiber_partial"] = status.get("fiber_partial")
+        total["micros"]["sugar_partial"] = status.get("sugar_partial")
     return total
 
 
