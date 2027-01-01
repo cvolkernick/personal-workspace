@@ -27,6 +27,7 @@ from rt_dashboard.recipe_import import (
     extract_jsonld_recipe,
     fetch_public_url,
     fit_lines_to_targets,
+    fill_missing_fiber_sugar,
     lookup_usda,
     match_pantry_or_nourish,
     parse_ingredient_line,
@@ -1348,5 +1349,259 @@ class UsdaMapping(unittest.TestCase):
         self.assertIsNone(banana["macros_per_serving"]["fiber_g"])
 
 
+def _fdc(description, data_type, nutrients, fdc_id=1):
+    return {
+        "fdcId": fdc_id,
+        "description": description,
+        "dataType": data_type,
+        "foodNutrients": [
+            {"nutrientId": nid, "value": val} for nid, val in nutrients
+        ],
+    }
+
+
+DRIED_BANANA = _fdc(
+    "Bananas, dehydrated, or banana powder",
+    "SR Legacy",
+    ((1008, 346), (1003, 3.89), (1005, 88.3), (1004, 1.81), (1079, 9.9), (2000, 47.3)),
+    173955,
+)
+RAW_BANANA = _fdc(
+    "Bananas, raw",
+    "Foundation",
+    ((1008, 89), (1003, 1.09), (1005, 22.8), (1004, 0.33), (1079, 2.6), (2000, 12.2)),
+    173944,
+)
+SURVEY_BANANA = _fdc(
+    "Banana, raw",
+    "Survey (FNDDS)",
+    ((1008, 89), (1003, 1.1), (1005, 23), (1004, 0.3), (1079, 2.6), (2000, 12.2)),
+    2709224,
+)
+COOKED_EGG = _fdc(
+    "Egg, whole, cooked, hard-boiled",
+    "SR Legacy",
+    ((1008, 155), (1003, 12.6), (1005, 1.12), (1004, 10.6), (1079, 0), (2000, 1.12)),
+    173424,
+)
+RAW_EGG = _fdc(
+    "Egg, whole, raw, fresh",
+    "SR Legacy",
+    ((1008, 143), (1003, 12.6), (1005, 0.72), (1004, 9.51), (1079, 0), (2000, 0.37)),
+    173423,
+)
+BRANDED_VANILLA = {
+    "fdcId": 2060504,
+    "description": "PURE VANILLA EXTRACT",
+    "dataType": "Branded",
+    "foodNutrients": [
+        {"nutrientId": 1008, "value": 0.0},
+        {"nutrientId": 1004, "value": 0.0},
+    ],
+}
+SR_VANILLA = _fdc(
+    "Vanilla extract",
+    "SR Legacy",
+    ((1008, 288), (1003, 0.06), (1005, 12.6), (1004, 0.06), (1079, 0.0), (2000, 12.6)),
+    173471,
+)
+
+
+class PantryFiberSugarFill(unittest.TestCase):
+    def test_fill_missing_only_keeps_existing_macros(self):
+        pantry = {
+            "id": "banana",
+            "name": "Banana",
+            "serving_g": 100,
+            "calories": 89,
+            "protein_g": 1.1,
+            "carbs_g": 22.8,
+            "fat_g": 0.3,
+            "fiber_g": 2.6,
+        }
+        filled = fill_missing_fiber_sugar(
+            pantry,
+            "Banana",
+            usda_search=lambda name: {
+                "foodNutrients": [
+                    {"nutrientId": 1079, "value": 9.9},
+                    {"nutrientId": 2000, "value": 12.2},
+                ]
+            },
+        )
+        self.assertEqual(filled["fiber_g"], 2.6)
+        self.assertEqual(filled["sugar_g"], 12.2)
+        self.assertEqual(filled["calories"], 89)
+        self.assertNotEqual(filled["fiber_g"], 9.9)
+
+        line = resolve_ingredient_line(
+            {"name": "banana", "raw": "1 banana", "grams": 118, "grams_estimated": False},
+            _inv(dict(pantry, sugar_g=None)),
+            nourish_foods=[],
+            usda_search=lambda name: [DRIED_BANANA, RAW_BANANA],
+        )
+        self.assertEqual(line["match"], "matched")
+        self.assertEqual(line["nutrition"]["calories"], 89)
+        self.assertEqual(line["nutrition"]["fiber_g"], 2.6)
+        self.assertEqual(line["nutrition"]["sugar_g"], 12.2)
+
+    def test_missing_stays_null_when_usda_has_none(self):
+        pantry = {
+            "id": "banana",
+            "name": "Banana",
+            "serving_g": 100,
+            "calories": 89,
+            "protein_g": 1.1,
+            "carbs_g": 22.8,
+            "fat_g": 0.3,
+        }
+        filled = fill_missing_fiber_sugar(
+            pantry,
+            "Banana",
+            usda_search=lambda name: {"foodNutrients": [{"nutrientId": 1008, "value": 89}]},
+        )
+        self.assertIsNone(filled.get("fiber_g"))
+        self.assertIsNone(filled.get("sugar_g"))
+        self.assertNotEqual(filled.get("fiber_g"), 0)
+        self.assertNotEqual(filled.get("sugar_g"), 0)
+
+    def test_zero_is_kept_and_not_treated_as_missing(self):
+        pantry = {
+            "id": "egg",
+            "name": "Whole eggs",
+            "serving_g": 100,
+            "calories": 143,
+            "protein_g": 12.6,
+            "carbs_g": 0.7,
+            "fat_g": 9.5,
+            "fiber_g": 0,
+        }
+        filled = fill_missing_fiber_sugar(
+            pantry,
+            "Whole eggs",
+            usda_search=lambda name: RAW_EGG,
+        )
+        self.assertEqual(filled["fiber_g"], 0)
+        self.assertEqual(filled["sugar_g"], 0.37)
+
+
+class UsdaRanking(unittest.TestCase):
+    def test_banana_prefers_raw_over_dried(self):
+        hit = lookup_usda("banana", search=lambda name: [DRIED_BANANA, SURVEY_BANANA, RAW_BANANA])
+        self.assertEqual(hit["description"], "Bananas, raw")
+        row = usda_food_to_ingredient(hit, "banana")
+        self.assertEqual(row["calories"], 89)
+        self.assertEqual(row["fiber_g"], 2.6)
+        self.assertEqual(row["sugar_g"], 12.2)
+
+    def test_whole_eggs_prefers_raw_fresh(self):
+        hit = lookup_usda("whole eggs", search=lambda name: [COOKED_EGG, RAW_EGG])
+        self.assertEqual(hit["description"], "Egg, whole, raw, fresh")
+        row = usda_food_to_ingredient(hit, "whole eggs")
+        self.assertEqual(row["calories"], 143)
+
+    def test_vanilla_extract_still_prefers_sr_legacy(self):
+        hit = lookup_usda(
+            "pure vanilla extract",
+            search=lambda name: [BRANDED_VANILLA, SR_VANILLA],
+        )
+        self.assertEqual(hit["description"], "Vanilla extract")
+        self.assertEqual(hit["dataType"], "SR Legacy")
+        row = usda_food_to_ingredient(hit, "pure vanilla extract")
+        self.assertEqual(row["calories"], 288)
+        self.assertEqual(row["protein_g"], 0.06)
+
+
+class FiberSugarBackfill(unittest.TestCase):
+    def _load(self):
+        import importlib.util
+
+        path = ROOT / "ops" / "backfill_fiber_sugar.py"
+        spec = importlib.util.spec_from_file_location("backfill_fiber_sugar", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_dry_run_diff_does_not_mutate_source_and_is_idempotent(self):
+        backfill = self._load()
+        inventory = {
+            "ingredients": [
+                {
+                    "id": "banana",
+                    "name": "Banana",
+                    "calories": 89,
+                    "protein_g": 1.1,
+                    "carbs_g": 22.8,
+                    "fat_g": 0.3,
+                },
+                {
+                    "id": "eggs-whole",
+                    "name": "Whole eggs",
+                    "calories": 143,
+                    "protein_g": 12.6,
+                    "carbs_g": 0.7,
+                    "fat_g": 9.5,
+                    "fiber_g": 0,
+                    "sugar_g": 0.4,
+                },
+            ]
+        }
+
+        def search(name):
+            if "banana" in str(name).lower():
+                return [DRIED_BANANA, RAW_BANANA]
+            return None
+
+        updated, diffs = backfill.plan_backfill(inventory, usda_search=search)
+        text = backfill.format_diff(diffs)
+        self.assertIn("banana Banana: fiber_g: None -> 2.6; sugar_g: None -> 12.2", text)
+        self.assertNotIn("eggs-whole", text)
+        self.assertNotIn("fiber_g", inventory["ingredients"][0])
+        self.assertEqual(updated["ingredients"][0]["fiber_g"], 2.6)
+        self.assertEqual(updated["ingredients"][0]["sugar_g"], 12.2)
+        self.assertEqual(updated["ingredients"][0]["calories"], 89)
+        again, again_diffs = backfill.plan_backfill(updated, usda_search=search)
+        self.assertEqual(again_diffs, [])
+        self.assertEqual(again["ingredients"][0]["fiber_g"], 2.6)
+
+    def test_unknown_usda_fields_are_not_written_as_zero(self):
+        backfill = self._load()
+        inventory = {"ingredients": [{"id": "banana", "name": "Banana", "calories": 89}]}
+        updated, diffs = backfill.plan_backfill(
+            inventory,
+            usda_search=lambda name: {"foodNutrients": [{"nutrientId": 1008, "value": 89}]},
+        )
+        self.assertNotIn("fiber_g", updated["ingredients"][0])
+        self.assertNotIn("sugar_g", updated["ingredients"][0])
+        self.assertIn("fiber_g: None -> unknown", backfill.format_diff(diffs))
+        self.assertNotIn("-> 0", backfill.format_diff(diffs))
+
+    def test_main_dry_run_prints_diff_and_skips_write(self):
+        import io
+        from contextlib import redirect_stdout
+
+        backfill = self._load()
+        inventory = {"ingredients": [{"id": "banana", "name": "Banana", "calories": 89}]}
+        writes = []
+        buf = io.StringIO()
+        with mock.patch.dict(os.environ, {"USDA_FDC_API_KEY": "test-key"}, clear=False), mock.patch(
+            "rt_dashboard.inventory_store._turso_get_inventory", return_value=inventory
+        ), mock.patch(
+            "rt_dashboard.inventory_store.persist_inventory",
+            side_effect=lambda *a, **k: writes.append(a) or {"ok": True},
+        ), mock.patch(
+            "rt_dashboard.recipe_import.lookup_usda", return_value=RAW_BANANA
+        ), redirect_stdout(buf):
+            code = backfill.main(["--user-id", "chris"])
+        self.assertEqual(code, 0)
+        self.assertEqual(writes, [])
+        out = buf.getvalue()
+        self.assertIn("fiber_g: None -> 2.6", out)
+        self.assertIn("sugar_g: None -> 12.2", out)
+        self.assertIn("dry-run: no write", out)
+        self.assertNotIn("fiber_g", inventory["ingredients"][0])
+
+
 if __name__ == "__main__":
     unittest.main()
+
