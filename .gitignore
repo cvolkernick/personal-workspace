@@ -132,6 +132,7 @@ android-loop/fixture/local.properties
 # Nakatoshi gig producer files (Pi/Mac local; cash-streams-mcp reads them)
 /treasury/gig_earnings_daily.csv
 /treasury/gig_daily_avg.json
+/treasury/macro-signal.json
 /treasury/weekly_gig_actuals_*.json
 /feeds/gig_daily_avg.json
 
