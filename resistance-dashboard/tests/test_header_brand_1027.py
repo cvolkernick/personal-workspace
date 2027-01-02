@@ -71,8 +71,8 @@ class HeaderBrand1027(unittest.TestCase):
                 self.assertNotIn(needle, text, f"{path.name} contains {needle}")
 
     def test_cache_busts_stylesheet_only(self):
-        self.assertIn("/styles.css?v=quest-tab-1", HTML)
-        self.assertIn("/styles.css?v=quest-tab-1", SW)
+        self.assertIn("/styles.css?v=fiber-sugar-1", HTML)
+        self.assertIn("/styles.css?v=fiber-sugar-1", SW)
         self.assertIn('const CACHE = "fitdash-shell-v201"', SW)
         self.assertIn("/app.js?v=fiber-sugar-1", HTML)
         self.assertIn("/app.js?v=fiber-sugar-1", SW)

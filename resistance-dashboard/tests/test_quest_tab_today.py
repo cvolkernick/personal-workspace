@@ -1,182 +1,182 @@
-"""Today stays FitDash-only; Life Quest lives on the Quest tab.
-
-Presentation move after #1581. Scoring, /api/lifequest, and the XP ledger
-are unchanged.
-"""
+"""FitDash stays clear of Life Quest; /lifequest is the standalone page."""
 
 from __future__ import annotations
 
 import json
-import os
-import re
 import shutil
 import subprocess
-import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
-HTML = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
-CSS = (ROOT / "static" / "styles.css").read_text(encoding="utf-8")
+FITDASH = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
+PAGE = (ROOT / "static" / "lifequest.html").read_text(encoding="utf-8")
 JS = (ROOT / "static" / "lifequest.js").read_text(encoding="utf-8")
-SW = (ROOT / "static" / "sw.js").read_text(encoding="utf-8")
-FIX = ROOT / "tests" / "fixtures" / "lifequest"
-
-TODAY_FORBIDDEN = (
-    "lifequest-section",
-    "lifequest-body",
-    "Life Quest",
-    "lq-card",
-    "lq-quest",
-    "The $150 Road",
-    "Iron Body",
-    "28-day gig",
-    "gig payout",
-    "Day payout",
-    "Instacart payout",
-    "Drive block starts on time",
-)
+SERVER = (ROOT / "server.py").read_text(encoding="utf-8")
 
 
-def _today_markup(html: str) -> str:
-    """Today panels sit between the full-day guide and the Quest section."""
-    start = html.index('id="today-hub"')
-    end = html.index('<section class="card lq-card" id="lifequest-section"')
-    return html[start:end]
+class FitDashHasNoLifeQuest(unittest.TestCase):
+    def test_today_and_tab_bar_match_pre_lifequest_shell(self):
+        self.assertIn("Today · full-day guide", FITDASH)
+        self.assertLess(FITDASH.index("Today · full-day guide"), FITDASH.index('id="recovery-card"'))
+        nav = FITDASH[FITDASH.index('<nav class="mobile-tabbar"') : FITDASH.index("</nav>")]
+        self.assertEqual(
+            __import__("re").findall(r'data-m-tab="(\w+)"', nav),
+            ["today", "trends", "log", "kitchen", "biomarkers", "more"],
+        )
+        for needle in (
+            "lifequest",
+            "Life Quest",
+            'data-m-tab="quest"',
+            "The $150 Road",
+            "Iron Body",
+            "gig earnings",
+        ):
+            self.assertNotIn(needle, FITDASH)
+            self.assertNotIn(needle, nav)
 
-
-def _nav(html: str) -> str:
-    start = html.index('<nav class="mobile-tabbar"')
-    return html[start : html.index("</nav>", start)]
-
-
-class TodayHasNoLifeQuest(unittest.TestCase):
-    def test_today_starts_with_full_day_guide(self):
-        hub = HTML.index('id="today-hub"')
-        quest = HTML.index('id="lifequest-section"')
-        self.assertLess(hub, quest)
-        self.assertIn("Today · full-day guide", HTML[hub : hub + 400])
-        before_hub = HTML[:hub]
-        self.assertNotIn("lifequest-section", before_hub)
-        self.assertNotIn("Life Quest", before_hub)
-
-    def test_today_panels_have_no_lifequest_or_gig(self):
-        today = _today_markup(HTML)
-        self.assertIn('id="today-hub"', today)
-        self.assertIn('id="recovery-card"', today)
-        self.assertIn('id="nutrition-stats"', today)
-        self.assertNotIn('data-m-panel="today"', HTML[HTML.index('id="lifequest-section"') :])
-        for m in re.finditer(r'data-m-panel="today"', HTML):
-            self.assertLess(m.start(), HTML.index('id="lifequest-section"'))
-        for needle in TODAY_FORBIDDEN:
-            self.assertNotIn(needle, today, needle)
-        self.assertNotRegex(today, r"\bgig\b", re.I)
-        self.assertNotIn("fleet", today.lower())
-        self.assertNotIn("campaign", today.lower())
-
-    def test_quest_tab_and_panel_exist(self):
-        nav = _nav(HTML)
-        self.assertIn('data-m-tab="quest"', nav)
-        self.assertIn(">Quest<", nav)
-        self.assertIn('id="lifequest-section"', HTML)
-        self.assertIn('data-m-panel="quest"', HTML)
-        self.assertIn('body.m-shell[data-m-active="quest"] [data-m-panel="quest"]', CSS)
-        section = HTML[HTML.index('id="lifequest-section"') :]
-        section = section[: section.index("</section>")]
-        self.assertIn("Life Quest", section)
-        self.assertIn("The $150 Road and Iron Body", section)
-        self.assertIn('id="lifequest-body"', section)
-
-    def test_tab_bar_scrolls_instead_of_wrapping(self):
-        self.assertIn("overflow-x: auto", CSS)
-        phone = CSS[CSS.index("@media (max-width: 720px)") :]
-        self.assertIn("flex-wrap: nowrap", phone)
-        self.assertIn("overflow-x: auto", phone)
-        self.assertIn('const CACHE = "fitdash-shell-v201"', SW)
+    def test_lifequest_page_has_no_fitdash_tab_bar(self):
+        self.assertIn("<title>Life Quest</title>", PAGE)
+        self.assertIn('id="lifequest-section"', PAGE)
+        self.assertIn('id="auth-gate"', PAGE)
+        self.assertIn("/api/auth/google/start", PAGE)
+        self.assertNotIn("mobile-tabbar", PAGE)
+        self.assertNotIn("data-m-tab", PAGE)
+        self.assertIn('parsed.path in ("/lifequest", "/lifequest.html")', SERVER)
 
 
 @unittest.skipUnless(shutil.which("node"), "node not installed")
-class QuestTabRendersLifeQuest(unittest.TestCase):
-    def test_render_fixture_view_has_campaigns_quests_locks_gig(self):
-        import sys
-
-        sys.path.insert(0, str(ROOT))
-        from rt_dashboard.lifequest import load_gig_inbox, score_sources
-
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        inbox = Path(tmp.name) / "inbox"
-        inbox.mkdir()
-        for name in (
-            "gig_daily_avg.json",
-            "weekly_gig_actuals_2026-12-07.json",
-            "weekly_gig_actuals_2026-12-21.json",
-            "weekly_gig_actuals_2027-01-04.json",
-        ):
-            shutil.copy(FIX / name, inbox / name)
-        shutil.copy(FIX / "gig_earnings_daily.csv", inbox / "gig_earnings_daily.csv")
-        sources = {
-            "sleep": [
-                {"date": "2027-01-06", "sleep_hours": 7.65, "record_id": "sleep:2027-01-06"}
+class LifeQuestPageRendersSections(unittest.TestCase):
+    def test_render_includes_every_section(self):
+        view = {
+            "xp": 15,
+            "level": 1,
+            "launch": "2027-01-04",
+            "progress": {"progress": 0.05, "xp_into_level": 15, "xp_for_next": 300},
+            "campaigns": [
+                {"id": "road", "title": "The $150 Road"},
+                {"id": "iron", "title": "Iron Body"},
             ],
-            "nutrition": [
-                {"date": "2027-01-06", "protein_g": 180, "record_id": "nutrition:2027-01-06"}
+            "gig": {
+                "needs_data": True,
+                "avg_28d": None,
+                "avg_source": "needs source: gig earnings MCP",
+                "lock_reason": "needs source: gig earnings MCP",
+            },
+            "today_quests": [
+                {
+                    "id": "road_day_payout",
+                    "title": "Day payout at or above $150",
+                    "campaign": "road",
+                    "status": "locked",
+                    "lock_reason": "needs source: gig earnings MCP",
+                },
+                {
+                    "id": "iron_sleep",
+                    "title": "Sleep at least 7.5 h",
+                    "campaign": "iron",
+                    "status": "needs_data",
+                    "detail": "needs data",
+                },
             ],
-            "food_logs": [],
-            "sessions": [],
-            "plans": {},
-            "gig": load_gig_inbox(inbox),
+            "weekly_quests": [
+                {
+                    "id": "road_weekly_gate",
+                    "title": "Week at or above $1050",
+                    "campaign": "road",
+                    "status": "locked",
+                    "lock_reason": "needs source: gig earnings MCP",
+                }
+            ],
+            "bosses": [
+                {
+                    "id": "iron_retest_booked",
+                    "title": "Lab retest booked",
+                    "campaign": "iron",
+                    "date": "2027-01-08",
+                    "status": "locked",
+                    "lock_reason": "needs source: lab results/calendar",
+                }
+            ],
+            "badges": [
+                {
+                    "id": "blood_drawn",
+                    "title": "Blood Drawn",
+                    "unlocked": False,
+                    "lock_reason": "needs source: lab results/calendar",
+                    "date": "2027-01-28",
+                }
+            ],
+            "ramp": [
+                {"week_start": "2027-01-04", "daily": 150, "weekly_gate": 1050, "scored": True}
+            ],
         }
-        with mock.patch.dict(os.environ, {"LIFEQUEST_GIG_INBOX": str(inbox)}, clear=False):
-            view = score_sources(sources, today="2027-01-06")
-        harness = r"""
-const view = VIEW_JSON;
+        harness = (
+            "const view = "
+            + json.dumps(view)
+            + r""";
 const els = { "lifequest-body": { innerHTML: "" } };
 global.window = global;
-global.document = {
-  readyState: "loading",
-  getElementById: (id) => els[id] || null,
-  addEventListener() {},
-};
-global.fetch = async () => ({ ok: true, json: async () => ({ ok: true, lifequest: view }) });
-""" + JS + r"""
-FitDashLifeQuest.render(view);
-process.stdout.write(els["lifequest-body"].innerHTML);
+global.document = { readyState: "loading", getElementById: (id) => els[id] || null, addEventListener() {} };
 """
-        script = harness.replace("VIEW_JSON", json.dumps(view))
-        proc = subprocess.run(
-            ["node", "-e", script],
-            check=False,
-            capture_output=True,
-            text=True,
+            + JS
+            + "\nFitDashLifeQuest.render(view);\nprocess.stdout.write(els['lifequest-body'].innerHTML);\n"
         )
+        proc = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         html = proc.stdout
         for needle in (
-            "XP · Level",
-            "to next level",
-            "28-day gig avg",
-            "Gig sync:",
-            "gig_daily_avg.json",
+            "15 XP · Level 1",
             "The $150 Road",
             "Iron Body",
-            "Drive block starts on time",
             "Day payout at or above $150",
-            "Instacart payout today",
+            "needs source: gig earnings MCP",
             "Sleep at least 7.5 h",
+            "Week at or above $1050",
             "Lab retest booked",
-            "Labs improved vs baseline",
-            "needs source: actual drive start time",
-            "needs source: daily Instacart column",
             "needs source: lab results/calendar",
-            "Badges",
+            "Blood Drawn",
             "Ramp",
-            "This week",
+            "28-day gig avg",
         ):
             self.assertIn(needle, html, needle)
-        self.assertNotIn("<button", html.lower())
-        self.assertNotIn("Today · full-day guide", html)
+
+
+class McpSourceLock(unittest.TestCase):
+    def test_missing_gig_mcp_locks_road_quests(self):
+        import sys
+
+        sys.path.insert(0, str(ROOT))
+        from rt_dashboard.lifequest import score_sources
+        from rt_dashboard.lifequest_mcp import load_sources_via_mcp
+
+        def fake(name, args=None):
+            if name == "get_sleep_history":
+                return {"data": {"nights": [{"date": "2027-01-06", "sleep_hours": 8.0}]}}
+            if name == "fitdash_logs":
+                return {"data": {"meals": [{"date": "2027-01-06", "protein_g": 180}], "sessions": []}}
+            if name == "get_workout_plans":
+                return {"data": {"plans": []}}
+            if name == "get_labs":
+                return {"ok": True, "labs": {"panels": []}}
+            raise AssertionError(name)
+
+        sources = load_sources_via_mcp(today="2027-01-06", call_tool=fake)
+        self.assertEqual(sources["gig"]["lock_reason"], "needs source: gig earnings MCP")
+        self.assertEqual(sources["sleep"][0]["sleep_hours"], 8.0)
+        view = score_sources(sources, today="2027-01-06")
+        payout = next(c for c in view["today_quests"] if c["id"] == "road_day_payout")
+        self.assertEqual(payout["status"], "locked")
+        self.assertEqual(payout["lock_reason"], "needs source: gig earnings MCP")
+        self.assertEqual(view["gig"]["avg_source"], "needs source: gig earnings MCP")
+
+    def test_production_loader_does_not_read_fitdash_stores(self):
+        src = (ROOT / "rt_dashboard" / "lifequest.py").read_text(encoding="utf-8")
+        loader = src[src.index("def load_fitdash_sources") : src.index("def recompute")]
+        self.assertIn("load_sources_via_mcp", loader)
+        self.assertNotIn("load_health_cache", loader)
+        self.assertNotIn("list_sessions", loader)
+        self.assertNotIn("load_gig_inbox", loader)
 
 
 if __name__ == "__main__":

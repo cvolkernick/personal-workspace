@@ -564,6 +564,6 @@ class GuardrailMarkup(unittest.TestCase):
         self.assertIn("/app.js?v=fiber-sugar-1", sw)
         self.assertNotIn("/app.js?v=weekly-review-1033-1", html)
         self.assertNotIn("/app.js?v=weekly-review-1033-1", sw)
-        self.assertIn("/styles.css?v=quest-tab-1", html)
-        self.assertIn("/styles.css?v=quest-tab-1", sw)
+        self.assertIn("/styles.css?v=fiber-sugar-1", html)
+        self.assertIn("/styles.css?v=fiber-sugar-1", sw)
         self.assertIn("/history-sets.js?v=lift-rx-1", sw)

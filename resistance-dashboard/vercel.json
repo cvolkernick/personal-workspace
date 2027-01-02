@@ -173,6 +173,10 @@
       "destination": "/api/dashboard?_r=lifequest"
     },
     {
+      "source": "/lifequest",
+      "destination": "/lifequest.html"
+    },
+    {
       "source": "/api/phase-barometer",
       "destination": "/api/dashboard?_r=phase_barometer"
     },

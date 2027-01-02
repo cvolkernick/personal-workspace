@@ -201,7 +201,7 @@ class CacheAndHobbyLock(unittest.TestCase):
         self.assertNotIn("fitdash-shell-v114", SW)
         self.assertNotIn("fitdash-shell-v111", SW)
         self.assertNotIn("fitdash-shell-v107", SW)
-        self.assertIn("/styles.css?v=quest-tab-1", SW)
+        self.assertIn("/styles.css?v=fiber-sugar-1", SW)
         self.assertNotIn("/styles.css?v=recipes-dish-1", SW)
         self.assertNotIn("/styles.css?v=meal-carousel-fill-3", SW)
         self.assertNotIn("bottle-charge-3", HTML)

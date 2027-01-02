@@ -97,8 +97,8 @@ class TodayMacroBarTests(unittest.TestCase):
 
     def test_shell_cache_and_pins(self):
         self.assertIn('const CACHE = "fitdash-shell-v201"', SW)
-        self.assertIn("/styles.css?v=quest-tab-1", HTML)
-        self.assertIn("/styles.css?v=quest-tab-1", SW)
+        self.assertIn("/styles.css?v=fiber-sugar-1", HTML)
+        self.assertIn("/styles.css?v=fiber-sugar-1", SW)
         self.assertIn("/app.js?v=fiber-sugar-1", HTML)
         self.assertIn("/app.js?v=fiber-sugar-1", SW)
         self.assertIn("/body-fat-series.js?v=bf-band-75-125-1", HTML)

@@ -79,6 +79,7 @@
   }
 
   function gigFreshness(gig) {
+    if (gig && gig.lock_reason) return gig.lock_reason;
     if (!gig || gig.needs_data) return "Gig data: needs data";
     const bits = [];
     if (gig.avg_as_of) bits.push("as of " + gig.avg_as_of);
@@ -146,10 +147,45 @@
     }
   }
 
-  window.FitDashLifeQuest = { render, load };
+  function showGate(message) {
+    const gate = $("auth-gate");
+    const shell = $("lifequest-shell");
+    if (gate) gate.hidden = false;
+    if (shell) shell.hidden = true;
+    const err = $("auth-gate-error");
+    if (err && message) err.textContent = message;
+  }
+
+  function showShell() {
+    const gate = $("auth-gate");
+    const shell = $("lifequest-shell");
+    if (gate) gate.hidden = true;
+    if (shell) shell.hidden = false;
+  }
+
+  async function boot() {
+    if (!$("auth-gate")) {
+      load();
+      return;
+    }
+    try {
+      const res = await fetch("/api/auth/status", { cache: "no-store", credentials: "same-origin" });
+      const st = await res.json();
+      if (st.auth_required && !st.authenticated) {
+        showGate();
+        return;
+      }
+      showShell();
+      load();
+    } catch (err) {
+      showGate(err && err.message ? err.message : "Auth check failed");
+    }
+  }
+
+  window.FitDashLifeQuest = { render, load, boot };
   if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", load);
+    document.addEventListener("DOMContentLoaded", boot);
   } else {
-    load();
+    boot();
   }
 })();

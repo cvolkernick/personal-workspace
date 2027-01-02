@@ -39,7 +39,7 @@ class ManualLogLastPerfContract(unittest.TestCase):
         self.assertIn('const CACHE = "fitdash-shell-v201"', sw)
         self.assertNotIn("fitdash-shell-v124", sw)
         self.assertNotIn("fitdash-shell-v116", sw)
-        self.assertIn("/styles.css?v=quest-tab-1", HTML)
+        self.assertIn("/styles.css?v=fiber-sugar-1", HTML)
         self.assertNotIn("/styles.css?v=pace-rows-650-1", HTML)
         self.assertNotIn("function logPlanToForm", JS)
         self.assertIn("function applyManualLogPlanPrefill", JS)

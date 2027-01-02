@@ -4238,7 +4238,6 @@ body.m-shell .quest-card {
 
 .mobile-tabbar {
   display: none;
-  flex-wrap: nowrap;
 }
 
 .mobile-only-card {
@@ -4316,7 +4315,6 @@ body.m-shell [data-m-panel] {
 }
 
 body.m-shell[data-m-active="today"] [data-m-panel="today"],
-body.m-shell[data-m-active="quest"] [data-m-panel="quest"],
 body.m-shell[data-m-active="log"] [data-m-panel="log"],
 body.m-shell[data-m-active="trends"] [data-m-panel="trends"],
 body.m-shell[data-m-active="kitchen"] [data-m-panel="kitchen"],
@@ -4499,10 +4497,6 @@ body.m-shell #alerts {
     backdrop-filter: blur(12px);
     -webkit-backdrop-filter: blur(12px);
     transform: none;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    overflow-y: hidden;
-    -webkit-overflow-scrolling: touch;
   }
 
   body.m-shell .mobile-tabbar .tab-btn {
@@ -4591,18 +4585,12 @@ body.m-shell #alerts {
     box-shadow: none;
     backdrop-filter: blur(12px);
     -webkit-backdrop-filter: blur(12px);
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    overflow-y: hidden;
-    -webkit-overflow-scrolling: touch;
   }
 
   body.m-shell .mobile-tabbar .tab-btn {
-    flex: 1 0 auto;
     flex-direction: column;
-    min-width: 3.35rem;
     min-height: 48px;
-    padding: 0.35rem 0.2rem;
+    padding: 0.35rem 0.15rem;
     font-size: 0.65rem;
     border: none;
   }

@@ -52,8 +52,8 @@ class GuardrailEqualWidthTest(unittest.TestCase):
 
     def test_pins(self):
         self.assertIn('const CACHE = "fitdash-shell-v201"', SW)
-        self.assertIn("/styles.css?v=quest-tab-1", HTML)
-        self.assertIn("/styles.css?v=quest-tab-1", SW)
+        self.assertIn("/styles.css?v=fiber-sugar-1", HTML)
+        self.assertIn("/styles.css?v=fiber-sugar-1", SW)
 
 
 if __name__ == "__main__":

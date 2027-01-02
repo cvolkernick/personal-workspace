@@ -36,8 +36,8 @@
     "v": "phase-check-1"
   },
   "styles.css": {
-    "sha256": "c5beb26147d7419e27001b7a05acc56098e8021a47535b89c6aca96fc7c50f33",
-    "v": "quest-tab-1"
+    "sha256": "37202225491f262898328e6ac2365f5af04ef5a56892acd9aa6c7516ada2287d",
+    "v": "fiber-sugar-1"
   },
   "supergrok.js": {
     "sha256": "a8305965e54ca1659362eb7169fe7b0a61cd9579f4ccbf746ae3f0f2f4018139",
@@ -66,13 +66,5 @@
   "recipe-import.css": {
     "sha256": "44904317446718cf3f9e001bf2dde4a4b18b5b85835e99fe518a358d59cecae6",
     "v": "recipe-import-ui-4"
-  },
-  "lifequest.js": {
-    "sha256": "ffa7445c70eaae898034c49243794dcf8c9f75a754170c47ba7b6ed1e915103c",
-    "v": "lifequest-2"
-  },
-  "lifequest.css": {
-    "sha256": "c6c3e9f4be7522a896471b3e061c3502b12e84df89483c89b3050802723228e3",
-    "v": "lifequest-2"
   }
 }
