@@ -1,0 +1,27 @@
+/* Life Quest pilot — Today view. Read-only cards; no mark-done controls. */
+.lq-card { margin-top: 1rem; }
+.lq-head { display: flex; justify-content: space-between; gap: 0.75rem; align-items: flex-start; flex-wrap: wrap; }
+.lq-head h2 { margin: 0; }
+.lq-xp { font-size: 1.35rem; font-weight: 650; }
+.lq-bar { height: 0.55rem; background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 99px; overflow: hidden; margin: 0.45rem 0 0.2rem; }
+.lq-bar > span { display: block; height: 100%; background: var(--accent-2); }
+.lq-campaigns { display: grid; grid-template-columns: 1fr; gap: 0.75rem; margin-top: 0.85rem; }
+@media (min-width: 721px) {
+  .lq-campaigns { grid-template-columns: 1fr 1fr; }
+}
+.lq-block h3 { margin: 0.85rem 0 0.4rem; font-size: 0.95rem; }
+.lq-list { display: grid; gap: 0.45rem; }
+.lq-quest, .lq-badge, .lq-boss {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0.55rem 0.7rem;
+}
+.lq-quest.is-done, .lq-badge.is-unlocked { border-color: var(--accent-2); }
+.lq-quest.is-locked, .lq-badge.is-locked, .lq-boss.is-locked { opacity: 0.92; }
+.lq-title { font-weight: 600; }
+.lq-meta { color: var(--muted); font-size: 0.8rem; margin-top: 0.15rem; }
+.lq-lock { color: var(--warn); font-size: 0.8rem; margin-top: 0.2rem; }
+.lq-badges { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 0.45rem; }
+.lq-ramp { width: 100%; border-collapse: collapse; font-size: 0.82rem; margin-top: 0.4rem; }
+.lq-ramp th, .lq-ramp td { text-align: left; padding: 0.25rem 0.35rem; border-bottom: 1px solid var(--border); }

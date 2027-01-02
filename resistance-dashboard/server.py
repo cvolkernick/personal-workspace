@@ -2948,6 +2948,18 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             except Exception as e:  # noqa: BLE001
                 self._send_json({"ok": False, "error": str(e)}, status=500)
             return
+        if parsed.path == "/api/lifequest":
+            user = self._require_user()
+            if user is None and _auth_required():
+                return
+            try:
+                uid = (user or {}).get("user_id") or ""
+                from rt_dashboard.lifequest import build_lifequest_view
+
+                self._send_json({"ok": True, "lifequest": build_lifequest_view(str(uid or ""))})
+            except Exception as e:  # noqa: BLE001
+                self._send_json({"ok": False, "error": str(e)}, status=500)
+            return
         if parsed.path == "/api/hsa":
             user = self._require_user()
             if user is None and _auth_required():
@@ -3344,6 +3356,9 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             return
         parsed = urlparse(self.path)
         if parsed.path == "/api/training-log.pdf":
+            self._send_json({"ok": False, "error": "method_not_allowed"}, status=405)
+            return
+        if parsed.path == "/api/lifequest":
             self._send_json({"ok": False, "error": "method_not_allowed"}, status=405)
             return
         # Gate all personal POST APIs. Inventory stock also accepts a

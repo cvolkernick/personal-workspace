@@ -169,6 +169,10 @@
       "destination": "/api/dashboard?_r=hsa"
     },
     {
+      "source": "/api/lifequest",
+      "destination": "/api/dashboard?_r=lifequest"
+    },
+    {
       "source": "/api/phase-barometer",
       "destination": "/api/dashboard?_r=phase_barometer"
     },

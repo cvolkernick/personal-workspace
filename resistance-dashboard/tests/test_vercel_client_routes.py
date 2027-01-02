@@ -109,6 +109,9 @@ class ClientRouteLayout(unittest.TestCase):
         self.assertIn("/api/hsa", raw)
         self.assertIn("/api/dashboard?_r=hsa", raw)
         self.assertNotIn("api/hsa.py", raw)
+        self.assertIn("/api/lifequest", raw)
+        self.assertIn("/api/dashboard?_r=lifequest", raw)
+        self.assertNotIn("api/lifequest.py", raw)
         self.assertFalse((ROOT / "api" / "hsa.py").exists())
         self.assertFalse((ROOT / "api" / "labs.py").exists())
         self.assertFalse((ROOT / "api" / "labs").is_dir())
@@ -199,6 +202,7 @@ class CookieLessClientRoutes(unittest.TestCase):
                 "agent_today",
                 "labs",
                 "hsa",
+                "lifequest",
                 "restock",
                 "training_log_pdf",
             ):
@@ -222,6 +226,7 @@ class CookieLessClientRoutes(unittest.TestCase):
                 ("/api/agent/today", "agent_today"),
                 ("/api/labs", "labs"),
                 ("/api/hsa", "hsa"),
+                ("/api/lifequest", "lifequest"),
                 ("/api/restock", "restock"),
                 ("/api/training-log.pdf", "training_log_pdf"),
             )
