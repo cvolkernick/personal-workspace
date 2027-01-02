@@ -131,3 +131,7 @@ by the read agent token:
 | `get_recent_food_logs(days=3, limit=60)` | `days`: int `1`–`30` (default `3`); `limit`: int `1`–`200` (default `60`) | Meal-level food logs for the last `days` days (`GET /api/agent/logs`), newest first, capped at `limit` entries (date, time, name, meal type, calories, protein/carbs/fat, serving label). |
 | `get_recent_workouts(days=14, limit=10)` | `days`: int `1`–`92` (default `14`); `limit`: int `1`–`50` (default `10`) | Logged workout sessions for the last `days` days (`GET /api/agent/logs`), newest first, capped at `limit` sessions (date, session type, volume, and per-exercise sets). |
 | `get_steps_history(weeks=8, end_date=None)` | `weeks`: int `1`–`13` (default `8`); `end_date`: optional `YYYY-MM-DD` (default `None`, today ET) | Daily steps (`null` = not logged), 7-day rolling average, Mon–Sun weekly averages matching the coach card, step target, and coverage (`GET /api/agent/steps_history`). |
+| `fitdash_logs(from_date?, to_date?)` | `from_date` / `to_date`: optional `YYYY-MM-DD` (default last 7 days, max 92) | Food logs and workout sessions. Read-only `GET /api/agent/logs`. |
+| `get_sleep_history(from_date?, to_date?)` | same date window | Nightly sleep hours. Read-only `GET /api/agent/sleep_history`. |
+| `get_workout_plans(from_date?, to_date?)` | same date window | Stored workout plans only; does not generate. Read-only `GET /api/agent/workout_plans`. |
+| `get_labs()` | *(none)* | Current lab panels. Read-only `GET /api/agent/labs`. |

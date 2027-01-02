@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0f1419" />
+    <title>Life Quest</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/styles.css?v=fiber-sugar-1" />
+    <link rel="stylesheet" href="/lifequest.css?v=lifequest-3" />
+    <script src="/lifequest.js?v=lifequest-3" defer></script>
+  </head>
+  <body>
+    <div id="auth-gate" class="auth-gate">
+      <div class="auth-gate-bg" aria-hidden="true"></div>
+      <div class="auth-gate-card">
+        <div class="auth-gate-brand">
+          <div class="auth-gate-mark" aria-hidden="true">★</div>
+          <h1>Life Quest</h1>
+          <p class="auth-gate-tagline">
+            The $150 Road and Iron Body — locked to your Google account.
+          </p>
+        </div>
+        <p class="auth-gate-error" id="auth-gate-error" role="alert"></p>
+        <a class="btn primary auth-login-btn" id="btn-login" href="/api/auth/google/start">
+          Sign in with Google
+        </a>
+        <p class="auth-gate-note">
+          Uses the same Google sign-in and session as FitDash.
+        </p>
+      </div>
+    </div>
+
+    <div class="wrap lq-page" id="lifequest-shell" hidden>
+      <header class="app-header">
+        <div>
+          <h1>Life Quest</h1>
+          <p class="header-sub">The $150 Road and Iron Body. XP comes from verified results only.</p>
+        </div>
+        <div class="actions">
+          <a class="btn" id="btn-logout" href="/api/auth/logout">Sign out</a>
+        </div>
+      </header>
+
+      <section class="card lq-card" id="lifequest-section" aria-label="Life Quest">
+        <h2>Life Quest</h2>
+        <p class="muted" style="margin: 0.25rem 0 0; font-size: 0.82rem">The $150 Road and Iron Body. XP comes from verified results only.</p>
+        <div id="lifequest-body"><p class="muted">Loading Life Quest…</p></div>
+      </section>
+    </div>
+  </body>
+</html>

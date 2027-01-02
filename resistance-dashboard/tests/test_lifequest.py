@@ -30,7 +30,8 @@ from rt_dashboard.lifequest import (  # noqa: E402
 from rt_dashboard.lifequest_store import load_badges, load_ledger  # noqa: E402
 
 FIX = ROOT / "tests" / "fixtures" / "lifequest"
-HTML = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
+HTML = (ROOT / "static" / "lifequest.html").read_text(encoding="utf-8")
+FITDASH_HTML = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
 JS = (ROOT / "static" / "lifequest.js").read_text(encoding="utf-8")
 SERVER = (ROOT / "server.py").read_text(encoding="utf-8")
 UTIL = (ROOT / "api" / "workout" / "_util.py").read_text(encoding="utf-8")
@@ -338,7 +339,11 @@ class TestViewAndApiGuards(unittest.TestCase):
         self.assertNotIn("<button", JS.lower())
         self.assertNotIn("onclick", JS.lower())
         self.assertNotIn("Mark done", JS)
-        section = HTML[HTML.find('id="lifequest-section"') : HTML.find('id="today-hub"')]
+        start = HTML.find('id="lifequest-section"')
+        end = HTML.find("</section>", start)
+        section = HTML[start:end]
+        self.assertNotIn("lifequest-section", FITDASH_HTML)
+        self.assertNotIn('data-m-tab="quest"', FITDASH_HTML)
         self.assertNotIn("Fleet", section)
         self.assertNotIn("mark done", section.lower())
 
@@ -358,6 +363,7 @@ class TestViewAndApiGuards(unittest.TestCase):
             (ROOT / "rt_dashboard" / "lifequest.py").read_text()
             + JS
             + HTML[HTML.find("lifequest-section") : HTML.find("lifequest-section") + 800]
+            + FITDASH_HTML
         )
         self.assertNotIn("Classic Holdings", blob)
         self.assertNotIn("Goal 1", blob)

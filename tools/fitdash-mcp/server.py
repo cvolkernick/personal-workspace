@@ -249,6 +249,53 @@ def fitdash_grocery(week: Optional[str] = None, venue: Optional[str] = None) -> 
 
 
 @mcp.tool()
+def fitdash_logs(from_date: Optional[str] = None, to_date: Optional[str] = None) -> dict:
+    """Food logs and workout sessions between from_date and to_date (YYYY-MM-DD;
+    default last 7 days, max 92). Read-only GET /api/agent/logs. Writes nothing."""
+    f, t = _check_date("from_date", from_date), _check_date("to_date", to_date)
+    if f and t and f > t:
+        raise FitDashError("from_date must be on or before to_date")
+    params = {}
+    if f:
+        params["from"] = f
+    if t:
+        params["to"] = t
+    return _get("/api/agent/logs", params or None)
+
+
+@mcp.tool()
+def get_sleep_history(from_date: Optional[str] = None, to_date: Optional[str] = None) -> dict:
+    """Nightly sleep hours between from_date and to_date (YYYY-MM-DD; default last
+    7 days, max 92). Read-only GET /api/agent/sleep_history. Writes nothing."""
+    f, t = _check_date("from_date", from_date), _check_date("to_date", to_date)
+    params = {}
+    if f:
+        params["from"] = f
+    if t:
+        params["to"] = t
+    return _get("/api/agent/sleep_history", params or None)
+
+
+@mcp.tool()
+def get_workout_plans(from_date: Optional[str] = None, to_date: Optional[str] = None) -> dict:
+    """Stored workout plans between from_date and to_date (YYYY-MM-DD; default last
+    7 days, max 92). Does not generate a plan. Read-only GET /api/agent/workout_plans."""
+    f, t = _check_date("from_date", from_date), _check_date("to_date", to_date)
+    params = {}
+    if f:
+        params["from"] = f
+    if t:
+        params["to"] = t
+    return _get("/api/agent/workout_plans", params or None)
+
+
+@mcp.tool()
+def get_labs() -> dict:
+    """Current FitDash lab panels. Read-only GET /api/agent/labs. Writes nothing."""
+    return _get("/api/agent/labs")
+
+
+@mcp.tool()
 def fitdash_weight(from_date: Optional[str] = None, to_date: Optional[str] = None) -> dict:
     """Daily weigh-ins between from_date and to_date (YYYY-MM-DD; default last 7 days, max 92 days):
     date, weight_lb, and source when the sample has one. One row per day; the first sample listed that

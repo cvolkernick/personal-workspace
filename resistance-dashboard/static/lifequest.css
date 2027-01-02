@@ -1,4 +1,5 @@
-/* Life Quest pilot — Today view. Read-only cards; no mark-done controls. */
+/* Life Quest standalone page. Read-only cards; no mark-done controls. */
+.lq-page { max-width: 720px; margin: 0 auto; padding: 0.85rem 0.85rem 2rem; }
 .lq-card { margin-top: 1rem; }
 .lq-head { display: flex; justify-content: space-between; gap: 0.75rem; align-items: flex-start; flex-wrap: wrap; }
 .lq-head h2 { margin: 0; }
@@ -8,6 +9,12 @@
 .lq-campaigns { display: grid; grid-template-columns: 1fr; gap: 0.75rem; margin-top: 0.85rem; }
 @media (min-width: 721px) {
   .lq-campaigns { grid-template-columns: 1fr 1fr; }
+}
+.lq-campaign {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0.7rem 0.8rem;
 }
 .lq-block h3 { margin: 0.85rem 0 0.4rem; font-size: 0.95rem; }
 .lq-list { display: grid; gap: 0.45rem; }
@@ -25,3 +32,4 @@
 .lq-badges { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 0.45rem; }
 .lq-ramp { width: 100%; border-collapse: collapse; font-size: 0.82rem; margin-top: 0.4rem; }
 .lq-ramp th, .lq-ramp td { text-align: left; padding: 0.25rem 0.35rem; border-bottom: 1px solid var(--border); }
+.lq-gig-freshness { margin: 0.35rem 0 0; }
