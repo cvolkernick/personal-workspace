@@ -72,6 +72,7 @@ DEFAULT_MEAL_SHARE = 0.30
 SCALE_MIN = 0.5
 SCALE_MAX = 2.0
 COMPONENT_TRIM = 0.25
+DAILY_SUGAR_FLAG_G = 50.0
 
 # Volume / count → grams. Water-like density unless a food override matches.
 _UNIT_GRAMS = {
@@ -1618,16 +1619,7 @@ def _meal_budget(targets: dict, slot: str = "") -> dict:
     return out
 
 
-def fit_lines_to_targets(
-    lines: Sequence[dict],
-    targets: dict,
-    *,
-    yield_servings: float = 1.0,
-    slot: str = "",
-) -> Tuple[List[dict], List[dict]]:
-    """Scale portions toward the live meal budget. Records what changed."""
-    budget = _meal_budget(targets, slot)
-    preview = compute_preview_macros(lines, yield_servings)
+def _compute_fit_scale(preview: dict, budget: dict) -> float:
     protein = preview["macros_per_serving"].get("protein_g")
     kcal = preview["macros_per_serving"].get("calories")
     factor = 1.0
@@ -1639,7 +1631,44 @@ def fit_lines_to_targets(
         factor = float(budget["protein_g"]) / float(protein)
     elif kcal and budget.get("calories"):
         factor = float(budget["calories"]) / float(kcal)
-    factor = max(SCALE_MIN, min(SCALE_MAX, factor))
+    return max(SCALE_MIN, min(SCALE_MAX, factor))
+
+
+def _preview_fit_display(
+    as_written: dict,
+    fitted_macros: dict,
+    targets: dict,
+    changes: Sequence[dict],
+    *,
+    slot: str = "",
+) -> dict:
+    """Read-only display metadata for the preview (never alters fitting)."""
+    budget = _meal_budget(targets, slot)
+    raw_factor = _compute_fit_scale(as_written, budget)
+    applied_factor = 1.0 if abs(raw_factor - 1.0) <= 0.02 else round(raw_factor, 2)
+    fitted_sugar = (fitted_macros.get("macros_per_serving") or {}).get("sugar_g")
+    sugar_over_50 = fitted_sugar is not None and float(fitted_sugar) > DAILY_SUGAR_FLAG_G
+    return {
+        "scale_factor": applied_factor,
+        "slot": slot or None,
+        "meal_share": budget["share"],
+        "trimmed": any("lower " in str(c.get("reason") or "") for c in (changes or ())),
+        "sugar_over_daily_flag": sugar_over_50,
+        "sugar_flag_limit_g": DAILY_SUGAR_FLAG_G,
+    }
+
+
+def fit_lines_to_targets(
+    lines: Sequence[dict],
+    targets: dict,
+    *,
+    yield_servings: float = 1.0,
+    slot: str = "",
+) -> Tuple[List[dict], List[dict]]:
+    """Scale portions toward the live meal budget. Records what changed."""
+    budget = _meal_budget(targets, slot)
+    preview = compute_preview_macros(lines, yield_servings)
+    factor = _compute_fit_scale(preview, budget)
     changes: List[dict] = []
     fitted: List[dict] = []
     for line in lines:
@@ -2082,9 +2111,11 @@ def build_preview(
     )
     yld = float(parsed.get("yield_servings") or 1.0) or 1.0
     slot = str(payload.get("slot") or payload.get("meal_slot") or "")
+    as_written = compute_preview_macros(lines, yld)
     fitted, changes = fit_lines_to_targets(lines, targets, yield_servings=yld, slot=slot)
     macros = compute_preview_macros(fitted, yld)
     day = fiber_sugar_day_check(macros["macros_per_serving"], targets)
+    fit_display = _preview_fit_display(as_written, macros, targets, changes, slot=slot)
     now = _iso_now()
     if not import_id:
         import_id = _new_id()
@@ -2094,6 +2125,8 @@ def build_preview(
         "yield_servings": yld,
         "instructions": list(parsed.get("instructions") or []),
         "ingredients": macros["ingredients"],
+        "as_written_macros_per_serving": as_written["macros_per_serving"],
+        "as_written_macros_batch": as_written["macros_batch"],
         "macros_per_serving": macros["macros_per_serving"],
         "macros_batch": macros["macros_batch"],
         "missing_macros": macros["missing_macros"],
@@ -2101,6 +2134,7 @@ def build_preview(
         "incomplete": bool(macros.get("incomplete")),
         "estimated": macros["estimated"],
         "changes": changes,
+        "fit": fit_display,
         "targets": {
             "calories": targets["calories"],
             "protein_g": targets["protein_g"],
@@ -2196,14 +2230,18 @@ def _preview_from_edits(uid, payload, inv, targets, store, foods, usda_search) -
     )
     yld = _as_float(payload.get("yield_servings")) or 1.0
     slot = str(payload.get("slot") or payload.get("meal_slot") or "")
+    as_written = compute_preview_macros(lines, yld)
     fitted, changes = fit_lines_to_targets(lines, targets, yield_servings=yld, slot=slot)
     macros = compute_preview_macros(fitted, yld)
+    fit_display = _preview_fit_display(as_written, macros, targets, changes, slot=slot)
     preview = {
         "import_id": import_id or _new_id(),
         "name": str(payload.get("name") or "Imported recipe"),
         "yield_servings": yld,
         "instructions": list(payload.get("instructions") or []),
         "ingredients": macros["ingredients"],
+        "as_written_macros_per_serving": as_written["macros_per_serving"],
+        "as_written_macros_batch": as_written["macros_batch"],
         "macros_per_serving": macros["macros_per_serving"],
         "macros_batch": macros["macros_batch"],
         "missing_macros": macros["missing_macros"],
@@ -2211,6 +2249,7 @@ def _preview_from_edits(uid, payload, inv, targets, store, foods, usda_search) -
         "incomplete": bool(macros.get("incomplete")),
         "estimated": macros["estimated"],
         "changes": changes,
+        "fit": fit_display,
         "targets": {
             "calories": targets["calories"],
             "protein_g": targets["protein_g"],

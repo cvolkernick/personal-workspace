@@ -61,9 +61,17 @@
 .ri-method summary span { font-weight:400; }
 .ri-nutrition { width:100%; border-collapse:collapse; font-size:.85rem; font-variant-numeric:tabular-nums; background:var(--bg); border:1px solid var(--border); border-radius:10px; overflow:hidden; }
 .ri-nutrition th,.ri-nutrition td { padding:.48rem .55rem; text-align:right; border-bottom:1px solid var(--border); }
-.ri-nutrition thead th { color:var(--muted); font-size:.74rem; font-weight:600; background:var(--bg-elevated); }
-.ri-nutrition th:first-child { text-align:left; font-weight:500; }
+.ri-nutrition thead th { color:var(--muted); font-size:.74rem; font-weight:600; background:var(--bg-elevated); vertical-align:top; }
+.ri-nutrition th:first-child { text-align:left; font-weight:500; width:26%; }
+.ri-nutrition th:nth-child(2) { width:22%; }
+.ri-nutrition th:nth-child(3) { width:30%; }
+.ri-nutrition th:nth-child(4) { width:22%; }
 .ri-nutrition tbody tr:last-child>* { border-bottom:0; }
+.ri-col-sub { display:block; font-size:.66rem; font-weight:450; color:var(--muted); line-height:1.25; margin-top:.12rem; }
+.ri-fit-label { color:var(--accent); font-weight:550; }
+.ri-sugar-flag { margin:0 0 .55rem; padding:.55rem .65rem; border:1px solid rgba(240,180,41,.65); background:rgba(240,180,41,.11); border-radius:10px; font-size:.8rem; line-height:1.35; }
+.ri-sugar-flag strong { color:var(--warn); }
+.ri-sugar-over { color:var(--warn); font-weight:650; }
 .ri-dot { display:inline-block; width:7px; height:7px; border-radius:50%; margin-right:.45rem; }
 .ri-dot.kcal { background:var(--accent-2); } .ri-dot.protein { background:#f0c14d; } .ri-dot.carbs { background:#6db7f5; } .ri-dot.fat { background:#d0a4ff; } .ri-dot.fiber { background:#7dce91; } .ri-dot.sugar { background:#f0b27a; }
 .ri-fit { margin-top:1rem; padding:.75rem; border:1px solid var(--border); border-radius:10px; background:var(--bg); }
@@ -89,7 +97,7 @@
 .ri-meta label { min-width:0; }
 #recipes-section, #recipes-card, .ri-panel, .ri-ing, .ri-meta, .ri-preview-grid, .ri-ingredients, .ri-summary { max-width:100%; min-width:0; }
 .ri-ing-name, .ri-meta input, .ri-url, .ri-alert p, .ri-hint, .ri-ing-note, .ri-pantry, .ri-status,
-.ri-missing, .ri-missing li, .ri-method, .ri-method li, .ri-method ol, .ri-heading, .ri-subhead { overflow-wrap:anywhere; word-break:break-word; }
+.ri-missing, .ri-missing li, .ri-method, .ri-method li, .ri-method ol, .ri-heading, .ri-subhead, .ri-fit-label, .ri-sugar-flag { overflow-wrap:anywhere; word-break:break-word; }
 .ri-meta input, .ri-ing-name { width:100%; box-sizing:border-box; }
 .ri-nutrition { table-layout:fixed; }
 .ri-nutrition th, .ri-nutrition td { overflow-wrap:anywhere; }
@@ -108,6 +116,9 @@
  .ri-final-actions { display:grid; grid-template-columns:1fr 2fr; }
  .ri-heading>span { white-space:normal; }
  .ri-upload-icon { width:16px; flex:none; }
+ .ri-nutrition th,.ri-nutrition td { padding:.42rem .35rem; font-size:.78rem; }
+ .ri-nutrition thead th { font-size:.7rem; }
+ .ri-col-sub { font-size:.62rem; }
 }
 @media(min-width:721px) {
  .ri-meta { grid-template-columns:1fr 1.35fr 190px; }
