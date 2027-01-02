@@ -10,8 +10,8 @@ directly.
 | Tool | Returns |
 |------|---------|
 | `get_gig_daily(start, end)` | Per-day rows with `uber`, `lyft`, `grubhub`, `instacart`, `total`. Missing source columns are `null`, never `0`. Range max 92 days. |
-| `get_gig_average(window_days=28)` | `avg`, per-source averages, and `as_of`. |
-| `get_gig_week(week_start)` | Weekly total, days covered, and `as_of`. |
+| `get_gig_average(window_days=28)` | Producer `gig_daily_avg.json` wins: `avg_28d`, `lyft_28d_avg`, `grubhub_28d_avg`, `instacart_28d_avg`, `avg_7d`, `avg_90d`, `window_start`, `window_end`, `target`, full `as_of`. `uber` is null unless `uber_28d_avg` exists. CSV fallback only when the JSON is missing (`source=computed_from_csv`). |
+| `get_gig_week(week_start)` | Weekly file wins. Filenames may use a short end date (`_to_12-27`) or a full end date (`_to_2026-12-27`). Total is `week.combined`. CSV fallback only when no weekly file exists (`source=daily_csv`). |
 
 ## Data paths
 

@@ -135,6 +135,49 @@ def as_float(value: Any) -> Optional[float]:
         return None
     if isinstance(value, (int, float)):
         return float(value)
+    if isinstance(value, dict):
+        return coerce_number(value)
+    text = str(value).strip()
+    if text == "":
+        return None
+    try:
+        return float(text)
+    except (TypeError, ValueError):
+        return None
+
+
+def coerce_number(value: Any) -> Optional[float]:
+    """Accept a plain number or a small producer dict."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, dict):
+        for key in (
+            "combined",
+            "amount",
+            "total",
+            "value",
+            "usd",
+            "payout",
+            "avg",
+            "actual",
+            "per_day",
+        ):
+            if key in value:
+                found = coerce_number(value.get(key))
+                if found is not None:
+                    return found
+        nums = []
+        for item in value.values():
+            if isinstance(item, (dict, list, bool)) or item is None:
+                continue
+            num = as_float(item) if not isinstance(item, dict) else None
+            if num is not None:
+                nums.append(num)
+        if len(nums) == 1:
+            return nums[0]
+        return None
     text = str(value).strip()
     if text == "":
         return None
@@ -216,29 +259,6 @@ def _pick_number(payload: dict, keys: Sequence[str]) -> Optional[float]:
     return None
 
 
-def _source_avg_from_payload(payload: dict, source: str, window_days: int) -> Optional[float]:
-    nested = payload.get("sources") if isinstance(payload.get("sources"), dict) else {}
-    per = payload.get("per_source") if isinstance(payload.get("per_source"), dict) else {}
-    keys = (
-        f"{source}_avg_{window_days}d",
-        f"avg_{window_days}d_{source}",
-        f"{source}_{window_days}d",
-        f"{source}_avg",
-        source,
-    )
-    for blob in (payload, nested, per):
-        if not isinstance(blob, dict):
-            continue
-        found = _pick_number(blob, keys)
-        if found is not None:
-            return found
-        if source in blob and not isinstance(blob.get(source), dict):
-            found = as_float(blob.get(source))
-            if found is not None:
-                return found
-    return None
-
-
 def _mean(values: Iterable[Optional[float]]) -> Optional[float]:
     nums = [float(v) for v in values if v is not None]
     if not nums:
@@ -296,6 +316,22 @@ def get_gig_daily(start: Any, end: Any) -> dict:
     }
 
 
+def _json_as_of(payload: dict) -> Optional[str]:
+    raw = payload.get("as_of") or payload.get("date") or payload.get("asof")
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    return text or None
+
+
+def _avg_key_for_window(window: int) -> str:
+    return f"avg_{window}d"
+
+
+def _source_avg_key(source: str, window: int) -> str:
+    return f"{source}_{window}d_avg"
+
+
 def get_gig_average(window_days: Any = 28) -> dict:
     try:
         window = int(window_days)
@@ -311,52 +347,56 @@ def get_gig_average(window_days: Any = 28) -> dict:
         if isinstance(loaded, dict):
             payload = loaded
 
-    table = load_daily_table()
-    rows = table["rows"]
-    last_day = parse_iso(rows[-1]["date"]) if rows else None
+    per_source = {name: None for name in SOURCE_FIELDS}
+    target = None
+    window_start = None
+    window_end = None
+    avg_7d = None
+    avg_90d = None
     as_of = None
     avg = None
+    source = None
     source_file = None
-    per_source = {name: None for name in SOURCE_FIELDS}
+    path = None
 
-    if payload is not None and window == 28:
-        avg = _pick_number(
-            payload,
-            (
-                "avg_28d",
-                "avg",
-                "rolling_28d",
-                "avg28",
-                "twenty_eight_day",
-                "avg_28",
-                "payout_28d",
-                "daily_avg_28",
-            ),
-        )
-        as_of = str(payload.get("as_of") or payload.get("date") or payload.get("asof") or "")[:10] or None
-        source_file = avg_path.name if avg_path is not None else None
+    if payload is not None:
+        # Producer JSON wins. Do not recompute per-source averages from the CSV.
+        avg = coerce_number(payload.get(_avg_key_for_window(window)))
+        if avg is None and window == 28:
+            avg = coerce_number(payload.get("avg_28d"))
+        as_of = _json_as_of(payload)
+        source_file = avg_path.name if avg_path is not None else AVG_NAME
+        path = None if avg_path is None else str(avg_path)
+        source = source_file
+        target = coerce_number(payload.get("target"))
+        window_start = str(payload.get("window_start") or "")[:10] or None
+        window_end = str(payload.get("window_end") or "")[:10] or None
+        avg_7d = coerce_number(payload.get("avg_7d"))
+        avg_90d = coerce_number(payload.get("avg_90d"))
         for name in SOURCE_FIELDS:
-            per_source[name] = _source_avg_from_payload(payload, name, window)
-    elif payload is not None and window == 7:
-        avg = _pick_number(payload, ("avg_7d", "rolling_7d", "avg7", "seven_day", "avg_7", "payout_7d"))
-        as_of = str(payload.get("as_of") or payload.get("date") or payload.get("asof") or "")[:10] or None
-        source_file = avg_path.name if avg_path is not None else None
-        for name in SOURCE_FIELDS:
-            per_source[name] = _source_avg_from_payload(payload, name, window)
-
-    end = parse_iso(as_of) or last_day
-    if end is not None and rows:
-        window_rows = _window_rows(rows, end, window)
-        if avg is None:
+            key = _source_avg_key(name, window)
+            if key in payload:
+                per_source[name] = coerce_number(payload.get(key))
+            else:
+                per_source[name] = None
+    else:
+        table = load_daily_table()
+        rows = table["rows"]
+        last_day = parse_iso(rows[-1]["date"]) if rows else None
+        if last_day is not None and rows:
+            window_rows = _window_rows(rows, last_day, window)
             avg = _mean(row.get("total") for row in window_rows)
-            source_file = source_file or table["source_file"]
-            as_of = as_of or end.isoformat()
-        for name in SOURCE_FIELDS:
-            if per_source[name] is None:
+            as_of = last_day.isoformat()
+            window_end = last_day.isoformat()
+            window_start = (last_day - timedelta(days=window - 1)).isoformat()
+            for name in SOURCE_FIELDS:
                 if name not in table["present_sources"]:
                     per_source[name] = None
                 else:
                     per_source[name] = _mean(row.get(name) for row in window_rows)
+        source = "computed_from_csv"
+        source_file = table["source_file"] if table["path"] else None
+        path = table["path"]
 
     return {
         "ok": True,
@@ -367,11 +407,46 @@ def get_gig_average(window_days: Any = 28) -> dict:
         "grubhub": per_source["grubhub"],
         "instacart": per_source["instacart"],
         "as_of": as_of,
+        "target": target,
+        "window_start": window_start,
+        "window_end": window_end,
+        "source": source,
         "source_file": source_file,
-        "path": None if avg_path is None else str(avg_path),
-        "avg_28d": avg if window == 28 else None,
-        "avg_7d": _pick_number(payload, ("avg_7d",)) if isinstance(payload, dict) else None,
+        "path": path,
+        "avg_28d": avg if window == 28 else (coerce_number(payload.get("avg_28d")) if payload else None),
+        "avg_7d": avg_7d if payload is not None else None,
+        "avg_90d": avg_90d if payload is not None else None,
     }
+
+
+def parse_weekly_filename(filename: str) -> Tuple[Optional[date], Optional[date]]:
+    """Match weekly_gig_actuals_<start>_to_<end>.json, including short end dates."""
+    if not (filename.startswith(WEEKLY_PREFIX) and filename.endswith(".json")):
+        return None, None
+    stem = filename[len(WEEKLY_PREFIX) : -len(".json")]
+    start_s, _, end_s = stem.partition("_to_")
+    start = parse_iso(start_s)
+    end = None
+    if end_s:
+        if parse_iso(end_s) is not None:
+            end = parse_iso(end_s)
+        elif start is not None and len(end_s) == 5 and end_s[2] == "-":
+            try:
+                month = int(end_s[:2])
+                day = int(end_s[3:])
+                year = start.year
+                candidate = date(year, month, day)
+                if candidate < start:
+                    candidate = date(year + 1, month, day)
+                end = candidate
+            except ValueError:
+                end = None
+    return start, end
+
+
+def _week_blob(payload: dict) -> dict:
+    week = payload.get("week")
+    return week if isinstance(week, dict) else payload
 
 
 def _weekly_rows_from_payload(payload: Any, filename: str) -> List[dict]:
@@ -386,29 +461,36 @@ def _weekly_rows_from_payload(payload: Any, filename: str) -> List[dict]:
         items = [payload]
     else:
         return rows
-    stem = filename[len(WEEKLY_PREFIX) : -len(".json")] if filename.startswith(WEEKLY_PREFIX) else ""
-    file_week = parse_iso(stem.split("_to_")[0] if stem else "")
+    file_start, file_end = parse_weekly_filename(filename)
     for item in items:
         if not isinstance(item, dict):
             continue
+        week = _week_blob(item)
         start = (
             parse_iso(item.get("week_start"))
             or parse_iso(item.get("start"))
             or parse_iso(item.get("week_of"))
             or parse_iso(item.get("monday"))
-            or file_week
+            or file_start
         )
-        total = _pick_number(
-            item,
-            ("total", "actual", "actuals", "payout", "earnings", "week_total", "amount"),
-        )
+        total = coerce_number(week.get("combined"))
+        if total is None:
+            total = _pick_number(
+                item,
+                ("total", "actual", "actuals", "payout", "earnings", "week_total", "amount"),
+            )
         if start is None or total is None:
             continue
         start = week_monday(start)
-        as_of = (
-            str(item.get("as_of") or item.get("week_end") or item.get("end") or "")[:10]
-            or (start + timedelta(days=6)).isoformat()
+        end = (
+            parse_iso(item.get("week_end"))
+            or parse_iso(item.get("end"))
+            or file_end
+            or (start + timedelta(days=6))
         )
+        as_of = item.get("as_of") or week.get("as_of") or (end.isoformat() if end else None)
+        if as_of is not None:
+            as_of = str(as_of).strip() or None
         days_covered = item.get("days_covered")
         try:
             days_n = int(days_covered) if days_covered is not None else None
@@ -417,11 +499,21 @@ def _weekly_rows_from_payload(payload: Any, filename: str) -> List[dict]:
         rows.append(
             {
                 "week_start": start.isoformat(),
-                "week_end": (start + timedelta(days=6)).isoformat(),
+                "week_end": end.isoformat() if end else (start + timedelta(days=6)).isoformat(),
                 "total": float(total),
                 "days_covered": days_n,
                 "as_of": as_of,
+                "boundary": item.get("boundary") or week.get("boundary"),
+                "lyft": coerce_number(week.get("lyft")),
+                "grubhub": coerce_number(week.get("grubhub")),
+                "instacart": coerce_number(week.get("instacart")),
+                "doordash": coerce_number(week.get("doordash")),
+                "combined": float(total),
+                "per_day": coerce_number(week.get("per_day")),
+                "run_rate_target": coerce_number(week.get("run_rate_target")),
+                "vs_run_rate": coerce_number(week.get("vs_run_rate")),
                 "source_file": filename,
+                "source": filename,
             }
         )
     return rows
@@ -430,13 +522,17 @@ def _weekly_rows_from_payload(payload: Any, filename: str) -> List[dict]:
 def _weekly_from_files(week_start: date) -> Optional[dict]:
     wanted = week_start.isoformat()
     for path in weekly_files():
+        file_start, _file_end = parse_weekly_filename(path.name)
         try:
             payload = _read_json(path)
         except GigDataError:
             continue
-        for row in _weekly_rows_from_payload(payload, path.name):
+        rows = _weekly_rows_from_payload(payload, path.name)
+        for row in rows:
             if row["week_start"] == wanted:
                 return row
+        if file_start is not None and week_monday(file_start).isoformat() == wanted and rows:
+            return rows[0]
     return None
 
 
@@ -472,11 +568,21 @@ def get_gig_week(week_start: Any) -> dict:
             covered = days_covered
         return {
             "ok": True,
-            "week_start": start.isoformat(),
-            "week_end": week_end.isoformat(),
+            "week_start": official.get("week_start") or start.isoformat(),
+            "week_end": official.get("week_end") or week_end.isoformat(),
             "total": official["total"],
+            "combined": official.get("combined", official["total"]),
             "days_covered": covered,
             "as_of": official.get("as_of") or week_end.isoformat(),
+            "boundary": official.get("boundary"),
+            "lyft": official.get("lyft"),
+            "grubhub": official.get("grubhub"),
+            "instacart": official.get("instacart"),
+            "doordash": official.get("doordash"),
+            "per_day": official.get("per_day"),
+            "run_rate_target": official.get("run_rate_target"),
+            "vs_run_rate": official.get("vs_run_rate"),
+            "source": official.get("source") or official.get("source_file"),
             "source_file": official.get("source_file"),
         }
     return {
@@ -484,8 +590,11 @@ def get_gig_week(week_start: Any) -> dict:
         "week_start": start.isoformat(),
         "week_end": week_end.isoformat(),
         "total": daily_total,
+        "combined": daily_total,
         "days_covered": days_covered,
         "as_of": daily_as_of,
+        "boundary": None,
+        "source": "daily_csv",
         "source_file": CSV_NAME if daily_total is not None or days_covered else None,
     }
 
