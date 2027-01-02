@@ -3,6 +3,7 @@
   "use strict";
 
   var MAX_SCREENSHOT_BYTES = 4 * 1024 * 1024;
+  var DAILY_SUGAR_LIMIT_G = 50;
   var NUTRIENTS = [
     ["calories", "kcal", "kcal", ""],
     ["protein_g", "Protein", "protein", " g"],
@@ -53,6 +54,61 @@
     if (!isFinite(n)) return "—";
     var shown = Math.abs(n - Math.round(n)) < 0.05 ? String(Math.round(n)) : n.toFixed(1);
     return shown + (suffix || "");
+  }
+
+  function formatScaleFactor(value) {
+    if (value == null || value === "") return null;
+    var n = Number(value);
+    if (!isFinite(n) || n <= 0) return null;
+    var rounded = Math.round(n * 10) / 10;
+    var shown = Math.abs(rounded - Math.round(rounded)) < 0.05
+      ? String(Math.round(rounded))
+      : rounded.toFixed(1);
+    return "\u00d7" + shown;
+  }
+
+  function inferScaleFactor(preview) {
+    preview = preview || {};
+    if (preview.fit && preview.fit.scale_factor != null && preview.fit.scale_factor !== "") {
+      var direct = Number(preview.fit.scale_factor);
+      if (isFinite(direct) && direct > 0) return direct;
+    }
+    var changes = Array.isArray(preview.changes) ? preview.changes : [];
+    for (var i = 0; i < changes.length; i += 1) {
+      var c = changes[i];
+      if (c && c.reason === "scaled to live targets" && Number(c.from_g) > 0 && Number(c.to_g) > 0) {
+        return Number(c.to_g) / Number(c.from_g);
+      }
+    }
+    return null;
+  }
+
+  function fittedLabel(preview) {
+    preview = preview || {};
+    var fit = preview.fit || {};
+    var targets = preview.targets || {};
+    var rawSlot = fit.slot != null ? fit.slot : targets.slot;
+    var slot = String(rawSlot || "").trim();
+    var scale = formatScaleFactor(inferScaleFactor(preview));
+    if (scale && slot) return "fitted " + scale + " for " + slot;
+    if (scale) return "fitted " + scale + " for meal";
+    if (slot) return "fitted for " + slot;
+    return "fitted";
+  }
+
+  function fittedSugarFlag(preview) {
+    preview = preview || {};
+    var per = preview.macros_per_serving || {};
+    var raw = per.sugar_g;
+    if (raw == null || raw === "") return null;
+    var sugar = Number(raw);
+    if (!isFinite(sugar)) return null;
+    if (sugar <= DAILY_SUGAR_LIMIT_G) return null;
+    return {
+      sugar_g: sugar,
+      limit_g: DAILY_SUGAR_LIMIT_G,
+      message: "Fitted serving alone has " + formatMacro(sugar, " g") + " sugar \u2014 pushes the day past " + DAILY_SUGAR_LIMIT_G + " g.",
+    };
   }
 
   function lineNeedsCheck(line) {
@@ -155,12 +211,17 @@
   }
 
   function previewEditBody(preview) {
+    preview = preview || {};
+    var fit = preview.fit || {};
+    var targets = preview.targets || {};
+    var slot = fit.slot != null ? fit.slot : targets.slot;
     return {
       import_id: preview.import_id,
       name: preview.name,
       yield_servings: preview.yield_servings,
       instructions: preview.instructions || [],
       source_url: preview.source_url || "",
+      slot: slot || "",
       ingredients: (preview.ingredients || []).map(function (line) {
         return {
           ingredient_id: line.ingredient_id,
@@ -179,9 +240,13 @@
 
   var api = {
     MAX_SCREENSHOT_BYTES: MAX_SCREENSHOT_BYTES,
+    DAILY_SUGAR_LIMIT_G: DAILY_SUGAR_LIMIT_G,
     looksLikeUrl: looksLikeUrl,
     isVideoUrl: isVideoUrl,
     formatMacro: formatMacro,
+    formatScaleFactor: formatScaleFactor,
+    fittedLabel: fittedLabel,
+    fittedSugarFlag: fittedSugarFlag,
     lineNeedsCheck: lineNeedsCheck,
     matchBadge: matchBadge,
     errorMessage: errorMessage,
@@ -480,13 +545,22 @@
         return "<li>" + esc(row.name || row.raw || "Ingredient") + " — " + esc(missingReason(row.reason, row)) + "</li>";
       }).join("") + "</ul></div>";
     }
+    var asWritten = preview.as_written_macros_per_serving || {};
     var per = preview.macros_per_serving || {};
     var batch = preview.macros_batch || {};
+    var fitText = fittedLabel(preview);
+    var sugarFlag = fittedSugarFlag(preview);
     var nutRows = NUTRIENTS.map(function (item) {
+      var key = item[0];
+      var fittedCellCls = (key === "sugar_g" && sugarFlag) ? ' class="ri-sugar-over"' : "";
       return "<tr><th scope=\"row\"><i class=\"ri-dot " + item[2] + "\"></i>" + item[1] + "</th><td>" +
-        esc(formatMacro(per[item[0]], item[3])) + "</td><td>" +
-        esc(formatMacro(batch[item[0]], item[3])) + "</td></tr>";
+        esc(formatMacro(asWritten[key], item[3])) + "</td><td" + fittedCellCls + ">" +
+        esc(formatMacro(per[key], item[3])) + "</td><td>" +
+        esc(formatMacro(batch[key], item[3])) + "</td></tr>";
     }).join("");
+    var sugarFlagHtml = sugarFlag
+      ? '<div class="ri-sugar-flag" role="alert"><strong>High sugar</strong> \u00b7 ' + esc(sugarFlag.message) + "</div>"
+      : "";
     var targets = preview.targets || {};
     var fit = [
       ["calories", "kcal", "fill-kcal", ""],
@@ -536,13 +610,17 @@
       steps.map(function (step) { return "<li>" + esc(step) + "</li>"; }).join("") +
       "</ol></details></div>" +
       '<div class="ri-summary"><div class="ri-subhead"><h4>Nutrition</h4><span class="muted">' +
-      (preview.estimated ? "Includes estimates" : "Per serving and batch") +
+      (preview.estimated ? "Includes estimates" : "Per serving &amp; batch") +
       "</span></div>" +
-      '<table class="ri-nutrition"><thead><tr><th scope="col">Nutrient</th><th scope="col">Per serving</th><th scope="col">Per batch <span class="ri-batch-label">(' +
-      esc(servings) + ")</span></th></tr></thead><tbody>" + nutRows + "</tbody></table>" +
+      sugarFlagHtml +
+      '<table class="ri-nutrition"><thead><tr><th scope="col">Nutrient</th>' +
+      '<th scope="col">As-written<span class="ri-col-sub">per serving</span></th>' +
+      '<th scope="col">Fitted<span class="ri-col-sub ri-fit-label">' + esc(fitText) + "</span></th>" +
+      '<th scope="col">Batch <span class="ri-batch-label">(' + esc(servings) + ')</span><span class="ri-col-sub">fitted</span></th>' +
+      "</tr></thead><tbody>" + nutRows + "</tbody></table>" +
       incomplete +
-      '<div class="ri-fit"><div class="ri-subhead"><h4>fits your targets</h4><span class="muted">Live targets</span></div>' +
-      '<p class="muted ri-hint">One serving compared with daily targets.</p>' + fit + "</div></div></div>" +
+      '<div class="ri-fit"><div class="ri-subhead"><h4>fits your targets</h4><span class="muted">' + esc(fitText) + "</span></div>" +
+      '<p class="muted ri-hint">One fitted serving compared with daily targets.</p>' + fit + "</div></div></div>" +
       '<div class="ri-footer"><p class="ri-pantry">' + pantryNote + "</p>" +
       '<div class="ri-final-actions"><button type="button" data-ri="cancel">Cancel</button>' +
       '<button class="primary" type="button" data-ri="save">Save</button></div></div>' +

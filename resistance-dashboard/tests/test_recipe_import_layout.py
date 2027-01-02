@@ -35,6 +35,10 @@ class RecipeImportLayout(unittest.TestCase):
                 "instructions: [long],"
                 "ingredients: [{name: 'pure vanilla extract', grams_batch: 5, source: 'usda'},"
                 "{name: long, grams_batch: 20, source: 'usda'}],"
+                "as_written_macros_per_serving: {calories: 312, protein_g: 35, carbs_g: 34, fat_g: 4, fiber_g: 2, sugar_g: 36},"
+                "macros_per_serving: {calories: 468, protein_g: 52.5, carbs_g: 51, fat_g: 6, fiber_g: 3, sugar_g: 54},"
+                "macros_batch: {calories: 936, protein_g: 105, carbs_g: 102, fat_g: 12, fiber_g: 6, sugar_g: 108},"
+                "fit: {scale_factor: 1.5, slot: 'breakfast'},"
                 "missing_lines: [{name: long, reason: 'missing_macros'}]"
                 "}));",
             ],

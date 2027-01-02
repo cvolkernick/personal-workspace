@@ -72,6 +72,7 @@ DEFAULT_MEAL_SHARE = 0.30
 SCALE_MIN = 0.5
 SCALE_MAX = 2.0
 COMPONENT_TRIM = 0.25
+DAILY_SUGAR_FLAG_G = 50.0
 
 # Volume / count → grams. Water-like density unless a food override matches.
 _UNIT_GRAMS = {
@@ -1618,16 +1619,7 @@ def _meal_budget(targets: dict, slot: str = "") -> dict:
     return out
 
 
-def fit_lines_to_targets(
-    lines: Sequence[dict],
-    targets: dict,
-    *,
-    yield_servings: float = 1.0,
-    slot: str = "",
-) -> Tuple[List[dict], List[dict]]:
-    """Scale portions toward the live meal budget. Records what changed."""
-    budget = _meal_budget(targets, slot)
-    preview = compute_preview_macros(lines, yield_servings)
+def _compute_fit_scale(preview: dict, budget: dict) -> float:
     protein = preview["macros_per_serving"].get("protein_g")
     kcal = preview["macros_per_serving"].get("calories")
     factor = 1.0
@@ -1639,7 +1631,44 @@ def fit_lines_to_targets(
         factor = float(budget["protein_g"]) / float(protein)
     elif kcal and budget.get("calories"):
         factor = float(budget["calories"]) / float(kcal)
-    factor = max(SCALE_MIN, min(SCALE_MAX, factor))
+    return max(SCALE_MIN, min(SCALE_MAX, factor))
+
+
+def _preview_fit_display(
+    as_written: dict,
+    fitted_macros: dict,
+    targets: dict,
+    changes: Sequence[dict],
+    *,
+    slot: str = "",
+) -> dict:
+    """Read-only display metadata for the preview (never alters fitting)."""
+    budget = _meal_budget(targets, slot)
+    raw_factor = _compute_fit_scale(as_written, budget)
+    applied_factor = 1.0 if abs(raw_factor - 1.0) <= 0.02 else round(raw_factor, 2)
+    fitted_sugar = (fitted_macros.get("macros_per_serving") or {}).get("sugar_g")
+    sugar_over_50 = fitted_sugar is not None and float(fitted_sugar) > DAILY_SUGAR_FLAG_G
+    return {
+        "scale_factor": applied_factor,
+        "slot": slot or None,
+        "meal_share": budget["share"],
+        "trimmed": any("lower " in str(c.get("reason") or "") for c in (changes or ())),
+        "sugar_over_daily_flag": sugar_over_50,
+        "sugar_flag_limit_g": DAILY_SUGAR_FLAG_G,
+    }
+
+
+def fit_lines_to_targets(
+    lines: Sequence[dict],
+    targets: dict,
+    *,
+    yield_servings: float = 1.0,
+    slot: str = "",
+) -> Tuple[List[dict], List[dict]]:
+    """Scale portions toward the live meal budget. Records what changed."""
+    budget = _meal_budget(targets, slot)
+    preview = compute_preview_macros(lines, yield_servings)
+    factor = _compute_fit_scale(preview, budget)
     changes: List[dict] = []
     fitted: List[dict] = []
     for line in lines:
@@ -2082,9 +2111,11 @@ def build_preview(
     )
     yld = float(parsed.get("yield_servings") or 1.0) or 1.0
     slot = str(payload.get("slot") or payload.get("meal_slot") or "")
+    as_written = compute_preview_macros(lines, yld)
     fitted, changes = fit_lines_to_targets(lines, targets, yield_servings=yld, slot=slot)
     macros = compute_preview_macros(fitted, yld)
     day = fiber_sugar_day_check(macros["macros_per_serving"], targets)
+    fit_display = _preview_fit_display(as_written, macros, targets, changes, slot=slot)
     now = _iso_now()
     if not import_id:
         import_id = _new_id()
@@ -2094,6 +2125,8 @@ def build_preview(
         "yield_servings": yld,
         "instructions": list(parsed.get("instructions") or []),
         "ingredients": macros["ingredients"],
+        "as_written_macros_per_serving": as_written["macros_per_serving"],
+        "as_written_macros_batch": as_written["macros_batch"],
         "macros_per_serving": macros["macros_per_serving"],
         "macros_batch": macros["macros_batch"],
         "missing_macros": macros["missing_macros"],
@@ -2101,6 +2134,7 @@ def build_preview(
         "incomplete": bool(macros.get("incomplete")),
         "estimated": macros["estimated"],
         "changes": changes,
+        "fit": fit_display,
         "targets": {
             "calories": targets["calories"],
             "protein_g": targets["protein_g"],
@@ -2137,7 +2171,15 @@ def build_preview(
             }
         ),
         "raw_extract": raw,
-        "parsed_result": json.dumps({"preview": preview, "parsed": parsed}, separators=(",", ":")),
+        "parsed_result": json.dumps(
+            {
+                "preview": preview,
+                "parsed": parsed,
+                "as_written_lines": lines,
+                "as_written_slot": slot,
+            },
+            separators=(",", ":"),
+        ),
         "error": None,
         "created_at": created_at or now,
         "updated_at": now,
@@ -2146,9 +2188,57 @@ def build_preview(
     return {"ok": True, "cached": from_cache, "preview": preview}
 
 
+def _load_import_parsed(existing) -> dict:
+    if not existing:
+        return {}
+    raw = existing.get("parsed_result")
+    if not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+    except (TypeError, json.JSONDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _preview_slot(payload: dict, stored: dict) -> str:
+    slot = str(payload.get("slot") or payload.get("meal_slot") or "").strip()
+    if slot:
+        return slot
+    stored_slot = str(stored.get("as_written_slot") or "").strip()
+    if stored_slot:
+        return stored_slot
+    preview = stored.get("preview") if isinstance(stored.get("preview"), dict) else {}
+    fit = preview.get("fit") if isinstance(preview.get("fit"), dict) else {}
+    targets = preview.get("targets") if isinstance(preview.get("targets"), dict) else {}
+    return str(fit.get("slot") or targets.get("slot") or "").strip()
+
+
+def _ingredient_fingerprint(line: dict) -> tuple:
+    grams = _as_float(
+        line.get("grams_batch") if line.get("grams_batch") is not None else line.get("grams")
+    )
+    return (
+        str(line.get("ingredient_id") or ""),
+        str(line.get("name") or ""),
+        None if grams is None else round(float(grams), 1),
+    )
+
+
+def _same_preview_ingredients(submitted: Sequence[dict], preview_ings) -> bool:
+    if not isinstance(preview_ings, list) or len(submitted) != len(preview_ings):
+        return False
+    if not all(isinstance(row, dict) for row in preview_ings):
+        return False
+    return [_ingredient_fingerprint(row) for row in submitted] == [
+        _ingredient_fingerprint(row) for row in preview_ings
+    ]
+
+
 def _preview_from_edits(uid, payload, inv, targets, store, foods, usda_search) -> dict:
     import_id = str(payload.get("import_id") or "").strip()
     existing = store.get(uid, import_id) if import_id else None
+    stored = _load_import_parsed(existing)
     lines = []
     for raw in payload.get("ingredients") or []:
         if not isinstance(raw, dict):
@@ -2195,15 +2285,31 @@ def _preview_from_edits(uid, payload, inv, targets, store, foods, usda_search) -
         lines, user_id=uid, chat=None, usda_search=usda_search
     )
     yld = _as_float(payload.get("yield_servings")) or 1.0
-    slot = str(payload.get("slot") or payload.get("meal_slot") or "")
+    slot = _preview_slot(payload, stored)
+    stored_as_written_lines = stored.get("as_written_lines")
+    prev_preview = stored.get("preview") if isinstance(stored.get("preview"), dict) else {}
+    # Refresh posts the previously fitted grams. Keep the parse-time as-written
+    # baseline unless the cook actually changed an ingredient.
+    if (
+        isinstance(stored_as_written_lines, list)
+        and stored_as_written_lines
+        and _same_preview_ingredients(lines, prev_preview.get("ingredients") or [])
+    ):
+        as_written_lines = stored_as_written_lines
+    else:
+        as_written_lines = lines
+    as_written = compute_preview_macros(as_written_lines, yld)
     fitted, changes = fit_lines_to_targets(lines, targets, yield_servings=yld, slot=slot)
     macros = compute_preview_macros(fitted, yld)
+    fit_display = _preview_fit_display(as_written, macros, targets, changes, slot=slot)
     preview = {
         "import_id": import_id or _new_id(),
         "name": str(payload.get("name") or "Imported recipe"),
         "yield_servings": yld,
         "instructions": list(payload.get("instructions") or []),
         "ingredients": macros["ingredients"],
+        "as_written_macros_per_serving": as_written["macros_per_serving"],
+        "as_written_macros_batch": as_written["macros_batch"],
         "macros_per_serving": macros["macros_per_serving"],
         "macros_batch": macros["macros_batch"],
         "missing_macros": macros["missing_macros"],
@@ -2211,6 +2317,7 @@ def _preview_from_edits(uid, payload, inv, targets, store, foods, usda_search) -
         "incomplete": bool(macros.get("incomplete")),
         "estimated": macros["estimated"],
         "changes": changes,
+        "fit": fit_display,
         "targets": {
             "calories": targets["calories"],
             "protein_g": targets["protein_g"],
@@ -2238,7 +2345,19 @@ def _preview_from_edits(uid, payload, inv, targets, store, foods, usda_search) -
         "status": "preview",
         "source": (existing or {}).get("source"),
         "raw_extract": (existing or {}).get("raw_extract"),
-        "parsed_result": json.dumps({"preview": preview}, separators=(",", ":")),
+        "parsed_result": json.dumps(
+            {
+                "preview": preview,
+                **(
+                    {"parsed": stored["parsed"]}
+                    if isinstance(stored.get("parsed"), dict)
+                    else {}
+                ),
+                "as_written_lines": as_written_lines,
+                "as_written_slot": slot,
+            },
+            separators=(",", ":"),
+        ),
         "error": None,
         "created_at": (existing or {}).get("created_at") or now,
         "updated_at": now,

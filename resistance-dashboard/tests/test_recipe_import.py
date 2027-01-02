@@ -1828,6 +1828,294 @@ class FiberSugarBackfill(unittest.TestCase):
         self.assertNotIn("fiber_g", inventory["ingredients"][0])
 
 
+class AsWrittenAndFittedPreview(unittest.TestCase):
+    def test_preview_fits_by_default_and_exposes_as_written_and_fitted_totals(self):
+        bowl_mix = {
+            "id": "protein-oat-mix",
+            "name": "protein oat mix",
+            "serving_g": 100,
+            "calories": 300,
+            "protein_g": 35,
+            "carbs_g": 28,
+            "fat_g": 6,
+            "fiber_g": 4,
+            "sugar_g": 12,
+            "stock": "in",
+            "in_stock": True,
+        }
+        text = "Protein Oats\nServes 2\nIngredients\n200 g protein oat mix\nMethod\nStir with hot water."
+        store = MemoryImportStore()
+        out = build_preview(
+            "chris",
+            {"text": text, "slot": "breakfast"},
+            inventory=_inv(bowl_mix),
+            targets_record=TARGETS,
+            store=store,
+            usda_search=lambda name: None,
+            nourish_foods=[],
+        )
+        preview = out["preview"]
+        self.assertTrue(preview["changes"])
+        self.assertEqual(
+            preview["as_written_macros_per_serving"],
+            {
+                "calories": 300.0,
+                "protein_g": 35.0,
+                "carbs_g": 28.0,
+                "fat_g": 6.0,
+                "fiber_g": 4.0,
+                "sugar_g": 12.0,
+            },
+        )
+        self.assertEqual(
+            preview["as_written_macros_batch"],
+            {
+                "calories": 600.0,
+                "protein_g": 70.0,
+                "carbs_g": 56.0,
+                "fat_g": 12.0,
+                "fiber_g": 8.0,
+                "sugar_g": 24.0,
+            },
+        )
+        self.assertEqual(
+            preview["macros_per_serving"],
+            {
+                "calories": 450.0,
+                "protein_g": 52.5,
+                "carbs_g": 42.0,
+                "fat_g": 9.0,
+                "fiber_g": 6.0,
+                "sugar_g": 18.0,
+            },
+        )
+        self.assertEqual(preview["fit"]["scale_factor"], 1.5)
+        self.assertEqual(preview["fit"]["slot"], "breakfast")
+        self.assertFalse(preview["fit"]["sugar_over_daily_flag"])
+
+    def test_sugar_flag_triggered_when_fitted_serving_exceeds_50g_and_not_at_50g(self):
+        sweet_shake = {
+            "id": "sweet-shake-mix",
+            "name": "sweet shake mix",
+            "serving_g": 100,
+            "calories": 312,
+            "protein_g": 35,
+            "carbs_g": 34,
+            "fat_g": 4,
+            "fiber_g": 2,
+            "sugar_g": 34,
+            "stock": "in",
+            "in_stock": True,
+        }
+        text = "Sweet Shake\nServes 1\nIngredients\n100 g sweet shake mix\nMethod\nBlend."
+        out = build_preview(
+            "chris",
+            {"text": text, "slot": "breakfast"},
+            inventory=_inv(sweet_shake),
+            targets_record=TARGETS,
+            store=MemoryImportStore(),
+            usda_search=lambda name: None,
+            nourish_foods=[],
+        )
+        preview = out["preview"]
+        self.assertEqual(preview["as_written_macros_per_serving"]["sugar_g"], 34.0)
+        self.assertEqual(preview["macros_per_serving"]["sugar_g"], 51.0)
+        self.assertEqual(preview["fit"]["scale_factor"], 1.5)
+        self.assertEqual(preview["fit"]["slot"], "breakfast")
+        self.assertTrue(preview["fit"]["sugar_over_daily_flag"])
+
+        # Even if applied targets omit sugar_g, fitted serving > 50 g still flags.
+        no_sugar_target = {
+            "payload": {
+                "calories": 2100.0,
+                "protein_g": 210.0,
+                "carbs_g": 180.0,
+                "fat_g": 55.0,
+            },
+            "updated_at": "2026-12-30T00:00:00Z",
+            "source": "turso",
+        }
+        out_no_target = build_preview(
+            "chris",
+            {"text": text, "slot": "breakfast"},
+            inventory=_inv(sweet_shake),
+            targets_record=no_sugar_target,
+            store=MemoryImportStore(),
+            usda_search=lambda name: None,
+            nourish_foods=[],
+        )
+        self.assertTrue(out_no_target["preview"]["fit"]["sugar_over_daily_flag"])
+
+        # Exact 50 g is not past 50 g -> flag is False.
+        exact_50 = dict(sweet_shake, id="exact-50", name="exact fifty mix", protein_g=52.5, carbs_g=50, sugar_g=50)
+        out_50 = build_preview(
+            "chris",
+            {"text": "Exact 50\nServes 1\nIngredients\n100 g exact fifty mix\nMethod\nBlend.", "slot": "breakfast"},
+            inventory=_inv(exact_50),
+            targets_record=TARGETS,
+            store=MemoryImportStore(),
+            usda_search=lambda name: None,
+            nourish_foods=[],
+        )
+        self.assertEqual(out_50["preview"]["macros_per_serving"]["sugar_g"], 50.0)
+        self.assertFalse(out_50["preview"]["fit"]["sugar_over_daily_flag"])
+
+    def test_unknown_nutrients_stay_none_in_as_written_and_fitted(self):
+        text = "Chicken Broccoli\nServes 1\nIngredients\n100 g chicken breast\n100 g broccoli\nMethod\nSteam."
+        out = build_preview(
+            "chris",
+            {"text": text, "slot": "lunch"},
+            inventory=_inv(CHICKEN, BROCCOLI),
+            targets_record=TARGETS,
+            store=MemoryImportStore(),
+            usda_search=lambda name: None,
+            nourish_foods=[],
+        )
+        preview = out["preview"]
+        self.assertIsNone(preview["as_written_macros_per_serving"]["sugar_g"])
+        self.assertIsNone(preview["macros_per_serving"]["sugar_g"])
+        self.assertNotEqual(preview["as_written_macros_per_serving"]["sugar_g"], 0)
+        self.assertFalse(preview["fit"]["sugar_over_daily_flag"])
+
+    def test_preview_from_edits_exposes_as_written_and_fit_display(self):
+        bowl_mix = {
+            "id": "protein-oat-mix",
+            "name": "protein oat mix",
+            "serving_g": 100,
+            "calories": 300,
+            "protein_g": 35,
+            "carbs_g": 28,
+            "fat_g": 6,
+            "fiber_g": 4,
+            "sugar_g": 12,
+        }
+        out = build_preview(
+            "chris",
+            {
+                "import_id": "imp-edit-fit",
+                "name": "Edited Oats",
+                "yield_servings": 1,
+                "slot": "breakfast",
+                "ingredients": [
+                    {
+                        "ingredient_id": "protein-oat-mix",
+                        "name": "protein oat mix",
+                        "grams_batch": 100,
+                        "nutrition": bowl_mix,
+                    }
+                ],
+            },
+            inventory=_inv(bowl_mix),
+            targets_record=TARGETS,
+            store=MemoryImportStore(),
+            usda_search=lambda name: None,
+            nourish_foods=[],
+        )
+        preview = out["preview"]
+        self.assertEqual(preview["as_written_macros_per_serving"]["calories"], 300.0)
+        self.assertEqual(preview["macros_per_serving"]["calories"], 450.0)
+        self.assertEqual(preview["fit"]["scale_factor"], 1.5)
+        self.assertEqual(preview["fit"]["slot"], "breakfast")
+        self.assertFalse(preview["fit"]["sugar_over_daily_flag"])
+
+    def test_rename_refresh_keeps_as_written_totals_and_slot_label(self):
+        bowl_mix = {
+            "id": "protein-oat-mix",
+            "name": "protein oat mix",
+            "serving_g": 100,
+            "calories": 300,
+            "protein_g": 35,
+            "carbs_g": 28,
+            "fat_g": 6,
+            "fiber_g": 4,
+            "sugar_g": 12,
+            "stock": "in",
+            "in_stock": True,
+        }
+        text = "Protein Oats\nServes 1\nIngredients\n100 g protein oat mix\nMethod\nStir with hot water."
+        store = MemoryImportStore()
+        first = build_preview(
+            "chris",
+            {"text": text, "slot": "breakfast"},
+            inventory=_inv(bowl_mix),
+            targets_record=TARGETS,
+            store=store,
+            usda_search=lambda name: None,
+            nourish_foods=[],
+        )
+        preview = first["preview"]
+        self.assertEqual(preview["as_written_macros_per_serving"]["calories"], 300.0)
+        self.assertEqual(preview["macros_per_serving"]["calories"], 450.0)
+        self.assertEqual(preview["fit"]["slot"], "breakfast")
+
+        # Same payload the UI posts after a rename: fitted grams, new name, no slot.
+        refresh_body = {
+            "import_id": preview["import_id"],
+            "name": "Renamed Protein Oats",
+            "yield_servings": preview["yield_servings"],
+            "instructions": preview["instructions"],
+            "source_url": preview.get("source_url") or "",
+            "ingredients": [
+                {
+                    "ingredient_id": line.get("ingredient_id"),
+                    "name": line.get("name"),
+                    "raw": line.get("raw"),
+                    "grams_batch": line.get("grams_batch"),
+                    "optional": bool(line.get("optional")),
+                    "match": line.get("match"),
+                    "source": line.get("source"),
+                    "nutrition": line.get("nutrition") or {},
+                    "grams_estimated": bool(line.get("grams_estimated")),
+                }
+                for line in preview["ingredients"]
+            ],
+        }
+        renamed = build_preview(
+            "chris",
+            refresh_body,
+            inventory=_inv(bowl_mix),
+            targets_record=TARGETS,
+            store=store,
+            usda_search=lambda name: None,
+            nourish_foods=[],
+        )
+        refreshed = renamed["preview"]
+        self.assertEqual(refreshed["name"], "Renamed Protein Oats")
+        self.assertEqual(refreshed["as_written_macros_per_serving"]["calories"], 300.0)
+        self.assertEqual(refreshed["macros_per_serving"]["calories"], 450.0)
+        self.assertEqual(refreshed["fit"]["slot"], "breakfast")
+        self.assertEqual(refreshed["fit"]["scale_factor"], 1.5)
+
+        # A second re-render must keep the original as-written baseline.
+        refresh_body["name"] = "Renamed Again"
+        refresh_body["ingredients"] = [
+            {
+                "ingredient_id": line.get("ingredient_id"),
+                "name": line.get("name"),
+                "raw": line.get("raw"),
+                "grams_batch": line.get("grams_batch"),
+                "optional": bool(line.get("optional")),
+                "match": line.get("match"),
+                "source": line.get("source"),
+                "nutrition": line.get("nutrition") or {},
+                "grams_estimated": bool(line.get("grams_estimated")),
+            }
+            for line in refreshed["ingredients"]
+        ]
+        again = build_preview(
+            "chris",
+            refresh_body,
+            inventory=_inv(bowl_mix),
+            targets_record=TARGETS,
+            store=store,
+            usda_search=lambda name: None,
+            nourish_foods=[],
+        )
+        self.assertEqual(again["preview"]["as_written_macros_per_serving"]["calories"], 300.0)
+        self.assertEqual(again["preview"]["fit"]["slot"], "breakfast")
+        self.assertEqual(again["preview"]["macros_per_serving"]["calories"], 450.0)
+
+
 if __name__ == "__main__":
     unittest.main()
 
