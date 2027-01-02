@@ -104,6 +104,11 @@ class LifeQuestMcpClient(unittest.TestCase):
         cmd = fitdash_mcp_command()
         self.assertEqual(cmd[0], sys.executable)
         self.assertEqual(Path(cmd[1]), fitdash_mcp_server())
+        from rt_dashboard.lifequest_mcp import cash_mcp_command, cash_mcp_server
+
+        self.assertEqual(cash_mcp_server(), REPO / "tools" / "cash-streams-mcp" / "server.py")
+        cash_cmd = cash_mcp_command()
+        self.assertEqual(Path(cash_cmd[1]), cash_mcp_server())
 
     def test_real_server_initialize_list_and_four_tools(self):
         env = self._env()
@@ -141,9 +146,82 @@ class LifeQuestMcpClient(unittest.TestCase):
                     os.environ.pop(k, None)
                 else:
                     os.environ[k] = v
-        self.assertEqual(sources["mcp_missing"], [])
         self.assertEqual(sources["sleep"][0]["sleep_hours"], 7.9)
         self.assertEqual(sources["plans"]["2027-01-02"]["session_type"], "pull")
+        self.assertNotIn("needs data: fitdash-mcp unavailable", sources["mcp_missing"])
+
+    def test_lifequest_unlocks_from_real_cash_mcp(self):
+        import shutil
+        import tempfile
+
+        tmp = tempfile.TemporaryDirectory()
+        data = Path(tmp.name) / "data"
+        data.mkdir()
+        fix = REPO / "tools" / "cash-streams-mcp" / "tests" / "fixtures"
+        for name in (
+            "gig_daily_avg.json",
+            "gig_earnings_daily.csv",
+            "weekly_gig_actuals_2026-12-07.json",
+            "weekly_gig_actuals_2026-12-21.json",
+            "weekly_gig_actuals_2027-01-04.json",
+        ):
+            shutil.copy(fix / name, data / name)
+        env_keys = {
+            "FITDASH_API_BASE": self.base,
+            "FITDASH_PROXY": "",
+            "FITDASH_AGENT_TOKEN": TOKEN,
+            "LIFEQUEST_FITDASH_MCP_PYTHON": sys.executable,
+            "LIFEQUEST_CASH_MCP_PYTHON": sys.executable,
+            "LIFEQUEST_MCP_TIMEOUT": "10",
+            "CASH_STREAMS_DATA_DIR": str(data),
+        }
+        old = {k: os.environ.get(k) for k in env_keys}
+        os.environ.update(env_keys)
+        os.environ.pop("LIFEQUEST_FITDASH_MCP_CMD", None)
+        os.environ.pop("LIFEQUEST_CASH_MCP_CMD", None)
+        try:
+            sources = load_sources_via_mcp(today="2027-01-06")
+        finally:
+            for k, v in old.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+            tmp.cleanup()
+        self.assertFalse(sources["gig"].get("lock_reason"))
+        self.assertEqual(sources["gig"]["avg"]["avg_28d"], 141.25)
+        day = next(r for r in sources["gig"]["daily"] if r["date"] == "2027-01-06")
+        self.assertEqual(day["total"], 170.0)
+        self.assertIsNone(day["uber"])
+        view = score_sources(sources, today="2027-01-06")
+        payout = next(c for c in view["today_quests"] if c["id"] == "road_day_payout")
+        self.assertNotEqual(payout["status"], "locked")
+        self.assertEqual(view["gig"]["avg_28d"], 141.25)
+
+    def test_cash_mcp_down_is_isolated_from_fitdash(self):
+        env_keys = {
+            "FITDASH_API_BASE": self.base,
+            "FITDASH_PROXY": "",
+            "FITDASH_AGENT_TOKEN": TOKEN,
+            "LIFEQUEST_FITDASH_MCP_PYTHON": sys.executable,
+            "LIFEQUEST_CASH_MCP_PYTHON": "/nonexistent/cash-streams-mcp-python",
+            "LIFEQUEST_MCP_TIMEOUT": "2",
+        }
+        old = {k: os.environ.get(k) for k in env_keys}
+        os.environ.update(env_keys)
+        try:
+            sources = load_sources_via_mcp(today="2027-01-02")
+        finally:
+            for k, v in old.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+        self.assertEqual(sources["sleep"][0]["sleep_hours"], 7.9)
+        self.assertEqual(sources["gig"]["lock_reason"], "needs data: cash-streams-mcp unavailable")
+        view = score_sources(sources, today="2027-01-02")
+        payout = next(c for c in view["today_quests"] if c["id"] == "road_day_payout")
+        self.assertEqual(payout["lock_reason"], "needs data: cash-streams-mcp unavailable")
 
     def test_timeout_kills_hung_server(self):
         hung = [
@@ -160,7 +238,7 @@ class LifeQuestMcpClient(unittest.TestCase):
     def test_unavailable_training_card_says_needs_data(self):
         view = score_sources(
             {
-                "gig": {"lock_reason": "needs source: gig earnings MCP", "present": False, "empty": True},
+                "gig": {"lock_reason": "needs data: cash-streams-mcp unavailable", "present": False, "empty": True},
                 "sleep": [],
                 "nutrition": [],
                 "food_logs": [],
@@ -215,7 +293,11 @@ class LifeQuestMcpClient(unittest.TestCase):
                 return {"ok": True, "labs": {"panels": [{"id": "p1"}]}}
             raise AssertionError(name)
 
-        sources = load_sources_via_mcp(today="2027-01-06", call_tool=fake)
+        sources = load_sources_via_mcp(
+            today="2027-01-06",
+            call_tool=fake,
+            call_cash_tool=lambda name, args=None: (_ for _ in ()).throw(RuntimeError("cash unused")),
+        )
         self.assertEqual(called, ["get_sleep_history", "fitdash_logs", "get_workout_plans", "get_labs"])
         self.assertIn("needs data: get_workout_plans unavailable", sources["mcp_missing"])
         self.assertEqual(sources["labs"]["labs"]["panels"][0]["id"], "p1")

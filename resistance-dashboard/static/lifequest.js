@@ -84,9 +84,9 @@
     const bits = [];
     if (gig.avg_as_of) bits.push("as of " + gig.avg_as_of);
     if (gig.avg_source) bits.push(gig.avg_source);
-    if (gig.has_instacart_column) bits.push("Instacart column present");
-    else bits.push("Instacart column missing");
-    return bits.length ? "Gig sync: " + bits.join(" · ") : "Gig sync: inbox present";
+    if (gig.has_instacart_column) bits.push("Instacart present");
+    else bits.push("Instacart missing");
+    return bits.length ? "Gig sync: " + bits.join(" · ") : "Gig sync: cash-streams-mcp";
   }
 
   function render(view) {
