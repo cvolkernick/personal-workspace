@@ -2880,6 +2880,21 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                     labs = load_labs(user_id=agent_targets_uid() or "")
                     self._send_json({"ok": True, "read_only": True, "labs": labs})
                     return
+                if parsed.path == "/api/agent/workout_plans":
+                    from rt_dashboard.timeutil import local_today_iso
+                    from rt_dashboard.workout_plan_store import load_workout_plans_range
+
+                    today = str(local_today_iso() or "")[:10]
+                    rng, err = parse_range(parsed.query or "", today or "1970-01-01")
+                    if err:
+                        self._send_json({"ok": False, "error": "bad_range", "message": err}, status=400)
+                        return
+                    uid = agent_targets_uid() or "default"
+                    plans = load_workout_plans_range(uid, rng[0], rng[1])
+                    self._send_json(
+                        {"ok": True, "read_only": True, "data": {"from": rng[0], "to": rng[1], "plans": plans}}
+                    )
+                    return
                 data = load_dashboard_data(
                     force_refresh=False, user_id=agent_targets_uid() or None
                 )
@@ -2888,26 +2903,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 if err:
                     self._send_json({"ok": False, "error": "bad_range", "message": err}, status=400)
                     return
-                if parsed.path == "/api/agent/sleep_history":
-                    body, as_of = build_sleep_history(data, rng, None)
-                    self._send_json({"ok": True, "read_only": True, "as_of": as_of, "data": body})
-                    return
-                from datetime import date as _date, timedelta as _timedelta
-                from rt_dashboard.workout_plan_store import load_last_good_workout_plan
-
-                uid = agent_targets_uid() or "default"
-                start = _date.fromisoformat(rng[0])
-                end = _date.fromisoformat(rng[1])
-                plans = []
-                day = start
-                while day <= end:
-                    plan = load_last_good_workout_plan(uid, day.isoformat())
-                    if plan:
-                        plans.append({"date": day.isoformat(), "plan": plan})
-                    day += _timedelta(days=1)
-                self._send_json(
-                    {"ok": True, "read_only": True, "data": {"from": rng[0], "to": rng[1], "plans": plans}}
-                )
+                body, as_of = build_sleep_history(data, rng, None)
+                self._send_json({"ok": True, "read_only": True, "as_of": as_of, "data": body})
             except Exception as e:  # noqa: BLE001
                 self._send_json(
                     {"ok": False, "error": "agent_read_failed", "message": type(e).__name__},

@@ -225,6 +225,16 @@ def _range(today: date) -> tuple[str, str]:
     return start.isoformat(), today.isoformat()
 
 
+def _plan_range(today: date) -> tuple[str, str]:
+    """Life Quest scores today's plan and the current Mon–Sun week only."""
+    monday = today - timedelta(days=today.weekday())
+    return monday.isoformat(), today.isoformat()
+
+
+def tool_unavailable(tool: str) -> str:
+    return f"needs data: {tool} unavailable"
+
+
 def _protein_rows(logs: dict) -> tuple[list, list]:
     data = logs.get("data") if isinstance(logs.get("data"), dict) else logs
     meals = data.get("meals") or []
@@ -260,6 +270,7 @@ def load_sources_via_mcp(
     """Return the score_sources payload. Never reads FitDash stores or the gig inbox."""
     day = date.fromisoformat(today) if today else date.today()
     start, end = _range(day)
+    plan_start, plan_end = _plan_range(day)
     missing: List[str] = []
     sleep: List[dict] = []
     nutrition: List[dict] = []
@@ -268,62 +279,57 @@ def load_sources_via_mcp(
     plans: Dict[str, dict] = {}
     labs = None
 
+    session: Optional[McpStdioClient] = None
+
+    def _close_session() -> None:
+        nonlocal session
+        if session is not None:
+            session.close()
+            session = None
+
     def _call(name: str, args: Optional[dict] = None) -> dict:
+        nonlocal session
         if call_tool is not None:
             return call_tool(name, args)
-        raise RuntimeError("no MCP caller")
+        if session is None:
+            session = McpStdioClient(fitdash_mcp_command(), env=os.environ.copy())
+            session.__enter__()
+        return session.call_tool(name, args)
 
-    client_cm = None
-    try:
+    def _fail(tool: str) -> None:
+        missing.append(tool_unavailable(tool))
         if call_tool is None:
-            env = os.environ.copy()
-            client_cm = McpStdioClient(fitdash_mcp_command(), env=env)
-            client = client_cm.__enter__()
+            _close_session()
 
-            def _call(name: str, args: Optional[dict] = None) -> dict:
-                return client.call_tool(name, args)
-
+    try:
         try:
             sleep_body = _call("get_sleep_history", {"from_date": start, "to_date": end})
             data = sleep_body.get("data") if isinstance(sleep_body.get("data"), dict) else sleep_body
             sleep = [row for row in (data.get("nights") or []) if isinstance(row, dict)]
         except Exception:
-            missing.append(LOCK_SLEEP_MCP)
+            _fail("get_sleep_history")
 
         try:
             logs = _call("fitdash_logs", {"from_date": start, "to_date": end})
             nutrition, food_logs, sessions = _protein_rows(logs)
         except Exception:
-            missing.append(LOCK_PROTEIN_MCP)
-            missing.append(LOCK_TRAINING_MCP)
+            _fail("fitdash_logs")
 
         try:
-            plan_body = _call("get_workout_plans", {"from_date": start, "to_date": end})
+            plan_body = _call("get_workout_plans", {"from_date": plan_start, "to_date": plan_end})
             data = plan_body.get("data") if isinstance(plan_body.get("data"), dict) else plan_body
             for row in data.get("plans") or []:
                 if isinstance(row, dict) and row.get("date") and isinstance(row.get("plan"), dict):
                     plans[str(row["date"])[:10]] = row["plan"]
         except Exception:
-            missing.append(LOCK_PLAN_MCP)
+            _fail("get_workout_plans")
 
         try:
             labs = _call("get_labs", {})
         except Exception:
-            missing.append(LOCK_LABS_MCP)
-    except Exception:
-        missing.extend(
-            [
-                MCP_UNAVAILABLE,
-                LOCK_SLEEP_MCP,
-                LOCK_PROTEIN_MCP,
-                LOCK_TRAINING_MCP,
-                LOCK_PLAN_MCP,
-                LOCK_LABS_MCP,
-            ]
-        )
+            _fail("get_labs")
     finally:
-        if client_cm is not None:
-            client_cm.close() if hasattr(client_cm, "close") else client_cm.__exit__(None, None, None)
+        _close_session()
 
     gig = locked_gig()
     if gig_inbox_enabled():
