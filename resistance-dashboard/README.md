@@ -96,7 +96,9 @@ and a preview URL exist.
 | `GOOGLE_REFRESH_TOKEN` | refresh token with Fit body + sleep read scopes |
 | `GOOGLE_ACCESS_TOKEN` | optional short-lived token (skips refresh) |
 | `PORT` | server port (default `8787`) |
-| `LIFEQUEST_GIG_INBOX` | Read-only gig snapshot inbox for Life Quest. Default: `$RESISTANCE_DASHBOARD_CONFIG_DIR/lifequest/gig-inbox`, else `~/.config/resistance-dashboard/lifequest/gig-inbox`. Holds copies of `gig_daily_avg.json`, `gig_earnings_daily.csv`, and `weekly_gig_actuals_*.json`. FitDash only reads these files. Missing or empty inbox → gig quests show "needs data". |
+| `LIFEQUEST_CASH_MCP_PYTHON` | Python used to start `tools/cash-streams-mcp/server.py`. Default: `python3` on PATH / the Life Quest process interpreter. Pi: `$HOME/.venvs/cash-streams-mcp/bin/python`. |
+| `LIFEQUEST_CASH_MCP_CMD` | Optional full command override for the Cash Streams MCP stdio server. |
+| `CASH_STREAMS_DATA_DIR` | Optional directory of Nakatoshi gig producer files for cash-streams-mcp. Default Pi paths: `/home/prism-agent/personal-workspace/treasury/` and `.../feeds/`. |
 
 ### Google Fit OAuth scopes
 

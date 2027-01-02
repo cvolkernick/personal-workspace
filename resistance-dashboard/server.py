@@ -2348,7 +2348,7 @@ def _static_entry(fs_path: str) -> Dict[str, Any]:
 
 def static_cache_control(path: str, query: str) -> str:
     """Versioned (?v=) assets are immutable; the shell revalidates by ETag."""
-    if path in ("/", "/index.html"):
+    if path in ("/", "/index.html", "/lifequest", "/lifequest.html"):
         return "public, max-age=30, must-revalidate"
     if path == "/sw.js":
         return "no-cache"
@@ -2854,6 +2854,63 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                     status=500,
                 )
             return
+        if parsed.path in (
+            "/api/agent/sleep_history",
+            "/api/agent/workout_plans",
+            "/api/agent/labs",
+        ):
+            # Read-only Life Quest inputs. Same FITDASH_AGENT_TOKEN gate as
+            # the other agent sections. Never writes FitDash stores.
+            from rt_dashboard.agent_read import (
+                agent_read_gate,
+                agent_targets_uid,
+                build_sleep_history,
+                parse_range,
+            )
+            from rt_dashboard.dashboard_cache import load_health_cache
+
+            denied = agent_read_gate(self.headers)
+            if denied:
+                self._send_json(denied, status=401)
+                return
+            try:
+                if parsed.path == "/api/agent/labs":
+                    from rt_dashboard.labs_store import load_labs
+
+                    labs = load_labs(user_id=agent_targets_uid() or "")
+                    self._send_json({"ok": True, "read_only": True, "labs": labs})
+                    return
+                if parsed.path == "/api/agent/workout_plans":
+                    from rt_dashboard.timeutil import local_today_iso
+                    from rt_dashboard.workout_plan_store import load_workout_plans_range
+
+                    today = str(local_today_iso() or "")[:10]
+                    rng, err = parse_range(parsed.query or "", today or "1970-01-01")
+                    if err:
+                        self._send_json({"ok": False, "error": "bad_range", "message": err}, status=400)
+                        return
+                    uid = agent_targets_uid() or "default"
+                    plans = load_workout_plans_range(uid, rng[0], rng[1])
+                    self._send_json(
+                        {"ok": True, "read_only": True, "data": {"from": rng[0], "to": rng[1], "plans": plans}}
+                    )
+                    return
+                data = load_dashboard_data(
+                    force_refresh=False, user_id=agent_targets_uid() or None
+                )
+                today = str((data.get("meta") or {}).get("local_today") or "")[:10]
+                rng, err = parse_range(parsed.query or "", today or "1970-01-01")
+                if err:
+                    self._send_json({"ok": False, "error": "bad_range", "message": err}, status=400)
+                    return
+                body, as_of = build_sleep_history(data, rng, None)
+                self._send_json({"ok": True, "read_only": True, "as_of": as_of, "data": body})
+            except Exception as e:  # noqa: BLE001
+                self._send_json(
+                    {"ok": False, "error": "agent_read_failed", "message": type(e).__name__},
+                    status=500,
+                )
+            return
         if parsed.path == "/api/agent/steps_history":
             # Steps chart (plan 2026-10-26): read-only daily steps, 7d rolling,
             # Mon-Sun weeks matching the coach card. Same principals as coach_card.
@@ -3269,6 +3326,9 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             except Exception as e:
                 self._send_json({"ok": False, "error": str(e)}, status=500)
             return
+        if parsed.path in ("/lifequest", "/lifequest.html"):
+            self.path = "/lifequest.html"
+            return super().do_GET()
         if parsed.path in ("/", "/index.html"):
             return super().do_GET()
         return super().do_GET()

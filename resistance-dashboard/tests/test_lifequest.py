@@ -1,4 +1,4 @@
-"""Life Quest pilot (#1580): scoring, locks, ledger, badges, read-only inbox."""
+"""Life Quest pilot (#1580): scoring, locks, ledger, badges, MCP gig payload."""
 
 from __future__ import annotations
 
@@ -12,32 +12,34 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
+REPO = ROOT.parent
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(REPO / "tools" / "cash-streams-mcp"))
 
 from rt_dashboard.lifequest import (  # noqa: E402
     LAUNCH_DATE,
     LOCK_DRIVE,
     LOCK_INSTACART,
     LOCK_LABS,
-    gig_inbox_dir,
-    load_gig_inbox,
     recompute,
     score_sources,
     score_weekly_gate,
     sleep_daily_hit,
     weighted_xp,
 )
+import gig_loader  # noqa: E402
 from rt_dashboard.lifequest_store import load_badges, load_ledger  # noqa: E402
 
 FIX = ROOT / "tests" / "fixtures" / "lifequest"
-HTML = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
+HTML = (ROOT / "static" / "lifequest.html").read_text(encoding="utf-8")
+FITDASH_HTML = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
 JS = (ROOT / "static" / "lifequest.js").read_text(encoding="utf-8")
 SERVER = (ROOT / "server.py").read_text(encoding="utf-8")
 UTIL = (ROOT / "api" / "workout" / "_util.py").read_text(encoding="utf-8")
 VERCEL = (ROOT / "vercel.json").read_text(encoding="utf-8")
 
 
-def _copy_inbox(dest: Path, *, instacart: bool = False) -> Path:
+def _copy_producer(dest: Path, *, instacart: bool = False) -> Path:
     dest.mkdir(parents=True, exist_ok=True)
     for name in (
         "gig_daily_avg.json",
@@ -49,6 +51,45 @@ def _copy_inbox(dest: Path, *, instacart: bool = False) -> Path:
     src = "gig_earnings_daily_instacart.csv" if instacart else "gig_earnings_daily.csv"
     shutil.copy(FIX / src, dest / "gig_earnings_daily.csv")
     return dest
+
+
+def gig_payload_from_producer(root: Path) -> dict:
+    """Build the Life Quest gig payload from producer files via the MCP loader."""
+    old = os.environ.get("CASH_STREAMS_DATA_DIR")
+    os.environ["CASH_STREAMS_DATA_DIR"] = str(root)
+    try:
+        daily = gig_loader.get_gig_daily("2026-12-07", "2027-01-10")
+        avg = gig_loader.get_gig_average(28)
+        weekly = []
+        for week in ("2026-12-07", "2026-12-14", "2026-12-21", "2026-12-28", "2027-01-04"):
+            row = gig_loader.get_gig_week(week)
+            if row.get("total") is not None:
+                weekly.append(row)
+        rows = []
+        for row in daily.get("rows") or []:
+            item = dict(row)
+            item["source_file"] = daily.get("source_file") or "gig_earnings_daily.csv"
+            rows.append(item)
+        empty = not rows and avg.get("avg") is None and not weekly
+        return {
+            "path": str(root),
+            "present": not empty,
+            "empty": empty,
+            "avg": {
+                "avg_28d": avg.get("avg"),
+                "avg_7d": avg.get("avg_7d"),
+                "as_of": avg.get("as_of"),
+                "source_file": avg.get("source_file") or "gig_daily_avg.json",
+            },
+            "daily": rows,
+            "weekly": weekly,
+            "has_instacart_column": bool(daily.get("has_instacart_column")),
+        }
+    finally:
+        if old is None:
+            os.environ.pop("CASH_STREAMS_DATA_DIR", None)
+        else:
+            os.environ["CASH_STREAMS_DATA_DIR"] = old
 
 
 def _health_sources():
@@ -91,13 +132,13 @@ class LifeQuestStoreCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.db = Path(self.tmp.name) / "lifequest.sqlite3"
-        self.inbox = Path(self.tmp.name) / "inbox"
+        self.inbox = Path(self.tmp.name) / "producer"
         self.env = mock.patch.dict(
             os.environ,
             {
                 "FITDASH_LIFEQUEST_BACKEND": "sqlite",
                 "FITDASH_LIFEQUEST_DB": str(self.db),
-                "LIFEQUEST_GIG_INBOX": str(self.inbox),
+                "CASH_STREAMS_DATA_DIR": str(self.inbox),
                 "TURSO_DATABASE_URL": "",
                 "TURSO_AUTH_TOKEN": "",
             },
@@ -112,10 +153,18 @@ class LifeQuestStoreCase(unittest.TestCase):
     def sources(self, *, instacart=False, gig=True):
         payload = _health_sources()
         if gig:
-            _copy_inbox(self.inbox, instacart=instacart)
-            payload["gig"] = load_gig_inbox(self.inbox)
+            _copy_producer(self.inbox, instacart=instacart)
+            payload["gig"] = gig_payload_from_producer(self.inbox)
         else:
-            payload["gig"] = load_gig_inbox(self.inbox)
+            payload["gig"] = {
+                "path": str(self.inbox),
+                "present": False,
+                "empty": True,
+                "avg": None,
+                "daily": [],
+                "weekly": [],
+                "has_instacart_column": False,
+            }
         return payload
 
 
@@ -170,21 +219,16 @@ class TestScoringPure(unittest.TestCase):
 
 
 class TestInboxAndLocks(LifeQuestStoreCase):
-    def test_default_inbox_under_fitdash_data_dir(self):
-        with mock.patch.dict(os.environ, {"LIFEQUEST_GIG_INBOX": ""}, clear=False):
-            path = gig_inbox_dir()
-        self.assertTrue(str(path).endswith("lifequest/gig-inbox") or str(path).endswith("lifequest\\gig-inbox"))
-
-    def test_missing_inbox_needs_data_no_crash(self):
+    def test_missing_gig_needs_data_no_crash(self):
         view = score_sources(self.sources(gig=False), today="2027-01-06")
         gig_cards = [c for c in view["today_quests"] if c["id"] == "road_day_payout"]
         self.assertEqual(gig_cards[0]["status"], "needs_data")
         self.assertIn("needs data", gig_cards[0]["detail"])
         self.assertTrue(view["gig"]["needs_data"])
 
-    def test_empty_inbox_needs_data(self):
+    def test_empty_producer_needs_data(self):
         self.inbox.mkdir(parents=True, exist_ok=True)
-        view = score_sources({"gig": load_gig_inbox(self.inbox)}, today="2027-01-06")
+        view = score_sources({"gig": gig_payload_from_producer(self.inbox)}, today="2027-01-06")
         self.assertTrue(view["ok"])
         self.assertTrue(view["gig"]["needs_data"])
 
@@ -221,12 +265,19 @@ class TestInboxAndLocks(LifeQuestStoreCase):
         self.assertEqual(len(grants), 1)
         self.assertIn("instacart", grants[0]["source_ref"])
 
-    def test_inbox_is_read_only(self):
-        _copy_inbox(self.inbox)
+    def test_producer_files_are_read_only(self):
+        _copy_producer(self.inbox)
         before = {p.name: p.read_bytes() for p in self.inbox.iterdir()}
         recompute("u1", sources=self.sources(), today="2027-01-10")
         after = {p.name: p.read_bytes() for p in self.inbox.iterdir()}
         self.assertEqual(before, after)
+
+    def test_null_instacart_does_not_count_as_zero_or_unlock(self):
+        view = score_sources(self.sources(instacart=False), today="2027-01-04")
+        card = next(c for c in view["today_quests"] if c["id"] == "road_instacart")
+        self.assertEqual(card["status"], "locked")
+        self.assertEqual(card["lock_reason"], LOCK_INSTACART)
+        self.assertFalse(any(g["quest_id"] == "road_instacart" for g in view["grants"]))
 
 
 class TestXpLedger(LifeQuestStoreCase):
@@ -322,7 +373,7 @@ class TestXpLedger(LifeQuestStoreCase):
         self.assertIn(("road_weekly_gate", "2027-01-04"), q)
         self.assertNotIn(("road_weekly_gate", "2026-12-07"), q)
 
-    def test_avg_28d_from_inbox(self):
+    def test_avg_28d_from_mcp_payload(self):
         view = score_sources(self.sources(), today="2027-01-10")
         self.assertEqual(view["gig"]["avg_28d"], 141.25)
         fixture = json.loads((FIX / "gig_daily_avg.json").read_text())
@@ -338,7 +389,11 @@ class TestViewAndApiGuards(unittest.TestCase):
         self.assertNotIn("<button", JS.lower())
         self.assertNotIn("onclick", JS.lower())
         self.assertNotIn("Mark done", JS)
-        section = HTML[HTML.find('id="lifequest-section"') : HTML.find('id="today-hub"')]
+        start = HTML.find('id="lifequest-section"')
+        end = HTML.find("</section>", start)
+        section = HTML[start:end]
+        self.assertNotIn("lifequest-section", FITDASH_HTML)
+        self.assertNotIn('data-m-tab="quest"', FITDASH_HTML)
         self.assertNotIn("Fleet", section)
         self.assertNotIn("mark done", section.lower())
 
@@ -358,6 +413,7 @@ class TestViewAndApiGuards(unittest.TestCase):
             (ROOT / "rt_dashboard" / "lifequest.py").read_text()
             + JS
             + HTML[HTML.find("lifequest-section") : HTML.find("lifequest-section") + 800]
+            + FITDASH_HTML
         )
         self.assertNotIn("Classic Holdings", blob)
         self.assertNotIn("Goal 1", blob)

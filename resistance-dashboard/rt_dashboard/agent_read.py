@@ -478,6 +478,24 @@ def build_plan(data: Dict[str, Any], agent_today: Dict[str, Any]) -> Tuple[Dict[
     return out, today.get("date") or _d(data.get("meta")).get("generated_at")
 
 
+def build_sleep_history(
+    data: Dict[str, Any], rng: Tuple[str, str], health_as_of: Optional[str]
+) -> Tuple[Dict[str, Any], Optional[str]]:
+    """Read-only nightly sleep rows for Life Quest. Does not write."""
+    start, end = rng
+    rows = []
+    for sample in _d(data.get("health")).get("sleep") or []:
+        if not isinstance(sample, dict):
+            continue
+        day = str(sample.get("date") or "")[:10]
+        hours = _num(sample.get("sleep_hours"))
+        if not day or hours is None or not (start <= day <= end):
+            continue
+        rows.append({"date": day, "sleep_hours": hours, "record_id": f"sleep:{day}"})
+    rows.sort(key=lambda r: r["date"])
+    return {"from": start, "to": end, "nights": rows, "read_only": True}, health_as_of
+
+
 def build_recovery(data: Dict[str, Any], health_as_of: Optional[str]) -> Tuple[Dict[str, Any], Optional[str]]:
     health = _d(data.get("health"))
     sleep_rows = [s for s in health.get("sleep") or [] if isinstance(s, dict) and _num(s.get("sleep_hours"))]

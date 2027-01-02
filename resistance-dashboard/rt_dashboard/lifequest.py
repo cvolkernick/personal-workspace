@@ -1,20 +1,16 @@
 """FitDash Life Quest pilot: The $150 Road + Iron Body.
 
 Results-based XP derived from read-only sources. No self-report, no mark-done.
-Gig files are read from ``LIFEQUEST_GIG_INBOX`` (default under the FitDash
-config dir). Sleep, protein, and training come from FitDash's existing data.
-Planned sessions come from the FitDash workout planner store.
+Production inputs come from MCP servers (FitDash MCP and Cash Streams MCP).
 
 Launch (first scored day): 2027-01-04. Earlier ramp rows are display-only.
 """
 
 from __future__ import annotations
 
-import csv
 import json
 import os
 from datetime import date, timedelta
-from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from .lifequest_store import (
@@ -220,27 +216,6 @@ def level_from_xp(xp: float) -> dict:
     }
 
 
-def default_config_dir() -> Path:
-    cfg = (os.environ.get("RESISTANCE_DASHBOARD_CONFIG_DIR") or "").strip()
-    if cfg:
-        return Path(cfg).expanduser()
-    return Path.home() / ".config" / "resistance-dashboard"
-
-
-def gig_inbox_dir() -> Path:
-    override = (os.environ.get("LIFEQUEST_GIG_INBOX") or "").strip()
-    if override:
-        return Path(override).expanduser()
-    return default_config_dir() / "lifequest" / "gig-inbox"
-
-
-def _read_json(path: Path) -> Any:
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError, UnicodeError):
-        return None
-
-
 def _as_float(value: Any) -> Optional[float]:
     if value is None or value == "":
         return None
@@ -248,151 +223,6 @@ def _as_float(value: Any) -> Optional[float]:
         return float(value)
     except (TypeError, ValueError):
         return None
-
-
-def _pick_number(payload: dict, keys: Sequence[str]) -> Optional[float]:
-    for key in keys:
-        if key in payload:
-            num = _as_float(payload.get(key))
-            if num is not None:
-                return num
-    return None
-
-
-def load_gig_inbox(inbox: Optional[Path] = None) -> dict:
-    """Read-only snapshot of gig files. Missing/empty inbox is honest, never a crash."""
-    root = Path(inbox) if inbox is not None else gig_inbox_dir()
-    result = {
-        "path": str(root),
-        "present": False,
-        "empty": True,
-        "avg": None,
-        "daily": [],
-        "csv_header": [],
-        "has_instacart_column": False,
-        "weekly": [],
-        "files": [],
-    }
-    if not root.is_dir():
-        return result
-    result["present"] = True
-    files = sorted(p for p in root.iterdir() if p.is_file())
-    result["files"] = [p.name for p in files]
-    if not files:
-        return result
-
-    avg_path = root / "gig_daily_avg.json"
-    if avg_path.is_file():
-        payload = _read_json(avg_path)
-        if isinstance(payload, dict):
-            avg_28 = _pick_number(
-                payload,
-                (
-                    "avg_28d",
-                    "rolling_28d",
-                    "avg28",
-                    "twenty_eight_day",
-                    "avg_28",
-                    "payout_28d",
-                    "daily_avg_28",
-                ),
-            )
-            avg_7 = _pick_number(
-                payload,
-                ("avg_7d", "rolling_7d", "avg7", "seven_day", "avg_7", "payout_7d"),
-            )
-            as_of = str(payload.get("as_of") or payload.get("date") or payload.get("asof") or "")[:10]
-            result["avg"] = {
-                "avg_28d": avg_28,
-                "avg_7d": avg_7,
-                "as_of": as_of,
-                "source_file": avg_path.name,
-                "raw_keys": sorted(payload.keys()),
-            }
-
-    csv_path = root / "gig_earnings_daily.csv"
-    if csv_path.is_file():
-        try:
-            with csv_path.open("r", encoding="utf-8", newline="") as fh:
-                reader = csv.DictReader(fh)
-                header = [h.strip() for h in (reader.fieldnames or []) if h]
-                result["csv_header"] = header
-                result["has_instacart_column"] = any(h.lower() == "instacart" for h in header)
-                rows = []
-                for raw in reader:
-                    day = parse_iso(raw.get("date"))
-                    if day is None:
-                        continue
-                    row = {
-                        "date": day.isoformat(),
-                        "total": _as_float(raw.get("total")),
-                        "lyft": _as_float(raw.get("lyft")),
-                        "grubhub": _as_float(raw.get("grubhub")),
-                        "sum_7d": _as_float(raw.get("sum_7d")),
-                        "source_file": csv_path.name,
-                    }
-                    if result["has_instacart_column"]:
-                        insta_key = next(h for h in header if h.lower() == "instacart")
-                        row["instacart"] = _as_float(raw.get(insta_key))
-                    rows.append(row)
-                result["daily"] = rows
-        except (OSError, csv.Error, UnicodeError):
-            result["daily"] = []
-
-    weekly = []
-    for path in files:
-        name = path.name
-        if not (name.startswith("weekly_gig_actuals_") and name.endswith(".json")):
-            continue
-        payload = _read_json(path)
-        weekly.extend(_weekly_rows_from_payload(payload, name))
-    result["weekly"] = weekly
-    result["empty"] = not (result["avg"] or result["daily"] or result["weekly"])
-    return result
-
-
-def _weekly_rows_from_payload(payload: Any, filename: str) -> List[dict]:
-    rows: List[dict] = []
-    if payload is None:
-        return rows
-    items: List[Any]
-    if isinstance(payload, list):
-        items = payload
-    elif isinstance(payload, dict) and isinstance(payload.get("weeks"), list):
-        items = payload["weeks"]
-    elif isinstance(payload, dict):
-        items = [payload]
-    else:
-        return rows
-    file_week = None
-    stem = filename[len("weekly_gig_actuals_") : -len(".json")]
-    file_week = parse_iso(stem)
-    for item in items:
-        if not isinstance(item, dict):
-            continue
-        start = (
-            parse_iso(item.get("week_start"))
-            or parse_iso(item.get("start"))
-            or parse_iso(item.get("week_of"))
-            or parse_iso(item.get("monday"))
-            or file_week
-        )
-        total = _pick_number(
-            item,
-            ("total", "actual", "actuals", "payout", "earnings", "week_total", "amount"),
-        )
-        if start is None or total is None:
-            continue
-        start = week_monday(start)
-        rows.append(
-            {
-                "week_start": start.isoformat(),
-                "week_end": (start + timedelta(days=6)).isoformat(),
-                "total": float(total),
-                "source_file": filename,
-            }
-        )
-    return rows
 
 
 def _index_daily(rows: Sequence[dict]) -> Dict[str, dict]:
@@ -531,11 +361,13 @@ def score_sources(sources: dict, *, today: Optional[str] = None) -> dict:
     """Score quests from in-memory sources. Does not write."""
     today_d = parse_iso(today) or parse_iso(local_today_iso()) or date.today()
     today_s = today_d.isoformat()
-    gig = sources.get("gig") if isinstance(sources.get("gig"), dict) else load_gig_inbox()
+    gig = sources.get("gig") if isinstance(sources.get("gig"), dict) else unavailable_gig_payload()
+    gig_lock = str(gig.get("lock_reason") or "")
     sleep_map = _sleep_by_date(sources.get("sleep") or [])
     protein_map = _protein_by_date(sources.get("nutrition") or [], sources.get("food_logs") or [])
     sessions_map = _sessions_by_date(sources.get("sessions") or [])
     plans = sources.get("plans") if isinstance(sources.get("plans"), dict) else {}
+    mcp_missing = sources.get("mcp_missing") if isinstance(sources.get("mcp_missing"), list) else []
 
     gig_missing = (not gig.get("present")) or bool(gig.get("empty"))
     daily_ix = _index_daily(gig.get("daily") or [])
@@ -749,6 +581,7 @@ def score_sources(sources: dict, *, today: Optional[str] = None) -> dict:
     view = _build_view(
         today=today_d,
         gig=gig,
+        gig_lock=gig_lock,
         gig_missing=gig_missing,
         daily_ix=daily_ix,
         weekly_ix=weekly_ix,
@@ -758,6 +591,7 @@ def score_sources(sources: dict, *, today: Optional[str] = None) -> dict:
         protein_map=protein_map,
         sessions_map=sessions_map,
         plans=plans,
+        mcp_missing=mcp_missing,
         grants=grants,
         badges_earned=badges_earned,
         level=level,
@@ -869,6 +703,7 @@ def _build_view(**kw) -> dict:
     today: date = kw["today"]
     today_s = today.isoformat()
     gig = kw["gig"]
+    gig_lock = str(kw.get("gig_lock") or gig.get("lock_reason") or "")
     gig_missing = kw["gig_missing"]
     daily_ix = kw["daily_ix"]
     weekly_ix = kw["weekly_ix"]
@@ -878,6 +713,7 @@ def _build_view(**kw) -> dict:
     protein_map = kw["protein_map"]
     sessions_map = kw["sessions_map"]
     plans = kw["plans"]
+    mcp_missing = kw.get("mcp_missing") or []
     grants = kw["grants"]
     badges_earned = kw["badges_earned"]
     level = kw["level"]
@@ -901,7 +737,18 @@ def _build_view(**kw) -> dict:
             date_s=today_s,
         )
     )
-    if gig_missing:
+    if gig_lock:
+        today_quests.append(
+            _quest_card(
+                quest_id="road_day_payout",
+                title=f"Day payout at or above ${ramp:.0f}",
+                campaign="road",
+                status="locked",
+                lock_reason=gig_lock,
+                date_s=today_s,
+            )
+        )
+    elif gig_missing:
         today_quests.append(
             _quest_card(
                 quest_id="road_day_payout",
@@ -928,7 +775,18 @@ def _build_view(**kw) -> dict:
             )
         )
 
-    if not has_instacart:
+    if gig_lock:
+        today_quests.append(
+            _quest_card(
+                quest_id="road_instacart",
+                title="Instacart payout today",
+                campaign="road",
+                status="locked",
+                lock_reason=gig_lock,
+                date_s=today_s,
+            )
+        )
+    elif (None if not today_row else today_row.get("instacart")) is None:
         today_quests.append(
             _quest_card(
                 quest_id="road_instacart",
@@ -1015,7 +873,32 @@ def _build_view(**kw) -> dict:
             )
         )
 
-    if _plan_is_training(plan):
+    training_unavailable = any(
+        item in mcp_missing
+        for item in (
+            "needs data: get_workout_plans unavailable",
+            "needs data: fitdash_logs unavailable",
+            "needs source: fitdash-mcp get_workout_plans",
+            "needs source: fitdash-mcp get_recent_workouts",
+            "needs source: fitdash-mcp fitdash_logs",
+            "needs data: fitdash-mcp unavailable",
+        )
+    )
+    if training_unavailable and not _plan_is_training(plan):
+        detail = "needs data: get_workout_plans unavailable"
+        if "needs data: fitdash_logs unavailable" in mcp_missing and "needs data: get_workout_plans unavailable" not in mcp_missing:
+            detail = "needs data: fitdash_logs unavailable"
+        today_quests.append(
+            _quest_card(
+                quest_id="iron_training",
+                title="Planned training session logged",
+                campaign="iron",
+                status="needs_data",
+                detail=detail,
+                date_s=today_s,
+            )
+        )
+    elif _plan_is_training(plan):
         done = f"iron_training:{today_s}" in grant_ids
         today_quests.append(
             _quest_card(
@@ -1045,7 +928,18 @@ def _build_view(**kw) -> dict:
     weekly_quests: List[dict] = []
     gate = weekly_gate_for(week_start)
     weekly_row = weekly_ix.get(week_s)
-    if gig_missing:
+    if gig_lock:
+        weekly_quests.append(
+            _quest_card(
+                quest_id="road_weekly_gate",
+                title=f"Week at or above ${gate:.0f}",
+                campaign="road",
+                status="locked",
+                lock_reason=gig_lock,
+                date_s=week_s,
+            )
+        )
+    elif gig_missing:
         weekly_quests.append(
             _quest_card(
                 quest_id="road_weekly_gate",
@@ -1112,7 +1006,10 @@ def _build_view(**kw) -> dict:
         due = parse_iso(boss["date"])
         status = "upcoming"
         detail = ""
-        if gig_missing or avg_28 is None:
+        if gig_lock:
+            status = "locked"
+            detail = gig_lock
+        elif gig_missing or avg_28 is None:
             status = "needs_data"
             detail = NEEDS_DATA
         elif due and today >= due:
@@ -1121,17 +1018,18 @@ def _build_view(**kw) -> dict:
             detail = f"28-day ${float(avg_28):.2f}"
         else:
             detail = f"due {boss['date']}"
-        bosses.append(
-            {
-                "id": boss["id"],
-                "title": boss["title"],
-                "campaign": "road",
-                "date": boss["date"],
-                "status": status,
-                "detail": detail,
-                "kind": boss["kind"],
-            }
-        )
+        card = {
+            "id": boss["id"],
+            "title": boss["title"],
+            "campaign": "road",
+            "date": boss["date"],
+            "status": status,
+            "detail": detail,
+            "kind": boss["kind"],
+        }
+        if gig_lock:
+            card["lock_reason"] = gig_lock
+        bosses.append(card)
     for boss in BOSSES_IRON:
         bosses.append(
             {
@@ -1213,7 +1111,7 @@ def _build_view(**kw) -> dict:
             "avg_28d": None if not avg else avg.get("avg_28d"),
             "avg_7d": None if not avg else avg.get("avg_7d"),
             "avg_as_of": None if not avg else avg.get("as_of"),
-            "avg_source": None if not avg else avg.get("source_file"),
+            "avg_source": gig_lock or (None if not avg else avg.get("source_file")),
             "has_instacart_column": has_instacart,
         },
         "today_quests": today_quests,
@@ -1239,84 +1137,17 @@ def _week_sleep_detail(sleep_map: Dict[str, dict], week_start: date, today: date
     return f"{avg:.2f} h avg over {len(hours)} night(s)"
 
 
+def unavailable_gig_payload() -> dict:
+    from .lifequest_mcp import unavailable_gig
+
+    return unavailable_gig()
+
+
 def load_fitdash_sources(user_id: str = "") -> dict:
-    """Read FitDash health cache, sessions, and planner. Never writes those stores."""
-    sleep: List[dict] = []
-    nutrition: List[dict] = []
-    food_logs: List[dict] = []
-    try:
-        from .dashboard_cache import load_health_cache
+    """Load scoring inputs through MCP. Does not read FitDash stores directly."""
+    from .lifequest_mcp import load_sources_via_mcp
 
-        snap, _at, _meta = load_health_cache()
-        if snap is not None:
-            for s in snap.sleep or []:
-                sleep.append(
-                    {
-                        "date": getattr(s, "date", ""),
-                        "sleep_hours": getattr(s, "sleep_hours", None),
-                        "record_id": f"sleep:{getattr(s, 'date', '')}",
-                    }
-                )
-            for n in snap.nutrition or []:
-                nutrition.append(
-                    {
-                        "date": getattr(n, "date", ""),
-                        "protein_g": getattr(n, "protein_g", None),
-                        "record_id": f"nutrition:{getattr(n, 'date', '')}",
-                    }
-                )
-            for f in snap.food_logs or []:
-                food_logs.append(
-                    {
-                        "date": getattr(f, "date", ""),
-                        "protein_g": getattr(f, "protein_g", None),
-                        "log_id": getattr(f, "log_id", None),
-                    }
-                )
-    except Exception:
-        pass
-
-    sessions: List[dict] = []
-    try:
-        from .turso_http import turso_enabled
-
-        uid = (user_id or "").strip() or "default"
-        if turso_enabled():
-            from .turso_repo import list_sessions
-
-            sessions = [s.to_dict() if hasattr(s, "to_dict") else dict(s) for s in list_sessions(uid)]
-        else:
-            from .workout_repo import get_workout_repo
-
-            repo = get_workout_repo(user_id=uid)
-            sessions = [s.to_dict() if hasattr(s, "to_dict") else dict(s) for s in repo.list_sessions()]
-    except Exception:
-        sessions = []
-
-    plans: Dict[str, dict] = {}
-    try:
-        from .workout_plan_store import load_last_good_workout_plan
-
-        uid = (user_id or "").strip() or "default"
-        today = parse_iso(local_today_iso()) or date.today()
-        start = min(LAUNCH_DATE, today) - timedelta(days=7)
-        # Load plans from launch (and a short lookback) through today.
-        start = LAUNCH_DATE - timedelta(days=0)
-        for d in _daterange(start, today):
-            plan = load_last_good_workout_plan(uid, d.isoformat())
-            if plan:
-                plans[d.isoformat()] = plan
-    except Exception:
-        plans = {}
-
-    return {
-        "gig": load_gig_inbox(),
-        "sleep": sleep,
-        "nutrition": nutrition,
-        "food_logs": food_logs,
-        "sessions": sessions,
-        "plans": plans,
-    }
+    return load_sources_via_mcp(user_id)
 
 
 def recompute(user_id: str = "", *, sources: Optional[dict] = None, today: Optional[str] = None) -> dict:
@@ -1361,7 +1192,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "level": view.get("level"),
         "grants": len(view.get("ledger") or []),
         "badges": [b.get("badge_id") for b in (view.get("badge_rows") or [])],
-        "inbox": (view.get("gig") or {}).get("inbox"),
+        "path": (view.get("gig") or {}).get("inbox") or (view.get("gig") or {}).get("path"),
         "avg_28d": (view.get("gig") or {}).get("avg_28d"),
     }
     print(json.dumps(slim, indent=2))
