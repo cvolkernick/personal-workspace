@@ -1,0 +1,180 @@
+"""Life Quest MCP client talks newline JSON-RPC to the real fitdash-mcp server."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import threading
+import time
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+REPO = ROOT.parent
+sys.path.insert(0, str(ROOT))
+
+from rt_dashboard.lifequest import score_sources  # noqa: E402
+from rt_dashboard.lifequest_mcp import (  # noqa: E402
+    McpStdioClient,
+    fitdash_mcp_command,
+    fitdash_mcp_server,
+    load_sources_via_mcp,
+    repo_root,
+)
+
+TOKEN = "lifequest-mcp-test-token"
+
+
+class _Stub(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        return
+
+    def do_GET(self):
+        auth = self.headers.get("Authorization") or ""
+        if auth != f"Bearer {TOKEN}":
+            self.send_response(401)
+            self.end_headers()
+            self.wfile.write(b'{"ok":false}')
+            return
+        path = self.path.split("?", 1)[0]
+        bodies = {
+            "/api/agent/sleep_history": {
+                "ok": True,
+                "data": {"nights": [{"date": "2027-01-02", "sleep_hours": 7.9, "record_id": "sleep:2027-01-02"}]},
+            },
+            "/api/agent/logs": {
+                "ok": True,
+                "data": {
+                    "meals": [{"date": "2027-01-02", "protein_g": 180, "log_id": "m1"}],
+                    "sessions": [{"date": "2027-01-02", "session_type": "pull", "exercises": [{"name": "Row"}]}],
+                },
+            },
+            "/api/agent/workout_plans": {
+                "ok": True,
+                "data": {
+                    "plans": [
+                        {
+                            "date": "2027-01-02",
+                            "plan": {"session_type": "pull", "exercises": [{"name": "Row", "sets": 3}]},
+                        }
+                    ]
+                },
+            },
+            "/api/agent/labs": {"ok": True, "labs": {"panels": []}},
+        }
+        body = bodies.get(path)
+        if body is None:
+            self.send_response(404)
+            self.end_headers()
+            return
+        raw = json.dumps(body).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+
+class LifeQuestMcpClient(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), _Stub)
+        cls.thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
+        cls.thread.start()
+        cls.base = f"http://127.0.0.1:{cls.httpd.server_address[1]}"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+
+    def _env(self):
+        env = os.environ.copy()
+        env["FITDASH_API_BASE"] = self.base
+        env["FITDASH_PROXY"] = ""
+        env["FITDASH_AGENT_TOKEN"] = TOKEN
+        env.pop("FITDASH_AGENT_TOKEN_FILE", None)
+        return env
+
+    def test_default_server_path_is_repo_root(self):
+        self.assertEqual(repo_root(), REPO)
+        self.assertTrue(fitdash_mcp_server().is_file())
+        self.assertEqual(fitdash_mcp_server(), REPO / "tools" / "fitdash-mcp" / "server.py")
+        cmd = fitdash_mcp_command()
+        self.assertEqual(cmd[0], sys.executable)
+        self.assertEqual(Path(cmd[1]), fitdash_mcp_server())
+
+    def test_real_server_initialize_list_and_four_tools(self):
+        env = self._env()
+        cmd = [sys.executable, str(REPO / "tools" / "fitdash-mcp" / "server.py")]
+        with McpStdioClient(cmd, env=env, timeout=10) as client:
+            listed = client.list_tools()
+            names = {t.get("name") for t in listed.get("tools") or []}
+            for name in ("get_sleep_history", "fitdash_logs", "get_workout_plans", "get_labs"):
+                self.assertIn(name, names)
+            sleep = client.call_tool("get_sleep_history", {"from_date": "2027-01-02", "to_date": "2027-01-02"})
+            logs = client.call_tool("fitdash_logs", {"from_date": "2027-01-02", "to_date": "2027-01-02"})
+            plans = client.call_tool("get_workout_plans", {"from_date": "2027-01-02", "to_date": "2027-01-02"})
+            labs = client.call_tool("get_labs", {})
+        self.assertEqual(sleep["data"]["nights"][0]["sleep_hours"], 7.9)
+        self.assertEqual(logs["data"]["meals"][0]["protein_g"], 180)
+        self.assertEqual(plans["data"]["plans"][0]["date"], "2027-01-02")
+        self.assertEqual(labs["labs"]["panels"], [])
+
+    def test_load_sources_uses_real_server(self):
+        env_keys = {
+            "FITDASH_API_BASE": self.base,
+            "FITDASH_PROXY": "",
+            "FITDASH_AGENT_TOKEN": TOKEN,
+            "LIFEQUEST_FITDASH_MCP_PYTHON": sys.executable,
+            "LIFEQUEST_MCP_TIMEOUT": "10",
+        }
+        old = {k: os.environ.get(k) for k in env_keys}
+        os.environ.update(env_keys)
+        os.environ.pop("LIFEQUEST_FITDASH_MCP_CMD", None)
+        try:
+            sources = load_sources_via_mcp(today="2027-01-02")
+        finally:
+            for k, v in old.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+        self.assertEqual(sources["mcp_missing"], [])
+        self.assertEqual(sources["sleep"][0]["sleep_hours"], 7.9)
+        self.assertEqual(sources["plans"]["2027-01-02"]["session_type"], "pull")
+
+    def test_timeout_kills_hung_server(self):
+        hung = [
+            sys.executable,
+            "-c",
+            "import time; time.sleep(30)",
+        ]
+        started = time.monotonic()
+        with self.assertRaises(TimeoutError):
+            with McpStdioClient(hung, env=os.environ.copy(), timeout=0.4):
+                pass
+        self.assertLess(time.monotonic() - started, 5)
+
+    def test_unavailable_training_card_says_needs_data(self):
+        view = score_sources(
+            {
+                "gig": {"lock_reason": "needs source: gig earnings MCP", "present": False, "empty": True},
+                "sleep": [],
+                "nutrition": [],
+                "food_logs": [],
+                "sessions": [],
+                "plans": {},
+                "mcp_missing": ["needs data: fitdash-mcp unavailable"],
+            },
+            today="2027-01-02",
+        )
+        card = next(c for c in view["today_quests"] if c["id"] == "iron_training")
+        self.assertEqual(card["status"], "needs_data")
+        self.assertEqual(card["detail"], "needs data: fitdash-mcp unavailable")
+        self.assertNotIn("no planned training session", card["detail"])
+
+
+if __name__ == "__main__":
+    unittest.main()

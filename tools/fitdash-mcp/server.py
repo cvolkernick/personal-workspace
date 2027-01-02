@@ -7,7 +7,10 @@ time and is never logged, printed or returned.
 Env (all optional):
   FITDASH_API_BASE          default https://prism-gateway.tailb1085a.ts.net:10001
   FITDASH_PROXY             default socks5://127.0.0.1:1055 ("" = direct)
-  FITDASH_AGENT_TOKEN_FILE  default /workspace/.fitdash_agent_token
+  FITDASH_AGENT_TOKEN       raw bearer token; wins over files when set
+  FITDASH_AGENT_TOKEN_FILE  raw-token file. When unset, FITDASH_AGENT_ENV_FILE is used
+  FITDASH_AGENT_ENV_FILE    KEY=VALUE file; default ~/.config/fitdash/agent.env
+                            when no token file is set. Never logged.
   FITDASH_TIMEOUT           seconds, default 60
 """
 
@@ -36,14 +39,51 @@ class FitDashError(ToolError):
     """Plain, token-free error surfaced to the MCP client."""
 
 
+def _parse_env_file(path: Path) -> str:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        if key.strip() == "FITDASH_AGENT_TOKEN":
+            return value.strip().strip('"').strip("'")
+    return ""
+
+
 def _token() -> str:
-    path = Path(os.environ.get("FITDASH_AGENT_TOKEN_FILE") or DEFAULT_TOKEN_FILE)
+    env_tok = (os.environ.get("FITDASH_AGENT_TOKEN") or "").strip()
+    if env_tok:
+        return env_tok
+    token_file = (os.environ.get("FITDASH_AGENT_TOKEN_FILE") or "").strip()
+    if token_file:
+        path = Path(token_file)
+        try:
+            tok = path.read_text(encoding="utf-8").strip()
+        except OSError as exc:
+            raise FitDashError(
+                f"FitDash agent token file unreadable ({type(exc).__name__})"
+            ) from None
+        if not tok:
+            raise FitDashError("FitDash agent token file is empty")
+        return tok
+    env_file = (os.environ.get("FITDASH_AGENT_ENV_FILE") or "").strip()
+    if not env_file:
+        env_file = str(Path.home() / ".config" / "fitdash" / "agent.env")
+    tok = _parse_env_file(Path(env_file))
+    if tok:
+        return tok
+    # Last resort for older installs that still use the raw-token file.
+    path = Path(DEFAULT_TOKEN_FILE)
     try:
         tok = path.read_text(encoding="utf-8").strip()
-    except OSError as exc:
-        raise FitDashError(f"FitDash agent token file unreadable ({type(exc).__name__}) at FITDASH_AGENT_TOKEN_FILE") from None
+    except OSError:
+        tok = ""
     if not tok:
-        raise FitDashError("FitDash agent token file is empty")
+        raise FitDashError("FitDash agent token is not configured")
     return tok
 
 

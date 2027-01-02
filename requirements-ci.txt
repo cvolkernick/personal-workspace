@@ -7,3 +7,4 @@ matplotlib==3.9.4
 requests>=2.31,<3
 requests-oauthlib>=1.3
 httpx>=0.27,<1
+mcp>=2,<3
