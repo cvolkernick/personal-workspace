@@ -1,8 +1,8 @@
 """Life Quest MCP client. Reads other systems only through their MCP servers.
 
-FitDash inputs come from tools/fitdash-mcp over stdio. Gig earnings have no
-MCP in this repo, so those quests stay locked. The retired gig inbox is not
-read unless LIFEQUEST_GIG_INBOX_ENABLED is explicitly on.
+FitDash inputs come from tools/fitdash-mcp over stdio. Gig earnings come from
+tools/cash-streams-mcp over stdio. Each server has its own timeout and failure
+isolation.
 """
 
 from __future__ import annotations
@@ -15,11 +15,11 @@ import sys
 import time
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional
 
 MCP_UNAVAILABLE = "needs data: fitdash-mcp unavailable"
+CASH_MCP_UNAVAILABLE = "needs data: cash-streams-mcp unavailable"
 
-LOCK_GIG_MCP = "needs source: gig earnings MCP"
 LOCK_SLEEP_MCP = "needs source: fitdash-mcp get_sleep_history"
 LOCK_PROTEIN_MCP = "needs source: fitdash-mcp fitdash_logs"
 LOCK_TRAINING_MCP = "needs source: fitdash-mcp get_recent_workouts"
@@ -29,16 +29,7 @@ LOCK_LABS_MCP = "needs source: fitdash-mcp get_labs"
 ToolCaller = Callable[[str, Optional[dict]], dict]
 
 
-def gig_inbox_enabled() -> bool:
-    return (os.environ.get("LIFEQUEST_GIG_INBOX_ENABLED") or "").strip().lower() in (
-        "1",
-        "true",
-        "yes",
-        "on",
-    )
-
-
-def locked_gig() -> dict:
+def unavailable_gig(reason: str = CASH_MCP_UNAVAILABLE) -> dict:
     return {
         "path": None,
         "present": False,
@@ -48,7 +39,7 @@ def locked_gig() -> dict:
         "weekly": [],
         "files": [],
         "has_instacart_column": False,
-        "lock_reason": LOCK_GIG_MCP,
+        "lock_reason": reason,
         "needs_data": True,
     }
 
@@ -63,11 +54,11 @@ def mcp_timeout_sec() -> float:
 
 
 def repo_root() -> Path:
-    """Directory that contains resistance-dashboard/ and tools/fitdash-mcp/."""
+    """Directory that contains resistance-dashboard/ and tools/."""
     here = Path(__file__).resolve()
     for parent in here.parents:
-        server = parent / "tools" / "fitdash-mcp" / "server.py"
-        if (parent / "resistance-dashboard").is_dir() and server.is_file():
+        fitdash = parent / "tools" / "fitdash-mcp" / "server.py"
+        if (parent / "resistance-dashboard").is_dir() and fitdash.is_file():
             return parent
     for candidate in (
         Path(os.environ.get("LOCAL_WORKSPACE_DIR") or ""),
@@ -82,6 +73,10 @@ def fitdash_mcp_server() -> Path:
     return repo_root() / "tools" / "fitdash-mcp" / "server.py"
 
 
+def cash_mcp_server() -> Path:
+    return repo_root() / "tools" / "cash-streams-mcp" / "server.py"
+
+
 class McpStdioClient:
     """MCP stdio client using newline-delimited JSON-RPC."""
 
@@ -90,11 +85,13 @@ class McpStdioClient:
         command: List[str],
         env: Optional[dict] = None,
         timeout: Optional[float] = None,
+        unavailable: str = MCP_UNAVAILABLE,
     ):
         self.command = command
         self.env = env
         self.timeout = mcp_timeout_sec() if timeout is None else timeout
         self.deadline = time.monotonic() + self.timeout
+        self.unavailable = unavailable
         self._proc: Optional[subprocess.Popen] = None
         self._next_id = 1
         self._buf = b""
@@ -190,7 +187,7 @@ class McpStdioClient:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 self.close()
-                raise TimeoutError(MCP_UNAVAILABLE)
+                raise TimeoutError(self.unavailable)
             sel = selectors.DefaultSelector()
             try:
                 sel.register(proc.stdout, selectors.EVENT_READ)
@@ -199,7 +196,7 @@ class McpStdioClient:
                 sel.close()
             if not ready:
                 self.close()
-                raise TimeoutError(MCP_UNAVAILABLE)
+                raise TimeoutError(self.unavailable)
             chunk = os.read(proc.stdout.fileno(), 4096)
             if not chunk:
                 raise RuntimeError("MCP server closed")
@@ -220,6 +217,14 @@ def fitdash_mcp_command() -> List[str]:
     return [python, str(fitdash_mcp_server())]
 
 
+def cash_mcp_command() -> List[str]:
+    raw = (os.environ.get("LIFEQUEST_CASH_MCP_CMD") or "").strip()
+    if raw:
+        return raw.split()
+    python = (os.environ.get("LIFEQUEST_CASH_MCP_PYTHON") or "").strip() or sys.executable
+    return [python, str(cash_mcp_server())]
+
+
 def _range(today: date) -> tuple[str, str]:
     start = today - timedelta(days=91)
     return start.isoformat(), today.isoformat()
@@ -229,6 +234,19 @@ def _plan_range(today: date) -> tuple[str, str]:
     """Life Quest scores today's plan and the current Mon–Sun week only."""
     monday = today - timedelta(days=today.weekday())
     return monday.isoformat(), today.isoformat()
+
+
+def _daily_windows(today: date) -> List[tuple[str, str]]:
+    """Daily gig rows from launch (or the prior week) through today, in 92-day pages."""
+    launch = date(2027, 1, 4)
+    start = launch if today >= launch else today - timedelta(days=6)
+    windows: List[tuple[str, str]] = []
+    cursor = start
+    while cursor <= today:
+        page_end = min(today, cursor + timedelta(days=91))
+        windows.append((cursor.isoformat(), page_end.isoformat()))
+        cursor = page_end + timedelta(days=1)
+    return windows or [(today.isoformat(), today.isoformat())]
 
 
 def tool_unavailable(tool: str) -> str:
@@ -261,13 +279,143 @@ def _protein_rows(logs: dict) -> tuple[list, list]:
     return nutrition, food_logs, sessions
 
 
+def _week_monday(day: date) -> date:
+    return day - timedelta(days=day.weekday())
+
+
+def load_gig_via_mcp(
+    *,
+    today: date,
+    call_tool: Optional[ToolCaller] = None,
+) -> dict:
+    """Read gig earnings through cash-streams-mcp. Never reads producer files here."""
+    session: Optional[McpStdioClient] = None
+
+    def _close() -> None:
+        nonlocal session
+        if session is not None:
+            session.close()
+            session = None
+
+    def _call(name: str, args: Optional[dict] = None) -> dict:
+        nonlocal session
+        if call_tool is not None:
+            return call_tool(name, args)
+        if session is None:
+            session = McpStdioClient(
+                cash_mcp_command(),
+                env=os.environ.copy(),
+                timeout=max(mcp_timeout_sec(), 20.0),
+                unavailable=CASH_MCP_UNAVAILABLE,
+            )
+            session.__enter__()
+        return session.call_tool(name, args)
+
+    daily_rows: List[dict] = []
+    weekly_rows: List[dict] = []
+    avg = None
+    path = None
+    has_instacart = False
+    failures = 0
+    attempted = 0
+
+    try:
+        attempted += 1
+        try:
+            avg_body = _call("get_gig_average", {"window_days": 28})
+            avg = {
+                "avg_28d": avg_body.get("avg") if avg_body.get("avg") is not None else avg_body.get("avg_28d"),
+                "avg_7d": avg_body.get("avg_7d"),
+                "as_of": avg_body.get("as_of"),
+                "source_file": avg_body.get("source_file") or "get_gig_average",
+                "uber": avg_body.get("uber"),
+                "lyft": avg_body.get("lyft"),
+                "grubhub": avg_body.get("grubhub"),
+                "instacart": avg_body.get("instacart"),
+            }
+            path = avg_body.get("path") or path
+        except Exception:
+            failures += 1
+            if call_tool is None:
+                _close()
+
+        for start, end in _daily_windows(today):
+            attempted += 1
+            try:
+                daily_body = _call("get_gig_daily", {"start": start, "end": end})
+                path = daily_body.get("path") or path
+                has_instacart = has_instacart or bool(daily_body.get("has_instacart_column"))
+                for row in daily_body.get("rows") or []:
+                    if not isinstance(row, dict) or not row.get("date"):
+                        continue
+                    daily_rows.append(
+                        {
+                            "date": str(row["date"])[:10],
+                            "uber": row.get("uber"),
+                            "lyft": row.get("lyft"),
+                            "grubhub": row.get("grubhub"),
+                            "instacart": row.get("instacart"),
+                            "total": row.get("total"),
+                            "source_file": daily_body.get("source_file") or "gig_earnings_daily.csv",
+                        }
+                    )
+                    if row.get("instacart") is not None:
+                        has_instacart = True
+            except Exception:
+                failures += 1
+                if call_tool is None:
+                    _close()
+
+        monday = _week_monday(date(2026, 12, 7))
+        last_monday = _week_monday(today)
+        while monday <= last_monday:
+            attempted += 1
+            try:
+                week_body = _call("get_gig_week", {"week_start": monday.isoformat()})
+                if week_body.get("total") is not None:
+                    weekly_rows.append(
+                        {
+                            "week_start": week_body.get("week_start") or monday.isoformat(),
+                            "week_end": week_body.get("week_end"),
+                            "total": week_body.get("total"),
+                            "days_covered": week_body.get("days_covered"),
+                            "as_of": week_body.get("as_of"),
+                            "source_file": week_body.get("source_file") or "get_gig_week",
+                        }
+                    )
+            except Exception:
+                failures += 1
+                if call_tool is None:
+                    _close()
+            monday += timedelta(days=7)
+    finally:
+        _close()
+
+    if failures and failures == attempted:
+        return unavailable_gig()
+
+    empty = not (avg and avg.get("avg_28d") is not None) and not daily_rows and not weekly_rows
+    return {
+        "path": path,
+        "present": not empty,
+        "empty": empty,
+        "avg": avg,
+        "daily": daily_rows,
+        "weekly": weekly_rows,
+        "files": [],
+        "has_instacart_column": has_instacart,
+        "needs_data": empty,
+    }
+
+
 def load_sources_via_mcp(
     user_id: str = "",
     *,
     today: Optional[str] = None,
     call_tool: Optional[ToolCaller] = None,
+    call_cash_tool: Optional[ToolCaller] = None,
 ) -> dict:
-    """Return the score_sources payload. Never reads FitDash stores or the gig inbox."""
+    """Return the score_sources payload. Never reads FitDash stores or gig files."""
     day = date.fromisoformat(today) if today else date.today()
     start, end = _range(day)
     plan_start, plan_end = _plan_range(day)
@@ -331,12 +479,14 @@ def load_sources_via_mcp(
     finally:
         _close_session()
 
-    gig = locked_gig()
-    if gig_inbox_enabled():
-        # Disabled by default. The box-cron inbox copy is retired.
-        from .lifequest import load_gig_inbox
+    try:
+        gig = load_gig_via_mcp(today=day, call_tool=call_cash_tool)
+    except Exception:
+        gig = unavailable_gig()
+        missing.append(CASH_MCP_UNAVAILABLE)
 
-        gig = load_gig_inbox()
+    if gig.get("lock_reason") == CASH_MCP_UNAVAILABLE:
+        missing.append(CASH_MCP_UNAVAILABLE)
 
     return {
         "gig": gig,

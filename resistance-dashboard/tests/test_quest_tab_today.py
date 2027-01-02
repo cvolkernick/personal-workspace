@@ -60,8 +60,8 @@ class LifeQuestPageRendersSections(unittest.TestCase):
             "gig": {
                 "needs_data": True,
                 "avg_28d": None,
-                "avg_source": "needs source: gig earnings MCP",
-                "lock_reason": "needs source: gig earnings MCP",
+                "avg_source": "needs data: cash-streams-mcp unavailable",
+                "lock_reason": "needs data: cash-streams-mcp unavailable",
             },
             "today_quests": [
                 {
@@ -69,7 +69,7 @@ class LifeQuestPageRendersSections(unittest.TestCase):
                     "title": "Day payout at or above $150",
                     "campaign": "road",
                     "status": "locked",
-                    "lock_reason": "needs source: gig earnings MCP",
+                    "lock_reason": "needs data: cash-streams-mcp unavailable",
                 },
                 {
                     "id": "iron_sleep",
@@ -85,7 +85,7 @@ class LifeQuestPageRendersSections(unittest.TestCase):
                     "title": "Week at or above $1050",
                     "campaign": "road",
                     "status": "locked",
-                    "lock_reason": "needs source: gig earnings MCP",
+                    "lock_reason": "needs data: cash-streams-mcp unavailable",
                 }
             ],
             "bosses": [
@@ -130,7 +130,7 @@ global.document = { readyState: "loading", getElementById: (id) => els[id] || nu
             "The $150 Road",
             "Iron Body",
             "Day payout at or above $150",
-            "needs source: gig earnings MCP",
+            "needs data: cash-streams-mcp unavailable",
             "Sleep at least 7.5 h",
             "Week at or above $1050",
             "Lab retest booked",
@@ -143,7 +143,7 @@ global.document = { readyState: "loading", getElementById: (id) => els[id] || nu
 
 
 class McpSourceLock(unittest.TestCase):
-    def test_missing_gig_mcp_locks_road_quests(self):
+    def test_cash_mcp_failure_reports_unavailable(self):
         import sys
 
         sys.path.insert(0, str(ROOT))
@@ -161,14 +161,76 @@ class McpSourceLock(unittest.TestCase):
                 return {"ok": True, "labs": {"panels": []}}
             raise AssertionError(name)
 
-        sources = load_sources_via_mcp(today="2027-01-06", call_tool=fake)
-        self.assertEqual(sources["gig"]["lock_reason"], "needs source: gig earnings MCP")
+        def cash_fail(name, args=None):
+            raise RuntimeError("cash down")
+
+        sources = load_sources_via_mcp(today="2027-01-06", call_tool=fake, call_cash_tool=cash_fail)
+        self.assertEqual(sources["gig"]["lock_reason"], "needs data: cash-streams-mcp unavailable")
         self.assertEqual(sources["sleep"][0]["sleep_hours"], 8.0)
         view = score_sources(sources, today="2027-01-06")
         payout = next(c for c in view["today_quests"] if c["id"] == "road_day_payout")
         self.assertEqual(payout["status"], "locked")
-        self.assertEqual(payout["lock_reason"], "needs source: gig earnings MCP")
-        self.assertEqual(view["gig"]["avg_source"], "needs source: gig earnings MCP")
+        self.assertEqual(payout["lock_reason"], "needs data: cash-streams-mcp unavailable")
+        self.assertEqual(view["gig"]["avg_source"], "needs data: cash-streams-mcp unavailable")
+
+    def test_cash_mcp_unlocks_road_quests(self):
+        import sys
+
+        sys.path.insert(0, str(ROOT))
+        from rt_dashboard.lifequest import score_sources
+        from rt_dashboard.lifequest_mcp import load_sources_via_mcp
+
+        def fake(name, args=None):
+            if name == "get_sleep_history":
+                return {"data": {"nights": [{"date": "2027-01-06", "sleep_hours": 8.0}]}}
+            if name == "fitdash_logs":
+                return {"data": {"meals": [{"date": "2027-01-06", "protein_g": 180}], "sessions": []}}
+            if name == "get_workout_plans":
+                return {"data": {"plans": []}}
+            if name == "get_labs":
+                return {"ok": True, "labs": {"panels": []}}
+            raise AssertionError(name)
+
+        def cash(name, args=None):
+            if name == "get_gig_average":
+                return {"avg": 141.25, "avg_28d": 141.25, "as_of": "2027-01-10", "source_file": "gig_daily_avg.json"}
+            if name == "get_gig_daily":
+                return {
+                    "rows": [
+                        {
+                            "date": "2027-01-06",
+                            "uber": None,
+                            "lyft": 90.0,
+                            "grubhub": 80.0,
+                            "instacart": 12.0,
+                            "total": 182.0,
+                        }
+                    ],
+                    "has_instacart_column": True,
+                    "source_file": "gig_earnings_daily.csv",
+                }
+            if name == "get_gig_week":
+                return {
+                    "week_start": (args or {}).get("week_start"),
+                    "total": 1060.0,
+                    "days_covered": 7,
+                    "as_of": "2027-01-10",
+                    "source_file": "weekly_gig_actuals_2027-01-04.json",
+                }
+            raise AssertionError(name)
+
+        sources = load_sources_via_mcp(today="2027-01-06", call_tool=fake, call_cash_tool=cash)
+        self.assertFalse(sources["gig"].get("lock_reason"))
+        self.assertEqual(sources["gig"]["avg"]["avg_28d"], 141.25)
+        self.assertIsNone(sources["gig"]["daily"][0]["uber"])
+        view = score_sources(sources, today="2027-01-06")
+        payout = next(c for c in view["today_quests"] if c["id"] == "road_day_payout")
+        insta = next(c for c in view["today_quests"] if c["id"] == "road_instacart")
+        drive = next(c for c in view["today_quests"] if c["id"] == "road_drive_block")
+        self.assertNotEqual(payout["status"], "locked")
+        self.assertNotEqual(insta["status"], "locked")
+        self.assertEqual(drive["lock_reason"], "needs source: actual drive start time")
+        self.assertEqual(view["gig"]["avg_28d"], 141.25)
 
     def test_production_loader_does_not_read_fitdash_stores(self):
         src = (ROOT / "rt_dashboard" / "lifequest.py").read_text(encoding="utf-8")
@@ -177,6 +239,7 @@ class McpSourceLock(unittest.TestCase):
         self.assertNotIn("load_health_cache", loader)
         self.assertNotIn("list_sessions", loader)
         self.assertNotIn("load_gig_inbox", loader)
+        self.assertNotIn("LIFEQUEST_GIG_INBOX", loader)
 
 
 if __name__ == "__main__":
