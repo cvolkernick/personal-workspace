@@ -172,8 +172,68 @@ class LifeQuestMcpClient(unittest.TestCase):
         )
         card = next(c for c in view["today_quests"] if c["id"] == "iron_training")
         self.assertEqual(card["status"], "needs_data")
-        self.assertEqual(card["detail"], "needs data: fitdash-mcp unavailable")
+        self.assertIn("needs data:", card["detail"])
         self.assertNotIn("no planned training session", card["detail"])
+
+    def test_plan_range_is_current_week_only(self):
+        seen = {}
+
+        def fake(name, args=None):
+            seen[name] = args or {}
+            if name == "get_sleep_history":
+                return {"data": {"nights": []}}
+            if name == "fitdash_logs":
+                return {"data": {"meals": [], "sessions": []}}
+            if name == "get_workout_plans":
+                return {"data": {"plans": []}}
+            if name == "get_labs":
+                return {"ok": True, "labs": {"panels": []}}
+            raise AssertionError(name)
+
+        load_sources_via_mcp(today="2027-01-06", call_tool=fake)
+        plan_args = seen["get_workout_plans"]
+        self.assertEqual(plan_args["from_date"], "2027-01-04")
+        self.assertEqual(plan_args["to_date"], "2027-01-06")
+        start = __import__("datetime").date.fromisoformat(plan_args["from_date"])
+        end = __import__("datetime").date.fromisoformat(plan_args["to_date"])
+        self.assertLessEqual((end - start).days + 1, 7)
+        sleep_args = seen["get_sleep_history"]
+        self.assertEqual(sleep_args["to_date"], "2027-01-06")
+
+    def test_one_tool_failure_does_not_block_later_tools(self):
+        called = []
+
+        def fake(name, args=None):
+            called.append(name)
+            if name == "get_workout_plans":
+                raise TimeoutError("slow plans")
+            if name == "get_sleep_history":
+                return {"data": {"nights": [{"date": "2027-01-06", "sleep_hours": 8.0}]}}
+            if name == "fitdash_logs":
+                return {"data": {"meals": [{"date": "2027-01-06", "protein_g": 180}], "sessions": []}}
+            if name == "get_labs":
+                return {"ok": True, "labs": {"panels": [{"id": "p1"}]}}
+            raise AssertionError(name)
+
+        sources = load_sources_via_mcp(today="2027-01-06", call_tool=fake)
+        self.assertEqual(called, ["get_sleep_history", "fitdash_logs", "get_workout_plans", "get_labs"])
+        self.assertIn("needs data: get_workout_plans unavailable", sources["mcp_missing"])
+        self.assertEqual(sources["labs"]["labs"]["panels"][0]["id"], "p1")
+        view = score_sources(sources, today="2027-01-06")
+        card = next(c for c in view["today_quests"] if c["id"] == "iron_training")
+        self.assertEqual(card["detail"], "needs data: get_workout_plans unavailable")
+
+    def test_workout_plans_range_is_one_read(self):
+        from rt_dashboard.workout_plan_store import load_workout_plans_range
+
+        src = (ROOT / "rt_dashboard" / "workout_plan_store.py").read_text(encoding="utf-8")
+        fn = src[src.index("def load_workout_plans_range") : src.index("def load_last_good_workout_plan")]
+        self.assertIn("local_today >= ?", fn)
+        self.assertNotIn("load_last_good_workout_plan", fn)
+        server = (ROOT / "server.py").read_text(encoding="utf-8")
+        block = server[server.index('"/api/agent/workout_plans"') : server.index('if parsed.path == "/api/agent/steps_history"')]
+        self.assertIn("load_workout_plans_range", block)
+        self.assertNotIn("load_last_good_workout_plan", block)
 
 
 if __name__ == "__main__":

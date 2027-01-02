@@ -423,6 +423,49 @@ def save_workout_plan_if_unchanged(
     return out
 
 
+def load_workout_plans_range(user_id: str, start: str, end: str) -> list:
+    """Read stored plans for an inclusive civil-day range in one query."""
+    uid = (user_id or "").strip()
+    start_s = civil_day(start)
+    end_s = civil_day(end)
+    if not uid or not start_s or not end_s or start_s > end_s:
+        return []
+    found: Dict[str, dict] = {}
+    try:
+        from .turso_http import connect, turso_enabled
+
+        if turso_enabled():
+            with connect() as conn:
+                conn.execute(ENSURE_WORKOUT_PLAN_SQL)
+                rows = conn.execute(
+                    """
+                    SELECT local_today, payload FROM workout_plan
+                    WHERE user_id = ? AND local_today >= ? AND local_today <= ?
+                    ORDER BY local_today
+                    """,
+                    (uid, start_s, end_s),
+                ).fetchall()
+            for row in rows or []:
+                if isinstance(row, dict):
+                    day = civil_day(row.get("local_today"))
+                    payload = row.get("payload")
+                else:
+                    day, payload = civil_day(row[0]), row[1]
+                try:
+                    data = json.loads(payload) if isinstance(payload, str) else None
+                except (TypeError, json.JSONDecodeError):
+                    data = None
+                if day and is_good_workout_plan(data):
+                    found[day] = data
+    except Exception:
+        found = {}
+    with _MEMORY_LOCK:
+        for (mem_uid, mem_day), plan in _MEMORY.items():
+            if mem_uid == uid and start_s <= mem_day <= end_s and is_good_workout_plan(plan):
+                found.setdefault(mem_day, plan)
+    return [{"date": day, "plan": found[day]} for day in sorted(found)]
+
+
 def load_last_good_workout_plan(user_id: str, local_today: str) -> Optional[dict]:
     """Same user + same civil day only. Miss → None (honest)."""
     key = persist_key(user_id, local_today)

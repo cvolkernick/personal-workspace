@@ -1046,6 +1046,8 @@ def _build_view(**kw) -> dict:
     training_unavailable = any(
         item in mcp_missing
         for item in (
+            "needs data: get_workout_plans unavailable",
+            "needs data: fitdash_logs unavailable",
             "needs source: fitdash-mcp get_workout_plans",
             "needs source: fitdash-mcp get_recent_workouts",
             "needs source: fitdash-mcp fitdash_logs",
@@ -1053,13 +1055,16 @@ def _build_view(**kw) -> dict:
         )
     )
     if training_unavailable and not _plan_is_training(plan):
+        detail = "needs data: get_workout_plans unavailable"
+        if "needs data: fitdash_logs unavailable" in mcp_missing and "needs data: get_workout_plans unavailable" not in mcp_missing:
+            detail = "needs data: fitdash_logs unavailable"
         today_quests.append(
             _quest_card(
                 quest_id="iron_training",
                 title="Planned training session logged",
                 campaign="iron",
                 status="needs_data",
-                detail="needs data: fitdash-mcp unavailable",
+                detail=detail,
                 date_s=today_s,
             )
         )
