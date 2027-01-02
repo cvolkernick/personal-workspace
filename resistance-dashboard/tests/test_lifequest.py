@@ -338,7 +338,10 @@ class TestViewAndApiGuards(unittest.TestCase):
         self.assertNotIn("<button", JS.lower())
         self.assertNotIn("onclick", JS.lower())
         self.assertNotIn("Mark done", JS)
-        section = HTML[HTML.find('id="lifequest-section"') : HTML.find('id="today-hub"')]
+        start = HTML.find('id="lifequest-section"')
+        end = HTML.find("</section>", start)
+        section = HTML[start:end]
+        self.assertIn('data-m-panel="quest"', HTML[HTML.rfind("<section", 0, start) : end])
         self.assertNotIn("Fleet", section)
         self.assertNotIn("mark done", section.lower())
 

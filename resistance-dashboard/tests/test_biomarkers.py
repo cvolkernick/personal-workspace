@@ -446,9 +446,9 @@ class UiTests(unittest.TestCase):
         nav = self.HTML[self.HTML.index('<nav class="mobile-tabbar"'):]
         nav = nav[: nav.index("</nav>")]
         self.assertEqual(re.findall(r'data-m-tab="(\w+)"', nav),
-                         ["today", "trends", "log", "kitchen", "biomarkers", "more"])
+                         ["today", "quest", "trends", "log", "kitchen", "biomarkers", "more"])
         self.assertEqual(re.findall(r'<span class="tab-lbl">([^<]+)</span>', nav),
-                         ["Today", "Trends", "Log", "Kitchen", "Labs", "More"])
+                         ["Today", "Quest", "Trends", "Log", "Kitchen", "Labs", "More"])
 
     def test_every_tab_has_a_panel_and_a_css_show_rule(self):
         """Labs-blank bug class: ``body.m-shell [data-m-panel]`` hides every
