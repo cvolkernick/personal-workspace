@@ -35,8 +35,10 @@ includes that same object as `phase_report`.
 ## Install
 
 ```bash
-python3 -m venv ~/.venvs/fitdash-mcp
-~/.venvs/fitdash-mcp/bin/pip install -r tools/fitdash-mcp/requirements.txt
+bash tools/fitdash-mcp/setup_venv.sh
+# creates ~/.venvs/fitdash-mcp and installs tools/fitdash-mcp/requirements.txt
+# Life Quest should use:
+#   LIFEQUEST_FITDASH_MCP_PYTHON=$HOME/.venvs/fitdash-mcp/bin/python
 ```
 
 ## Configuration (env)
@@ -47,8 +49,9 @@ in the **Notes** column.
 
 | Var | Default (`server.py`) | Notes |
 |-----|-----------------------|-------|
-| `FITDASH_AGENT_TOKEN` | — | Bearer token (`fitdash_mcp.py` only; takes precedence over the file). `server.py` reads the token from `FITDASH_AGENT_TOKEN_FILE`. |
-| `FITDASH_AGENT_TOKEN_FILE` | `/workspace/.fitdash_agent_token` | Keep it mode 600. Never commit it. |
+| `FITDASH_AGENT_TOKEN` | — | Raw bearer token. `server.py` and `fitdash_mcp.py` both accept it. Never logged. |
+| `FITDASH_AGENT_TOKEN_FILE` | unset | Raw-token file. When unset, `server.py` reads `FITDASH_AGENT_ENV_FILE`. |
+| `FITDASH_AGENT_ENV_FILE` | `~/.config/fitdash/agent.env` | Used by `server.py` when no token file is set. Parses `FITDASH_AGENT_TOKEN=...`. |
 | `FITDASH_API_BASE` | `https://prism-gateway.tailb1085a.ts.net:10001` | |
 | `FITDASH_PROXY` | `socks5://127.0.0.1:1055` | Set to `""` for direct connections on a tailnet host. `socks5h://` is normalized to `socks5://` (`httpx` resolves hostnames via the proxy, like `curl --socks5-hostname`). Legacy `fitdash_mcp.py` defaults to *(direct)* (`""`). |
 | `FITDASH_TIMEOUT` | `60` | Seconds. Legacy `fitdash_mcp.py` defaults to `20`. |

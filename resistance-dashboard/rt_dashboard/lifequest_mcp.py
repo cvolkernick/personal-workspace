@@ -9,13 +9,15 @@ from __future__ import annotations
 
 import json
 import os
+import selectors
 import subprocess
+import sys
+import time
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-REPO = Path(__file__).resolve().parents[2]
-DEFAULT_FITDASH_MCP = REPO / "tools" / "fitdash-mcp" / "server.py"
+MCP_UNAVAILABLE = "needs data: fitdash-mcp unavailable"
 
 LOCK_GIG_MCP = "needs source: gig earnings MCP"
 LOCK_SLEEP_MCP = "needs source: fitdash-mcp get_sleep_history"
@@ -51,22 +53,58 @@ def locked_gig() -> dict:
     }
 
 
-class McpStdioClient:
-    """Minimal MCP stdio client (Content-Length JSON-RPC)."""
+def mcp_timeout_sec() -> float:
+    raw = (os.environ.get("LIFEQUEST_MCP_TIMEOUT") or "10").strip()
+    try:
+        value = float(raw)
+    except ValueError:
+        value = 10.0
+    return max(0.2, value)
 
-    def __init__(self, command: List[str], env: Optional[dict] = None, timeout: float = 30.0):
+
+def repo_root() -> Path:
+    """Directory that contains resistance-dashboard/ and tools/fitdash-mcp/."""
+    here = Path(__file__).resolve()
+    for parent in here.parents:
+        server = parent / "tools" / "fitdash-mcp" / "server.py"
+        if (parent / "resistance-dashboard").is_dir() and server.is_file():
+            return parent
+    for candidate in (
+        Path(os.environ.get("LOCAL_WORKSPACE_DIR") or ""),
+        Path.home() / "personal-workspace",
+    ):
+        if candidate and (candidate / "tools" / "fitdash-mcp" / "server.py").is_file():
+            return candidate
+    return here.parents[2]
+
+
+def fitdash_mcp_server() -> Path:
+    return repo_root() / "tools" / "fitdash-mcp" / "server.py"
+
+
+class McpStdioClient:
+    """MCP stdio client using newline-delimited JSON-RPC."""
+
+    def __init__(
+        self,
+        command: List[str],
+        env: Optional[dict] = None,
+        timeout: Optional[float] = None,
+    ):
         self.command = command
         self.env = env
-        self.timeout = timeout
+        self.timeout = mcp_timeout_sec() if timeout is None else timeout
+        self.deadline = time.monotonic() + self.timeout
         self._proc: Optional[subprocess.Popen] = None
         self._next_id = 1
+        self._buf = b""
 
     def __enter__(self) -> "McpStdioClient":
         self._proc = subprocess.Popen(
             self.command,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
             env=self.env,
         )
         self._rpc(
@@ -81,20 +119,32 @@ class McpStdioClient:
         return self
 
     def __exit__(self, *exc) -> None:
+        self.close()
+
+    def close(self) -> None:
         proc = self._proc
         self._proc = None
         if not proc:
             return
-        try:
-            if proc.stdin:
-                proc.stdin.close()
-        except Exception:
-            pass
-        proc.terminate()
-        try:
-            proc.wait(timeout=3)
-        except Exception:
-            proc.kill()
+        for stream in (proc.stdin, proc.stdout):
+            try:
+                if stream:
+                    stream.close()
+            except Exception:
+                pass
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=1)
+            except Exception:
+                proc.kill()
+                try:
+                    proc.wait(timeout=1)
+                except Exception:
+                    pass
+
+    def list_tools(self) -> dict:
+        return self._rpc("tools/list", {})
 
     def call_tool(self, name: str, arguments: Optional[dict] = None) -> dict:
         result = self._rpc("tools/call", {"name": name, "arguments": arguments or {}})
@@ -115,9 +165,10 @@ class McpStdioClient:
     def _rpc(self, method: str, params: dict) -> dict:
         msg_id = self._next_id
         self._next_id += 1
+        call_deadline = min(self.deadline, time.monotonic() + self.timeout)
         self._write({"jsonrpc": "2.0", "id": msg_id, "method": method, "params": params})
         while True:
-            msg = self._read()
+            msg = self._read(call_deadline)
             if msg.get("id") == msg_id:
                 if "error" in msg:
                     raise RuntimeError(str(msg["error"])[:200])
@@ -128,36 +179,45 @@ class McpStdioClient:
         proc = self._proc
         if not proc or not proc.stdin:
             raise RuntimeError("MCP server is not running")
-        raw = json.dumps(payload).encode("utf-8")
-        proc.stdin.write(f"Content-Length: {len(raw)}\r\n\r\n".encode("ascii") + raw)
+        proc.stdin.write((json.dumps(payload) + "\n").encode("utf-8"))
         proc.stdin.flush()
 
-    def _read(self) -> dict:
+    def _read(self, deadline: float) -> dict:
         proc = self._proc
         if not proc or not proc.stdout:
             raise RuntimeError("MCP server is not running")
-        headers = {}
-        while True:
-            line = proc.stdout.readline()
-            if not line:
-                err = b""
-                if proc.stderr:
-                    err = proc.stderr.read() or b""
-                raise RuntimeError(f"MCP server closed ({err[:160]!r})")
-            if line in (b"\r\n", b"\n"):
-                break
-            key, _, value = line.decode("ascii", "replace").partition(":")
-            headers[key.strip().lower()] = value.strip()
-        length = int(headers.get("content-length") or "0")
-        body = proc.stdout.read(length)
-        return json.loads(body.decode("utf-8"))
+        while b"\n" not in self._buf:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                self.close()
+                raise TimeoutError(MCP_UNAVAILABLE)
+            sel = selectors.DefaultSelector()
+            try:
+                sel.register(proc.stdout, selectors.EVENT_READ)
+                ready = sel.select(remaining)
+            finally:
+                sel.close()
+            if not ready:
+                self.close()
+                raise TimeoutError(MCP_UNAVAILABLE)
+            chunk = os.read(proc.stdout.fileno(), 4096)
+            if not chunk:
+                raise RuntimeError("MCP server closed")
+            self._buf += chunk
+        line, _, rest = self._buf.partition(b"\n")
+        self._buf = rest
+        text = line.decode("utf-8").strip()
+        if not text:
+            return self._read(deadline)
+        return json.loads(text)
 
 
 def fitdash_mcp_command() -> List[str]:
     raw = (os.environ.get("LIFEQUEST_FITDASH_MCP_CMD") or "").strip()
     if raw:
         return raw.split()
-    return ["python3", str(DEFAULT_FITDASH_MCP)]
+    python = (os.environ.get("LIFEQUEST_FITDASH_MCP_PYTHON") or "").strip() or sys.executable
+    return [python, str(fitdash_mcp_server())]
 
 
 def _range(today: date) -> tuple[str, str]:
@@ -252,11 +312,18 @@ def load_sources_via_mcp(
             missing.append(LOCK_LABS_MCP)
     except Exception:
         missing.extend(
-            [LOCK_SLEEP_MCP, LOCK_PROTEIN_MCP, LOCK_TRAINING_MCP, LOCK_PLAN_MCP, LOCK_LABS_MCP]
+            [
+                MCP_UNAVAILABLE,
+                LOCK_SLEEP_MCP,
+                LOCK_PROTEIN_MCP,
+                LOCK_TRAINING_MCP,
+                LOCK_PLAN_MCP,
+                LOCK_LABS_MCP,
+            ]
         )
     finally:
         if client_cm is not None:
-            client_cm.__exit__(None, None, None)
+            client_cm.close() if hasattr(client_cm, "close") else client_cm.__exit__(None, None, None)
 
     gig = locked_gig()
     if gig_inbox_enabled():

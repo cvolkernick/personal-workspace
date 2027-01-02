@@ -115,6 +115,7 @@ def test_proxy_socks5h_normalized(monkeypatch):
 
 def test_server_registers_section_tools_and_coaching_targets():
     pytest.importorskip("mcp")
+    pytest.importorskip("mcp.server.fastmcp")
     import asyncio
     tools = asyncio.run(fm.build_server().list_tools())
     names = sorted(t.name for t in tools)

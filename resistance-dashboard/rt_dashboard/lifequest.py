@@ -537,6 +537,7 @@ def score_sources(sources: dict, *, today: Optional[str] = None) -> dict:
     protein_map = _protein_by_date(sources.get("nutrition") or [], sources.get("food_logs") or [])
     sessions_map = _sessions_by_date(sources.get("sessions") or [])
     plans = sources.get("plans") if isinstance(sources.get("plans"), dict) else {}
+    mcp_missing = sources.get("mcp_missing") if isinstance(sources.get("mcp_missing"), list) else []
 
     gig_missing = (not gig.get("present")) or bool(gig.get("empty"))
     daily_ix = _index_daily(gig.get("daily") or [])
@@ -760,6 +761,7 @@ def score_sources(sources: dict, *, today: Optional[str] = None) -> dict:
         protein_map=protein_map,
         sessions_map=sessions_map,
         plans=plans,
+        mcp_missing=mcp_missing,
         grants=grants,
         badges_earned=badges_earned,
         level=level,
@@ -881,6 +883,7 @@ def _build_view(**kw) -> dict:
     protein_map = kw["protein_map"]
     sessions_map = kw["sessions_map"]
     plans = kw["plans"]
+    mcp_missing = kw.get("mcp_missing") or []
     grants = kw["grants"]
     badges_earned = kw["badges_earned"]
     level = kw["level"]
@@ -1040,7 +1043,27 @@ def _build_view(**kw) -> dict:
             )
         )
 
-    if _plan_is_training(plan):
+    training_unavailable = any(
+        item in mcp_missing
+        for item in (
+            "needs source: fitdash-mcp get_workout_plans",
+            "needs source: fitdash-mcp get_recent_workouts",
+            "needs source: fitdash-mcp fitdash_logs",
+            "needs data: fitdash-mcp unavailable",
+        )
+    )
+    if training_unavailable and not _plan_is_training(plan):
+        today_quests.append(
+            _quest_card(
+                quest_id="iron_training",
+                title="Planned training session logged",
+                campaign="iron",
+                status="needs_data",
+                detail="needs data: fitdash-mcp unavailable",
+                date_s=today_s,
+            )
+        )
+    elif _plan_is_training(plan):
         done = f"iron_training:{today_s}" in grant_ids
         today_quests.append(
             _quest_card(
