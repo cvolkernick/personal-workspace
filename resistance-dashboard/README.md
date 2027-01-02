@@ -96,6 +96,7 @@ and a preview URL exist.
 | `GOOGLE_REFRESH_TOKEN` | refresh token with Fit body + sleep read scopes |
 | `GOOGLE_ACCESS_TOKEN` | optional short-lived token (skips refresh) |
 | `PORT` | server port (default `8787`) |
+| `LIFEQUEST_GIG_INBOX` | Read-only gig snapshot inbox for Life Quest. Default: `$RESISTANCE_DASHBOARD_CONFIG_DIR/lifequest/gig-inbox`, else `~/.config/resistance-dashboard/lifequest/gig-inbox`. Holds copies of `gig_daily_avg.json`, `gig_earnings_daily.csv`, and `weekly_gig_actuals_*.json`. FitDash only reads these files. Missing or empty inbox → gig quests show "needs data". |
 
 ### Google Fit OAuth scopes
 
@@ -126,6 +127,7 @@ Honest gaps (no fake events):
 ## API
 
 - `GET /api/healthz` — liveness. Includes `ai_planner` (`status`, `source`, `last_error_code`, `since`) from the last observed result. It does not call xAI.
+- `GET /api/lifequest` — Life Quest view (XP, level, quests, bosses, badges). Recomputes from read-only sources. `POST` is 405. CLI: `python3 -m rt_dashboard.lifequest recompute`
 - `GET /api/dashboard` — sessions, analytics, health, recovery (Trends calories intake vs burned is a **90d** rolling paired window, same as sleep / macros / weight / hydration / volume / AZM)
 - `GET /api/dashboard?refresh=1` — force 90-day Google Health pull (Refresh data)
 - `GET /api/warm` — incremental 14-day Health + Hidrate cache warm (loopback / service token; no page load)

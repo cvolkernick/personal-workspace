@@ -66,5 +66,13 @@
   "recipe-import.css": {
     "sha256": "44904317446718cf3f9e001bf2dde4a4b18b5b85835e99fe518a358d59cecae6",
     "v": "recipe-import-ui-4"
+  },
+  "lifequest.js": {
+    "sha256": "ba33ea455a9c74566f572f7f5db25c1283ca2f1b716f114661f89fcd857345e9",
+    "v": "lifequest-1"
+  },
+  "lifequest.css": {
+    "sha256": "b5ecf8d2b00c2aa2a39b8f2a8a14aea40680d89e0fe6a25112b255993d0cdf82",
+    "v": "lifequest-1"
   }
 }

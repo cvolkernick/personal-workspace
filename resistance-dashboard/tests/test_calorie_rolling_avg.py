@@ -37,7 +37,7 @@ class CalorieRollingAvgMarkup(unittest.TestCase):
             HTML.find("/calorie-rolling-avg.js?v=cal-7d-946-1"),
             HTML.find("/app.js?v=fiber-sugar-1"),
         )
-        self.assertIn('const CACHE = "fitdash-shell-v199"', SW)
+        self.assertIn('const CACHE = "fitdash-shell-v200"', SW)
         self.assertIn("/app.js?v=fiber-sugar-1", SW)
         self.assertNotIn("/app.js?v=last-perf-920-1", HTML)
         self.assertNotIn("/app.js?v=last-perf-920-1", SW)

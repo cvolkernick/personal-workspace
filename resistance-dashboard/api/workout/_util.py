@@ -50,6 +50,7 @@ _ROUTES = (
     "biomarkers_context",
     "biomarkers_delete",
     "hsa",
+    "lifequest",
     "phase_barometer",
     "targets",
     "restock_retry",
@@ -179,6 +180,8 @@ def client_route_name(headers, query: str = "", path: str = "") -> str:
         return "labs"
     if "/api/hsa" in blob:
         return "hsa"
+    if "/api/lifequest" in blob:
+        return "lifequest"
     if "/api/phase-barometer" in blob or "/phase-barometer" in blob:
         return "phase_barometer"
     if "/api/targets" in blob:
@@ -1128,6 +1131,20 @@ def _hsa_view_for(uid: str, store=None):
         steps=steps,
         user_id=uid,
     )
+
+
+def lifequest_body(headers):
+    """GET /api/lifequest — read-only Life Quest view. Recomputes XP from sources."""
+    user, err = require_user(headers)
+    if err:
+        return err
+    uid = str(user.get("id") or "")
+    try:
+        from rt_dashboard.lifequest import build_lifequest_view
+
+        return 200, {"ok": True, "lifequest": build_lifequest_view(uid)}
+    except Exception as exc:  # noqa: BLE001
+        return 500, {"ok": False, "error": str(exc) or type(exc).__name__}
 
 
 def hsa_body(headers):
@@ -2166,6 +2183,10 @@ def dispatch_client_route(
         if method != "POST":
             return 405, {"ok": False, "error": "method_not_allowed"}
         return hsa_write(headers, payload or {})
+    if route == "lifequest":
+        if method != "GET":
+            return 405, {"ok": False, "error": "method_not_allowed"}
+        return lifequest_body(headers)
     if route == "phase_barometer":
         if method != "POST":
             return 405, {"ok": False, "error": "method_not_allowed"}
