@@ -340,6 +340,14 @@ def _plan_for(plans: Dict[str, dict], day: str) -> Optional[dict]:
     return plan if isinstance(plan, dict) else None
 
 
+_WORKOUT_TYPE_LABELS = {
+    "push": "Push",
+    "pull": "Pull",
+    "legs": "Legs",
+}
+_GENERIC_WORKOUT_TYPES = {"", "rest", "none", "other", "unknown"}
+
+
 def _plan_is_training(plan: Optional[dict]) -> bool:
     if not isinstance(plan, dict):
         return False
@@ -347,6 +355,33 @@ def _plan_is_training(plan: Optional[dict]) -> bool:
         return False
     exercises = plan.get("exercises") or plan.get("plan_exercises") or []
     return bool(exercises)
+
+
+def _plan_workout_type(plan: Optional[dict]) -> str:
+    if not _plan_is_training(plan):
+        return ""
+    raw = str(
+        (plan or {}).get("session_type")
+        or (plan or {}).get("workout_type")
+        or (plan or {}).get("type")
+        or ""
+    ).strip()
+    key = raw.lower()
+    if key in _GENERIC_WORKOUT_TYPES:
+        return ""
+    if key in _WORKOUT_TYPE_LABELS:
+        return _WORKOUT_TYPE_LABELS[key]
+    cleaned = " ".join(raw.replace("_", " ").replace("-", " ").split())
+    if not cleaned:
+        return ""
+    return cleaned.title() if cleaned.islower() else cleaned
+
+
+def _training_quest_title(plan: Optional[dict]) -> str:
+    workout_type = _plan_workout_type(plan)
+    if workout_type:
+        return f"Planned {workout_type} session logged"
+    return "Planned training session logged"
 
 
 def _session_record_id(session: dict) -> str:
@@ -903,7 +938,7 @@ def _build_view(**kw) -> dict:
         today_quests.append(
             _quest_card(
                 quest_id="iron_training",
-                title="Planned training session logged",
+                title=_training_quest_title(plan),
                 campaign="iron",
                 status="done" if done else "open",
                 detail="logged" if sessions_map.get(today_s) else "planned, not logged yet",

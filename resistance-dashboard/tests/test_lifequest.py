@@ -380,6 +380,104 @@ class TestXpLedger(LifeQuestStoreCase):
         self.assertEqual(view["gig"]["avg_28d"], fixture["avg_28d"])
 
 
+class TestTrainingCard(unittest.TestCase):
+    def _base_sources(self, *, plans=None, sessions=None):
+        return {
+            "gig": {
+                "path": None,
+                "present": False,
+                "empty": True,
+                "avg": None,
+                "daily": [],
+                "weekly": [],
+                "has_instacart_column": False,
+            },
+            "sleep": [],
+            "nutrition": [],
+            "food_logs": [],
+            "sessions": sessions or [],
+            "plans": plans if plans is not None else {},
+        }
+
+    def test_training_card_names_planned_workout_type(self):
+        for raw_type, expected_label in (
+            ("legs", "Legs"),
+            ("push", "Push"),
+            ("pull", "Pull"),
+            ("upper_body", "Upper Body"),
+        ):
+            view = score_sources(
+                self._base_sources(
+                    plans={
+                        "2027-01-06": {
+                            "session_type": raw_type,
+                            "is_rest_day": False,
+                            "exercises": [{"name": "Squat", "sets": 3, "reps": 8}],
+                        }
+                    }
+                ),
+                today="2027-01-06",
+            )
+            card = next(c for c in view["today_quests"] if c["id"] == "iron_training")
+            self.assertEqual(card["title"], f"Planned {expected_label} session logged")
+            self.assertEqual(card["status"], "open")
+            self.assertEqual(card["detail"], "planned, not logged yet")
+
+    def test_training_card_names_workout_type_when_logged(self):
+        view = score_sources(
+            self._base_sources(
+                plans={
+                    "2027-01-06": {
+                        "session_type": "legs",
+                        "is_rest_day": False,
+                        "exercises": [{"name": "Squat", "sets": 3, "reps": 8}],
+                    }
+                },
+                sessions=[
+                    {
+                        "date": "2027-01-06",
+                        "session_type": "legs",
+                        "submission_id": "sess-jan6",
+                        "exercises": [{"name": "Squat"}],
+                        "status": "complete",
+                    }
+                ],
+            ),
+            today="2027-01-06",
+        )
+        card = next(c for c in view["today_quests"] if c["id"] == "iron_training")
+        self.assertEqual(card["title"], "Planned Legs session logged")
+        self.assertEqual(card["status"], "done")
+        self.assertEqual(card["detail"], "logged")
+
+    def test_training_card_falls_back_when_no_plan_or_rest_or_untyped(self):
+        no_plan = score_sources(self._base_sources(plans={}), today="2027-01-06")
+        card = next(c for c in no_plan["today_quests"] if c["id"] == "iron_training")
+        self.assertEqual(card["title"], "Planned training session logged")
+        self.assertEqual(card["status"], "open")
+        self.assertEqual(card["detail"], "no planned training session")
+
+        rest = score_sources(
+            self._base_sources(
+                plans={"2027-01-06": {"session_type": "rest", "is_rest_day": True, "exercises": []}}
+            ),
+            today="2027-01-06",
+        )
+        rest_card = next(c for c in rest["today_quests"] if c["id"] == "iron_training")
+        self.assertEqual(rest_card["title"], "Planned training session logged")
+        self.assertEqual(rest_card["detail"], "no planned training session")
+
+        untyped = score_sources(
+            self._base_sources(
+                plans={"2027-01-06": {"exercises": [{"name": "Squat", "sets": 3, "reps": 8}]}}
+            ),
+            today="2027-01-06",
+        )
+        untyped_card = next(c for c in untyped["today_quests"] if c["id"] == "iron_training")
+        self.assertEqual(untyped_card["title"], "Planned training session logged")
+        self.assertEqual(untyped_card["detail"], "planned, not logged yet")
+
+
 class TestViewAndApiGuards(unittest.TestCase):
     def test_acceptance_1_markup_two_campaigns(self):
         self.assertIn('id="lifequest-section"', HTML)

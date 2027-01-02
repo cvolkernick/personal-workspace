@@ -308,6 +308,78 @@ class LifeQuestMcpClient(unittest.TestCase):
         card = next(c for c in view["today_quests"] if c["id"] == "iron_training")
         self.assertEqual(card["detail"], "needs data: get_workout_plans unavailable")
 
+    def test_training_card_names_planned_workout_type_from_get_workout_plans(self):
+        def fake(name, args=None):
+            if name == "get_sleep_history":
+                return {"data": {"nights": []}}
+            if name == "fitdash_logs":
+                return {"data": {"meals": [], "sessions": []}}
+            if name == "get_workout_plans":
+                return {
+                    "data": {
+                        "plans": [
+                            {
+                                "date": "2027-01-06",
+                                "plan": {
+                                    "session_type": "legs",
+                                    "is_rest_day": False,
+                                    "exercises": [{"name": "Squat", "sets": 3, "reps": 8}],
+                                },
+                            }
+                        ]
+                    }
+                }
+            if name == "get_labs":
+                return {"ok": True, "labs": {"panels": []}}
+            raise AssertionError(name)
+
+        sources = load_sources_via_mcp(
+            today="2027-01-06",
+            call_tool=fake,
+            call_cash_tool=lambda name, args=None: (_ for _ in ()).throw(RuntimeError("cash unused")),
+        )
+        view = score_sources(sources, today="2027-01-06")
+        card = next(c for c in view["today_quests"] if c["id"] == "iron_training")
+        self.assertEqual(card["title"], "Planned Legs session logged")
+        self.assertEqual(card["status"], "open")
+        self.assertEqual(card["detail"], "planned, not logged yet")
+
+    def test_training_card_falls_back_when_get_workout_plans_has_no_plan_for_today(self):
+        def fake(name, args=None):
+            if name == "get_sleep_history":
+                return {"data": {"nights": []}}
+            if name == "fitdash_logs":
+                return {"data": {"meals": [], "sessions": []}}
+            if name == "get_workout_plans":
+                return {
+                    "data": {
+                        "plans": [
+                            {
+                                "date": "2027-01-05",
+                                "plan": {
+                                    "session_type": "legs",
+                                    "is_rest_day": False,
+                                    "exercises": [{"name": "Squat", "sets": 3, "reps": 8}],
+                                },
+                            }
+                        ]
+                    }
+                }
+            if name == "get_labs":
+                return {"ok": True, "labs": {"panels": []}}
+            raise AssertionError(name)
+
+        sources = load_sources_via_mcp(
+            today="2027-01-06",
+            call_tool=fake,
+            call_cash_tool=lambda name, args=None: (_ for _ in ()).throw(RuntimeError("cash unused")),
+        )
+        view = score_sources(sources, today="2027-01-06")
+        card = next(c for c in view["today_quests"] if c["id"] == "iron_training")
+        self.assertEqual(card["title"], "Planned training session logged")
+        self.assertEqual(card["status"], "open")
+        self.assertEqual(card["detail"], "no planned training session")
+
     def test_workout_plans_range_is_one_read(self):
         from rt_dashboard.workout_plan_store import load_workout_plans_range
 
