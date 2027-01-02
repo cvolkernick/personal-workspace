@@ -97,6 +97,16 @@ def _phone(value: Any) -> str:
     return "" if number in OUR_LINES else number
 
 
+def _is_short_code(value: Any) -> bool:
+    """True for a 3–6 digit service/carrier short code, never a CRM party."""
+    if not isinstance(value, (str, int)) or isinstance(value, bool):
+        return False
+    text = str(value).strip()
+    if text.startswith("+"):
+        text = text[1:].strip()
+    return text.isdigit() and 3 <= len(text) <= 6
+
+
 def _address(value: Any) -> str:
     return lookup_phone_e164(str(value)) if isinstance(value, str) and value else ""
 
@@ -190,6 +200,8 @@ def normalize_outbox(record: Any) -> dict:
         raise Skip("before_backfill")
     hint = _dict(record.get("party_hint"))
     party_address = record.get("from_addr") if direction == "in" else record.get("to_addr")
+    if _is_short_code(party_address):
+        raise Skip("short_code")
     phone = _phone(party_address)
     hinted = _phone(hint.get("phone"))
     if phone and hinted and phone != hinted:
