@@ -97,6 +97,26 @@ class IngestTests(unittest.TestCase):
             },
         }
 
+    def inbound(self, mid="in-sms", phone=A, at="2027-01-02T14:00:00Z", **kw):
+        data = {
+            "schema": "panamerica.crm.interaction.v1",
+            "channel": "sms",
+            "direction": "in",
+            "provider": "smsgate",
+            "provider_msg_id": "smsgate:" + mid,
+            "from_addr": phone,
+            "to_addr": L904,
+            "summary": "Inbound text on 904",
+            "outcome": "received",
+            "error_code": "",
+            "occurred_at": at,
+            "logged_by": "bland-relay",
+            "metadata": {"stop": False},
+            "party_hint": {"phone": None},
+        }
+        data.update(kw)
+        return data
+
     def outbound(self, mid="m2", phone=A, at="2026-10-09T19:05:00Z"):
         return {
             "schema": "panamerica.crm.interaction.v1",
@@ -465,6 +485,58 @@ class IngestTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(output.getvalue())["outbox"]["counts"]["created"], 1)
         self.assertEqual(os.path.exists(path), True)
+
+    def test_short_code_inbound_is_skipped_and_phone_still_ingests(self):
+        short = self.inbound(
+            "short1",
+            "22395",
+            metadata={"stop": True},
+            party_hint={"phone": None, "display_name": None, "type": None, "tags": []},
+        )
+        with self.assertRaises(ing.Skip) as ctx:
+            ing.normalize_outbox(self.inbound("short-plus", " +22395 "))
+        self.assertEqual(ctx.exception.reason, "short_code")
+        normal = self.inbound("phone1", A)
+        path = self.write([short, normal])
+        original = path.read_bytes()
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            code = ing.main(
+                ["--db", str(self.dbpath), "--outbox", str(path), "--outbox-only"],
+                environ=self.env,
+            )
+        self.assertEqual(code, 0)
+        result = json.loads(output.getvalue())["outbox"]
+        self.assertEqual(result["errors"], [])
+        self.assertEqual(result["counts"]["short_code"], 1)
+        self.assertEqual(result["counts"]["created"], 1)
+        self.assertEqual(path.read_bytes(), original)
+        rows = self.rows()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["provider_msg_id"], "smsgate:phone1")
+        self.assertEqual(rows[0]["from_addr"], A)
+
+    def test_empty_non_short_code_address_still_errors(self):
+        empty = self.inbound("empty1", "")
+        with self.assertRaises(ing.IngestError) as ctx:
+            self.worker.ingest(empty)
+        self.assertEqual(str(ctx.exception), "missing contact number")
+        malformed = self.inbound("bad1", "12")
+        with self.assertRaises(ing.IngestError) as ctx:
+            self.worker.ingest(malformed)
+        self.assertEqual(str(ctx.exception), "missing contact number")
+        path = self.write([empty])
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            code = ing.main(
+                ["--db", str(self.dbpath), "--outbox", str(path), "--outbox-only"],
+                environ=self.env,
+            )
+        self.assertEqual(code, 1)
+        result = json.loads(output.getvalue())["outbox"]
+        self.assertEqual(result["counts"]["invalid"], 1)
+        self.assertEqual(result["errors"][0]["error"], "missing contact number")
+        self.assertEqual(self.rows(), [])
 
 
 if __name__ == "__main__":
