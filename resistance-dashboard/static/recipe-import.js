@@ -211,12 +211,17 @@
   }
 
   function previewEditBody(preview) {
+    preview = preview || {};
+    var fit = preview.fit || {};
+    var targets = preview.targets || {};
+    var slot = fit.slot != null ? fit.slot : targets.slot;
     return {
       import_id: preview.import_id,
       name: preview.name,
       yield_servings: preview.yield_servings,
       instructions: preview.instructions || [],
       source_url: preview.source_url || "",
+      slot: slot || "",
       ingredients: (preview.ingredients || []).map(function (line) {
         return {
           ingredient_id: line.ingredient_id,

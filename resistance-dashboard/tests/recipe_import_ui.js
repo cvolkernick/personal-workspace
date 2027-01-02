@@ -53,10 +53,13 @@ const edit = ui.previewEditBody({
   name: "Bowls",
   yield_servings: 4,
   instructions: ["Cook."],
+  fit: { scale_factor: 1.5, slot: "breakfast" },
+  targets: { slot: "breakfast" },
   ingredients: [{ ingredient_id: "chicken", name: "Chicken", grams_batch: 680 }],
 });
 assert.strictEqual(edit.import_id, "imp1");
 assert.strictEqual(edit.ingredients[0].grams_batch, 680);
+assert.strictEqual(edit.slot, "breakfast");
 assert.ok(ui.MAX_SCREENSHOT_BYTES === 4 * 1024 * 1024);
 
 assert.strictEqual(ui.esc("<img src=x onerror=alert(1)>"), "&lt;img src=x onerror=alert(1)&gt;");
@@ -274,6 +277,46 @@ assert.ok(sideBySideOkSugar.includes("fitted ×1.5 for breakfast"));
 assert.ok(sideBySideOkSugar.includes("<td>12 g</td><td>18 g</td><td>36 g</td>"));
 assert.ok(!sideBySideOkSugar.includes("ri-sugar-flag"));
 assert.ok(!sideBySideOkSugar.includes("ri-sugar-over"));
+
+const renamedPreview = Object.assign({}, {
+  name: "Protein Oats",
+  yield_servings: 1,
+  instructions: ["Stir."],
+  ingredients: [{ name: "protein oat mix", grams_batch: 150, grams_per_serving: 150, source: "matched" }],
+  as_written_macros_per_serving: {
+    calories: 300,
+    protein_g: 35,
+    carbs_g: 28,
+    fat_g: 6,
+    fiber_g: 4,
+    sugar_g: 12,
+  },
+  macros_per_serving: {
+    calories: 450,
+    protein_g: 52.5,
+    carbs_g: 42,
+    fat_g: 9,
+    fiber_g: 6,
+    sugar_g: 18,
+  },
+  macros_batch: {
+    calories: 450,
+    protein_g: 52.5,
+    carbs_g: 42,
+    fat_g: 9,
+    fiber_g: 6,
+    sugar_g: 18,
+  },
+  fit: { scale_factor: 1.5, slot: "breakfast" },
+  targets: { calories: 2100, protein_g: 210, carbs_g: 180, fat_g: 55, sugar_g: 50, slot: "breakfast" },
+}, { name: "Renamed Protein Oats" });
+const renamedHtml = ui.previewHtml(renamedPreview);
+assert.ok(renamedHtml.includes("Renamed Protein Oats"));
+assert.ok(renamedHtml.includes("<td>300</td><td>450</td><td>450</td>"));
+assert.ok(renamedHtml.includes("fitted ×1.5 for breakfast"));
+assert.ok(!renamedHtml.includes("<td>450</td><td>450</td><td>450</td>"));
+assert.strictEqual(ui.previewEditBody(renamedPreview).slot, "breakfast");
+assert.strictEqual(ui.previewEditBody(renamedPreview).name, "Renamed Protein Oats");
 
 const unknownNutrientsHtml = ui.previewHtml({
   name: "Partial Bowl",

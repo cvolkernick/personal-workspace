@@ -96,7 +96,7 @@ class TodayMacroBarTests(unittest.TestCase):
         self.assertNotIn("macro-progress-fill", render)
 
     def test_shell_cache_and_pins(self):
-        self.assertIn('const CACHE = "fitdash-shell-v201"', SW)
+        self.assertIn('const CACHE = "fitdash-shell-v202"', SW)
         self.assertIn("/styles.css?v=fiber-sugar-1", HTML)
         self.assertIn("/styles.css?v=fiber-sugar-1", SW)
         self.assertIn("/app.js?v=fiber-sugar-1", HTML)

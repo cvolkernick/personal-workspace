@@ -2,7 +2,7 @@
  * Versioned (?v=) assets: stale-while-revalidate (instant from cache, refreshed
  * in the background). Shell and unversioned files: network-first, cache fallback.
  */
-const CACHE = "fitdash-shell-v201";
+const CACHE = "fitdash-shell-v202";
 const PRECACHE = [
   "/",
   "/index.html",
@@ -21,7 +21,7 @@ const PRECACHE = [
   "/body-fat-series.js?v=bf-band-75-125-1",
   "/phase-check.js?v=phase-check-1",
   "/training-days.js?v=td-lean-palette-1",
-  "/recipe-import.js?v=recipe-import-ui-5",
+  "/recipe-import.js?v=recipe-import-ui-6",
   "/app.js?v=fiber-sugar-1",
   "/manifest.webmanifest",
   "/icon-192.png",

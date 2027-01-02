@@ -441,7 +441,7 @@ class HistoryDateMarkup(unittest.TestCase):
         self.assertNotIn("/app.js?v=hsa-834-1", SW)
         self.assertIn("/app.js?v=fiber-sugar-1", HTML)
         self.assertIn("/app.js?v=fiber-sugar-1", SW)
-        self.assertIn('const CACHE = "fitdash-shell-v201"', SW)
+        self.assertIn('const CACHE = "fitdash-shell-v202"', SW)
         self.assertNotIn("/app.js?v=pf-applink-582-1", HTML)
         self.assertNotIn("/app.js?v=pf-applink-582-1", SW)
         self.assertNotIn("/app.js?v=log-date-771-1", HTML)

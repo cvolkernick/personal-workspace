@@ -2018,6 +2018,103 @@ class AsWrittenAndFittedPreview(unittest.TestCase):
         self.assertEqual(preview["fit"]["slot"], "breakfast")
         self.assertFalse(preview["fit"]["sugar_over_daily_flag"])
 
+    def test_rename_refresh_keeps_as_written_totals_and_slot_label(self):
+        bowl_mix = {
+            "id": "protein-oat-mix",
+            "name": "protein oat mix",
+            "serving_g": 100,
+            "calories": 300,
+            "protein_g": 35,
+            "carbs_g": 28,
+            "fat_g": 6,
+            "fiber_g": 4,
+            "sugar_g": 12,
+            "stock": "in",
+            "in_stock": True,
+        }
+        text = "Protein Oats\nServes 1\nIngredients\n100 g protein oat mix\nMethod\nStir with hot water."
+        store = MemoryImportStore()
+        first = build_preview(
+            "chris",
+            {"text": text, "slot": "breakfast"},
+            inventory=_inv(bowl_mix),
+            targets_record=TARGETS,
+            store=store,
+            usda_search=lambda name: None,
+            nourish_foods=[],
+        )
+        preview = first["preview"]
+        self.assertEqual(preview["as_written_macros_per_serving"]["calories"], 300.0)
+        self.assertEqual(preview["macros_per_serving"]["calories"], 450.0)
+        self.assertEqual(preview["fit"]["slot"], "breakfast")
+
+        # Same payload the UI posts after a rename: fitted grams, new name, no slot.
+        refresh_body = {
+            "import_id": preview["import_id"],
+            "name": "Renamed Protein Oats",
+            "yield_servings": preview["yield_servings"],
+            "instructions": preview["instructions"],
+            "source_url": preview.get("source_url") or "",
+            "ingredients": [
+                {
+                    "ingredient_id": line.get("ingredient_id"),
+                    "name": line.get("name"),
+                    "raw": line.get("raw"),
+                    "grams_batch": line.get("grams_batch"),
+                    "optional": bool(line.get("optional")),
+                    "match": line.get("match"),
+                    "source": line.get("source"),
+                    "nutrition": line.get("nutrition") or {},
+                    "grams_estimated": bool(line.get("grams_estimated")),
+                }
+                for line in preview["ingredients"]
+            ],
+        }
+        renamed = build_preview(
+            "chris",
+            refresh_body,
+            inventory=_inv(bowl_mix),
+            targets_record=TARGETS,
+            store=store,
+            usda_search=lambda name: None,
+            nourish_foods=[],
+        )
+        refreshed = renamed["preview"]
+        self.assertEqual(refreshed["name"], "Renamed Protein Oats")
+        self.assertEqual(refreshed["as_written_macros_per_serving"]["calories"], 300.0)
+        self.assertEqual(refreshed["macros_per_serving"]["calories"], 450.0)
+        self.assertEqual(refreshed["fit"]["slot"], "breakfast")
+        self.assertEqual(refreshed["fit"]["scale_factor"], 1.5)
+
+        # A second re-render must keep the original as-written baseline.
+        refresh_body["name"] = "Renamed Again"
+        refresh_body["ingredients"] = [
+            {
+                "ingredient_id": line.get("ingredient_id"),
+                "name": line.get("name"),
+                "raw": line.get("raw"),
+                "grams_batch": line.get("grams_batch"),
+                "optional": bool(line.get("optional")),
+                "match": line.get("match"),
+                "source": line.get("source"),
+                "nutrition": line.get("nutrition") or {},
+                "grams_estimated": bool(line.get("grams_estimated")),
+            }
+            for line in refreshed["ingredients"]
+        ]
+        again = build_preview(
+            "chris",
+            refresh_body,
+            inventory=_inv(bowl_mix),
+            targets_record=TARGETS,
+            store=store,
+            usda_search=lambda name: None,
+            nourish_foods=[],
+        )
+        self.assertEqual(again["preview"]["as_written_macros_per_serving"]["calories"], 300.0)
+        self.assertEqual(again["preview"]["fit"]["slot"], "breakfast")
+        self.assertEqual(again["preview"]["macros_per_serving"]["calories"], 450.0)
+
 
 if __name__ == "__main__":
     unittest.main()
