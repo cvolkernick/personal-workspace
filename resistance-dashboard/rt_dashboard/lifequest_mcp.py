@@ -468,7 +468,12 @@ def load_sources_via_mcp(
             data = plan_body.get("data") if isinstance(plan_body.get("data"), dict) else plan_body
             for row in data.get("plans") or []:
                 if isinstance(row, dict) and row.get("date") and isinstance(row.get("plan"), dict):
-                    plans[str(row["date"])[:10]] = row["plan"]
+                    plan = dict(row["plan"])
+                    if not plan.get("session_type") and row.get("session_type"):
+                        plan["session_type"] = row["session_type"]
+                    if not plan.get("workout_type") and row.get("workout_type"):
+                        plan["workout_type"] = row["workout_type"]
+                    plans[str(row["date"])[:10]] = plan
         except Exception:
             _fail("get_workout_plans")
 

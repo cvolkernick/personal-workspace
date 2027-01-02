@@ -141,6 +141,51 @@ global.document = { readyState: "loading", getElementById: (id) => els[id] || nu
         ):
             self.assertIn(needle, html, needle)
 
+    def test_render_training_card_planned_type_and_fallback(self):
+        import sys
+
+        sys.path.insert(0, str(ROOT))
+        from rt_dashboard.lifequest import score_sources
+
+        def render_html(view):
+            harness = (
+                "const view = "
+                + json.dumps(view)
+                + r""";
+const els = { "lifequest-body": { innerHTML: "" } };
+global.window = global;
+global.document = { readyState: "loading", getElementById: (id) => els[id] || null, addEventListener() {} };
+"""
+                + JS
+                + "\nFitDashLifeQuest.render(view);\nprocess.stdout.write(els['lifequest-body'].innerHTML);\n"
+            )
+            proc = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            return proc.stdout
+
+        planned = score_sources(
+            {
+                "plans": {
+                    "2027-01-06": {
+                        "session_type": "legs",
+                        "is_rest_day": False,
+                        "exercises": [{"name": "Squat", "sets": 3, "reps": 8}],
+                    }
+                }
+            },
+            today="2027-01-06",
+        )
+        planned_html = render_html(planned)
+        self.assertIn('data-quest="iron_training"', planned_html)
+        self.assertIn("Planned Legs session logged", planned_html)
+        self.assertIn("planned, not logged yet", planned_html)
+
+        unplanned = score_sources({"plans": {}}, today="2027-01-06")
+        unplanned_html = render_html(unplanned)
+        self.assertIn('data-quest="iron_training"', unplanned_html)
+        self.assertIn("Planned training session logged", unplanned_html)
+        self.assertIn("no planned training session", unplanned_html)
+
 
 class McpSourceLock(unittest.TestCase):
     def test_cash_mcp_failure_reports_unavailable(self):
