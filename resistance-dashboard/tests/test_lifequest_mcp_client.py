@@ -161,9 +161,9 @@ class LifeQuestMcpClient(unittest.TestCase):
         for name in (
             "gig_daily_avg.json",
             "gig_earnings_daily.csv",
-            "weekly_gig_actuals_2026-12-07.json",
-            "weekly_gig_actuals_2026-12-21.json",
-            "weekly_gig_actuals_2027-01-04.json",
+            "weekly_gig_actuals_2026-12-07_to_12-13.json",
+            "weekly_gig_actuals_2026-12-21_to_12-27.json",
+            "weekly_gig_actuals_2027-01-04_to_2027-01-10.json",
         ):
             shutil.copy(fix / name, data / name)
         env_keys = {
@@ -197,6 +197,9 @@ class LifeQuestMcpClient(unittest.TestCase):
         payout = next(c for c in view["today_quests"] if c["id"] == "road_day_payout")
         self.assertNotEqual(payout["status"], "locked")
         self.assertEqual(view["gig"]["avg_28d"], 141.25)
+        week = next(r for r in sources["gig"]["weekly"] if r["week_start"] == "2027-01-04")
+        self.assertEqual(week["total"], 1060.00)
+        self.assertIn("weekly_gig_actuals_2027-01-04", week["source_file"])
 
     def test_cash_mcp_down_is_isolated_from_fitdash(self):
         env_keys = {

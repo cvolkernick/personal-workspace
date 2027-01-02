@@ -1,0 +1,16 @@
+{
+  "week_start": "2026-12-21",
+  "week_end": "2026-12-27",
+  "as_of": "2026-12-28T07:58:09-05:00",
+  "boundary": "X Money settle time in ET",
+  "week": {
+    "lyft": 55.20,
+    "grubhub": 40.27,
+    "instacart": 15.00,
+    "doordash": 0,
+    "combined": 110.47,
+    "per_day": 15.78,
+    "run_rate_target": 945,
+    "vs_run_rate": -834.53
+  }
+}
